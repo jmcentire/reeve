@@ -8,7 +8,8 @@ Proposed directory layout and module boundaries. Reflects the architecture in [a
 reeve/
 ├── docs/                  # planning docs and architecture (this directory)
 ├── src/                   # application source
-├── migrations/            # Postgres migrations (sql files, numbered)
+├── db/migrations/         # Postgres migrations (raw SQL, dbmate-managed, timestamp-prefixed)
+├── db/schema.sql          # schema snapshot (dbmate writes on every migrate)
 ├── tests/                 # unit, integration, e2e
 ├── ops/                   # Fly.io config, docker, scripts, deployment
 ├── marketing/             # one-page reeve.tools static site
@@ -183,26 +184,20 @@ The interfaces in `src/signet/interface.ts` and `src/apprentice/interface.ts` ar
 ## Migrations Layout
 
 ```
-migrations/
-├── 0001_tenants_and_operators.sql
-├── 0002_signet_vault.sql
-├── 0003_customers.sql
-├── 0004_conversations_and_messages.sql
-├── 0005_services_and_pricing.sql
-├── 0006_bookings_with_exclusion_constraint.sql
-├── 0007_invoices_and_payments.sql
-├── 0008_vendors.sql
-├── 0009_events_append_only.sql
-├── 0010_actions_and_review_queue.sql
-├── 0011_row_level_security_policies.sql
-├── 0012_pgvector_extension.sql
-├── 0013_pgvector_indices.sql
-└── ...
+db/
+├── migrations/                                # dbmate-managed, raw SQL files
+│   ├── 20260427210000_extensions.sql
+│   ├── 20260427210100_tenant_context_function.sql
+│   ├── 20260427210200_tenants_and_operators.sql
+│   ├── 20260427210300_signet_vault_stub.sql
+│   ├── 20260427210400_customers.sql
+│   └── ...                                    # subsequent migrations as Sprint 1+ progresses
+└── schema.sql                                 # snapshot dump, regenerated on every migrate
 ```
 
-Migrations are forward-only. Rollbacks are handled by writing a new forward migration (no `down` migrations). Each migration is idempotent against the destination state where reasonable.
+Migrations are forward-only. Rollbacks are handled by writing a new forward migration; the `migrate:down` blocks exist for completeness but the operating model is forward-only. Each migration is wrapped in a transaction by dbmate.
 
-Migration tool: `node-pg-migrate` or `dbmate`. Final choice in [tech-stack.md](tech-stack.md). Decisive criterion: must support raw SQL files (not a JS DSL) so migrations are readable by humans and AI without translation.
+Migration tool: `dbmate` (native binary, `brew install dbmate`). Plain SQL files. AI-readable. The `db/schema.sql` snapshot is committed and is authoritative for "what the database looks like right now."
 
 ## Tests Layout
 

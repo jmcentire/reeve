@@ -1,5 +1,11 @@
 # Reeve dev interface. See docs/sprint-deliverables.md for what each target does.
 
+# Default DATABASE_URLs for native-Postgres dev. Override by exporting in .envrc
+# or passing on the command line: `make migrate DATABASE_URL=postgres://...`.
+DATABASE_URL ?= postgres://reeve:reeve_dev_password@localhost:5432/reeve?sslmode=disable
+TEST_DATABASE_URL ?= postgres://reeve:reeve_dev_password@localhost:5432/reeve_test?sslmode=disable
+export DATABASE_URL
+
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
         verify build hooks-install \
         migrate migrate-create migrate-status migrate-rollback psql \
@@ -38,7 +44,7 @@ hooks-install:
 verify: lint type-check test build
 	@echo "All pre-push gates passed."
 
-dev: docker-up
+dev:
 	npm run dev
 
 docker-up:
@@ -51,8 +57,8 @@ docker-down:
 test:
 	npm run test
 
-test-integration: docker-up migrate
-	npm run test:integration
+test-integration: migrate-test
+	@DATABASE_URL="$(TEST_DATABASE_URL)" npm run test:integration
 
 test-e2e: docker-up migrate
 	npm run test:e2e
@@ -69,8 +75,11 @@ type-check:
 build:
 	npm run build
 
-migrate: docker-up
+migrate:
 	./ops/scripts/migrate.sh up
+
+migrate-test:
+	@DATABASE_URL="$(TEST_DATABASE_URL)" ./ops/scripts/migrate.sh up
 
 migrate-create:
 	@if [ -z "$(NAME)" ]; then echo "Usage: make migrate-create NAME=descriptive_name"; exit 1; fi
