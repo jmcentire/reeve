@@ -2,8 +2,9 @@
 // lowercase at insert. Used by the dedup logic when an inbound email
 // arrives — we look up the customer by from-address.
 
-import type { CustomerId, TenantId } from '../domain/types.js';
+import type { Customer, CustomerId, TenantId } from '../domain/types.js';
 import { customerId as toCustomerId } from '../domain/types.js';
+import { createCustomer } from './customers.js';
 import { withTenant } from './tenant-context.js';
 
 export interface CustomerEmail {
@@ -48,5 +49,66 @@ export async function attachEmailToCustomer(
     const row = result.rows[0];
     if (!row) throw new Error('attachEmailToCustomer returned no row');
     return { id: row.id, customerId: toCustomerId(row.customer_id), email: row.email };
+  });
+}
+
+// Find a customer by their email address; if no match exists, create a
+// new customer with the supplied display name (or the email itself when
+// no display name is available) and attach the email. Cross-channel
+// dedup hinges on this being the only path that creates a customer
+// in response to an external identifier.
+export interface FindOrCreateByEmailResult {
+  readonly customerId: CustomerId;
+  readonly customer: Customer;
+  readonly created: boolean;
+}
+
+export async function findOrCreateCustomerByEmail(
+  tenantId: TenantId,
+  email: string,
+  displayNameHint: string | null = null,
+): Promise<FindOrCreateByEmailResult> {
+  const existing = await findCustomerByEmail(tenantId, email);
+  if (existing) {
+    const customer = await loadCustomer(tenantId, existing.customerId);
+    return { customerId: existing.customerId, customer, created: false };
+  }
+  const customer = await createCustomer(tenantId, {
+    displayName: displayNameHint ?? email.toLowerCase(),
+  });
+  await attachEmailToCustomer(tenantId, customer.id, email);
+  return { customerId: customer.id, customer, created: true };
+}
+
+interface CustomerRow {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly display_name: string | null;
+  readonly notes: string | null;
+  readonly status: 'active' | 'archived' | 'merged';
+  readonly merged_into_id: string | null;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+}
+
+async function loadCustomer(tenantId: TenantId, id: CustomerId): Promise<Customer> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<CustomerRow>(
+      `SELECT id, tenant_id, display_name, notes, status, merged_into_id, created_at, updated_at
+         FROM customers WHERE id = $1`,
+      [id],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error(`customer ${id} not found in tenant ${tenantId}`);
+    return {
+      id: toCustomerId(row.id),
+      tenantId: row.tenant_id as TenantId,
+      displayName: row.display_name,
+      notes: row.notes,
+      status: row.status,
+      mergedIntoId: row.merged_into_id ? toCustomerId(row.merged_into_id) : null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
   });
 }
