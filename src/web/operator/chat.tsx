@@ -15,6 +15,7 @@ import { logger } from '../../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../../persistence/operator-chat.js';
 import { getTenantById } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
+import { ViewRenderer } from './views.js';
 
 export interface OperatorChatRoutesConfig {
   readonly transport: AgentTransport;
@@ -162,10 +163,14 @@ const ChatBubble: FC<{ turn: ChatTurn }> = ({ turn }) => {
     );
   }
   if (turn.role === 'agent') {
+    const view = (turn.payload as { view?: unknown }).view;
     return (
       <div class="flex justify-start">
-        <div class="max-w-[75%] rounded-2xl bg-white px-4 py-2 text-sm text-stone-900 shadow-sm">
-          <pre class="whitespace-pre-wrap font-sans">{turn.content}</pre>
+        <div class="max-w-[80%]">
+          <div class="rounded-2xl bg-white px-4 py-2 text-sm text-stone-900 shadow-sm">
+            <pre class="whitespace-pre-wrap font-sans">{turn.content}</pre>
+          </div>
+          {view ? <ViewRenderer view={view} /> : null}
         </div>
       </div>
     );
