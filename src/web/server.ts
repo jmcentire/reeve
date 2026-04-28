@@ -7,6 +7,8 @@ import type { OauthProvider } from '../adapters/oauth/interface.js';
 import { IntuitOauthProvider } from '../adapters/oauth/intuit.js';
 import type { PaymentsConnect } from '../adapters/payments/interface.js';
 import { StripeConnectAdapter } from '../adapters/payments/stripe-connect.js';
+import { AnthropicTransport } from '../agents/runtime.js';
+import type { AgentTransport } from '../agents/runtime.js';
 import { loadEnv } from '../config/env.js';
 import { logger } from '../observability/logger.js';
 import type { SignetClient } from '../signet/interface.js';
@@ -16,6 +18,7 @@ import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
+import { operatorChatRoutes } from './operator/chat.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
 
 const env = loadEnv();
@@ -28,6 +31,7 @@ export interface BuildAppOptions {
   readonly paymentsConnect?: PaymentsConnect;
   readonly signet?: SignetClient;
   readonly oauthProviders?: readonly OauthProvider[];
+  readonly agentTransport?: AgentTransport;
 }
 
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -100,6 +104,13 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
 
   app.route('/', reviewQueueRoutes());
 
+  const agentTransport =
+    options.agentTransport ??
+    (env.ANTHROPIC_API_KEY
+      ? new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY })
+      : noopAgentTransport());
+  app.route('/', operatorChatRoutes({ transport: agentTransport }));
+
   app.get('/', (c) => {
     const auth = c.get('auth');
     if (!auth) return c.redirect('/login');
@@ -139,6 +150,20 @@ function noopEmailSender(): EmailSender {
         { to: msg.to, subject: msg.subject },
         'no email sender configured (set RESEND_API_KEY); message dropped',
       );
+    },
+  };
+}
+
+function noopAgentTransport(): AgentTransport {
+  return {
+    async run() {
+      logger.warn('no agent transport configured (set ANTHROPIC_API_KEY); using stub response');
+      return {
+        toolUses: [],
+        text: 'Reeve isn’t connected to an LLM in this environment yet — set ANTHROPIC_API_KEY and try again.',
+        stopReason: 'end_turn',
+        usage: { inputTokens: 0, outputTokens: 0 },
+      };
     },
   };
 }
