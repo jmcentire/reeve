@@ -16,6 +16,7 @@ import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
+import { reviewQueueRoutes } from './operator/review-queue.js';
 
 const env = loadEnv();
 
@@ -97,16 +98,12 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
     );
   }
 
+  app.route('/', reviewQueueRoutes());
+
   app.get('/', (c) => {
     const auth = c.get('auth');
     if (!auth) return c.redirect('/login');
-    return c.html(
-      `<!doctype html><html><body style="font-family: ui-sans-serif; max-width: 480px; margin: 48px auto; padding: 0 16px; color: #1c1917;">
-<h1 style="font-size: 22px; font-weight: 600;">Welcome, ${escapeHtml(auth.operator.displayName)}</h1>
-<p style="color:#57534e">You're signed in.</p>
-<form method="post" action="/logout"><button type="submit">Sign out</button></form>
-</body></html>`,
-    );
+    return c.redirect('/operator/review-queue');
   });
 
   return app;
@@ -144,15 +141,6 @@ function noopEmailSender(): EmailSender {
       );
     },
   };
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
