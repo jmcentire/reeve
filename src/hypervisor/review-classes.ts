@@ -39,6 +39,8 @@ export type ActionType =
   | 'send_payment_reminder'
   | 'issue_refund'
   | 'reply_to_dispute'
+  // Operator-facing config
+  | 'set_tenant_policy'
   // Restricted
   | 'close_account'
   | 'export_data'
@@ -58,6 +60,10 @@ export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
   send_payment_reminder: 'standard',
   issue_refund: 'sensitive',
   reply_to_dispute: 'sensitive',
+  // Policy changes affect every future action; sensitive by default
+  // even though the operator is the one proposing them — the operator
+  // reviews their own proposal in the queue, which is the point.
+  set_tenant_policy: 'sensitive',
   close_account: 'restricted',
   export_data: 'restricted',
   grant_capability: 'restricted',
