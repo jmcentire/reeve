@@ -1,10 +1,9 @@
 // QuickBooks Online importer. Tenant-scoped — uses the tenant's stored
 // Intuit OAuth tokens (and realmId) from the signet vault.
 //
-// v0 covers customers; invoices + line items land in 7b. The interface
-// is shaped so a single implementation can grow into multiple resource
-// types via additional `fetchX` methods, rather than introducing a
-// resource-per-class hierarchy.
+// Resources covered today: customers (7a), invoices + lines (7b). The
+// interface grows by adding `fetchX` methods rather than introducing a
+// resource-per-class hierarchy — keeps the call sites uniform.
 
 import type { TenantId } from '../../domain/types.js';
 
@@ -48,6 +47,47 @@ export interface FetchQBOCustomersResult {
   readonly hasMore: boolean;
 }
 
+export interface QBOInvoiceLine {
+  readonly lineNumber: number; // QBO Line.LineNum (1-indexed)
+  readonly externalItemId: string | null; // QBO ItemRef.value
+  readonly externalItemName: string | null; // QBO ItemRef.name (denormalized)
+  readonly description: string | null;
+  readonly quantity: number | null;
+  readonly unitPriceCents: number | null;
+  readonly amountCents: number;
+  readonly serviceDate: string | null; // YYYY-MM-DD
+}
+
+export interface QBOInvoice {
+  readonly externalId: string; // QBO Invoice.Id
+  readonly docNumber: string | null; // operator-visible invoice number
+  readonly externalCustomerId: string | null; // QBO CustomerRef.value
+  readonly txnDate: string | null; // YYYY-MM-DD
+  readonly dueDate: string | null; // YYYY-MM-DD
+  readonly totalCents: number;
+  readonly balanceCents: number;
+  // 'paid' if Balance == 0; 'partial' if 0 < Balance < TotalAmt;
+  // 'unpaid' if Balance == TotalAmt; 'void' if QBO flagged it; 'unknown'
+  // when neither field was decodable.
+  readonly status: 'paid' | 'partial' | 'unpaid' | 'void' | 'unknown';
+  readonly metaUpdatedAt: Date | null;
+  readonly lines: readonly QBOInvoiceLine[];
+  readonly raw: Readonly<Record<string, unknown>>;
+}
+
+export interface FetchQBOInvoicesArgs {
+  readonly tenantId: TenantId;
+  readonly pageSize?: number;
+  readonly cursor?: string | null;
+}
+
+export interface FetchQBOInvoicesResult {
+  readonly invoices: readonly QBOInvoice[];
+  readonly nextCursor: string | null;
+  readonly hasMore: boolean;
+}
+
 export interface QBOImporter {
   fetchCustomers(args: FetchQBOCustomersArgs): Promise<FetchQBOCustomersResult>;
+  fetchInvoices(args: FetchQBOInvoicesArgs): Promise<FetchQBOInvoicesResult>;
 }
