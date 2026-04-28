@@ -55,6 +55,17 @@ Enforced by Biome (lint check fails CI on cycle):
 - E2E tests: `tests/e2e/**/*.test.ts`. Full HTTP layer, real adapters against vendor sandboxes.
 - Property-based tests via `fast-check` for invariants like tenant isolation.
 
+## Verification — Local Only, No Remote CI
+
+Reeve has no GitHub Actions workflow and no remote CI provider. Verification runs locally via the `make verify` target and is enforced as a `git pre-push` hook in `.githooks/pre-push`.
+
+- After cloning, run `make hooks-install` once. This sets `core.hooksPath = .githooks` so the pre-push hook is invoked on every push.
+- `make verify` runs lint + type-check + unit tests + build. Hard gates; failure aborts the push.
+- The pre-push hook also runs integration tests if Docker is up and the reeve Postgres container is running. Skipped (with explicit warning) if Docker is not running. When the change touches persistence, adapters, or webhooks, the developer must verify integration tests pass before merging.
+- Bypass mechanism: `git push --no-verify`. Use only when intentional (e.g., docs-only change you've already verified some other way).
+
+Why no remote CI: at this stage reeve has one developer. Paid GitHub Actions minutes for a private repo is theater for that scale. When the team grows or external attestation is required (compliance, design-partner audits, public artifact verification), the workflow file gets written; for now it's not worth the spend or the velocity tax.
+
 ## Coding Style
 
 - TypeScript strict mode + `noUncheckedIndexedAccess`. No `any`. No non-null assertions.

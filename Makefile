@@ -1,21 +1,25 @@
 # Reeve dev interface. See docs/sprint-deliverables.md for what each target does.
 
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
+        verify build hooks-install \
         migrate migrate-create migrate-status migrate-rollback psql \
         deploy-staging clean docker-up docker-down
 
 help:
 	@echo "Reeve Makefile targets:"
 	@echo "  install            Install npm dependencies"
+	@echo "  hooks-install      Wire .githooks/ into git (run once after clone)"
 	@echo "  dev                Bring up Postgres + reeve dev server"
 	@echo "  docker-up          Bring up Postgres only"
 	@echo "  docker-down        Stop and remove dev containers"
+	@echo "  verify             Run all pre-push gates (lint + type-check + test + build)"
 	@echo "  test               Run unit tests"
 	@echo "  test-integration   Run integration tests (requires Postgres)"
 	@echo "  test-e2e           Run end-to-end tests"
 	@echo "  lint               Run Biome linter"
 	@echo "  lint-fix           Auto-fix lint issues"
 	@echo "  type-check         Run TypeScript type checker"
+	@echo "  build              Compile TypeScript to dist/"
 	@echo "  migrate            Apply pending DB migrations"
 	@echo "  migrate-create     Create a new migration (NAME=...)"
 	@echo "  migrate-status     Show migration status"
@@ -26,6 +30,13 @@ help:
 
 install:
 	npm install
+
+hooks-install:
+	git config core.hooksPath .githooks
+	@echo "Git hooks wired to .githooks/ — pre-push will run 'make verify'."
+
+verify: lint type-check test build
+	@echo "All pre-push gates passed."
 
 dev: docker-up
 	npm run dev
@@ -54,6 +65,9 @@ lint-fix:
 
 type-check:
 	npm run type-check
+
+build:
+	npm run build
 
 migrate: docker-up
 	./ops/scripts/migrate.sh up

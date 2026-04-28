@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Runs reeve's verification gates before any push. Equivalent to what an
+# external CI service would run; we run it locally because we are a one-
+# developer project and remote CI is not worth the spend at this stage.
+#
+# To enable: run `make hooks-install` once after cloning the repo. That
+# sets git's core.hooksPath to .githooks so this script is invoked
+# automatically on `git push`.
+#
+# Bypass (only when intentional): `git push --no-verify`.
+
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+echo "[pre-push] Running verification gates..."
+
+# Hard gates: must pass for any push.
+make verify
+
+# Soft gate: integration tests if Postgres is reachable. Skipped (with notice)
+# if Docker is not running. Integration tests are not optional in absolute
+# terms — Sprint 1+ requires them — but they require an external dependency
+# that may not be running on every developer-machine state.
+if docker info >/dev/null 2>&1 && docker compose ps postgres --status running 2>/dev/null | grep -q reeve-postgres; then
+  echo "[pre-push] Postgres is running — running integration tests."
+  make test-integration
+elif docker info >/dev/null 2>&1; then
+  echo "[pre-push] Docker is up but reeve Postgres container is not running."
+  echo "          Run 'make docker-up && make migrate && make test-integration'"
+  echo "          before merging if integration tests are relevant to this change."
+else
+  echo "[pre-push] Docker is not running — skipping integration tests."
+  echo "          If this push touches src/persistence/, src/adapters/, or webhooks,"
+  echo "          start Docker and run 'make test-integration' before merging."
+fi
+
+echo "[pre-push] All gates passed."

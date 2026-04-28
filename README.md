@@ -28,10 +28,15 @@ cd reeve
 cp .envrc.example .envrc
 direnv allow
 make install
+make hooks-install   # wires .githooks/pre-push for local verification
 make dev
 ```
 
-`make help` lists all targets.
+`make help` lists all targets. `make verify` runs all the pre-push gates manually.
+
+## Verification
+
+No remote CI. Verification is local. `make verify` runs lint + type-check + unit tests + build; the `.githooks/pre-push` hook runs the same gates plus integration tests if Postgres is up. See [`CLAUDE.md`](CLAUDE.md) for details.
 
 ## License
 
