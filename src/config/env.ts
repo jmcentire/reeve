@@ -9,6 +9,8 @@ const envSchema = z.object({
 
   ANTHROPIC_API_KEY: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),
+  REEVE_BASE_URL: z.string().url().default('http://localhost:8080'),
+  REEVE_MAGIC_LINK_FROM: z.string().default('Reeve <hello@reeve.tools>'),
 
   PLIVO_AUTH_ID: z.string().optional(),
   PLIVO_AUTH_TOKEN: z.string().optional(),

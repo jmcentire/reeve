@@ -1,19 +1,102 @@
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
+import type { EmailSender } from '../adapters/email/interface.js';
+import { ResendEmailSender } from '../adapters/email/resend.js';
 import { loadEnv } from '../config/env.js';
 import { logger } from '../observability/logger.js';
+import { type AuthFlows, createAuthFlows } from './auth/flows.js';
+import { sessionMiddleware } from './auth/middleware.js';
+import { authRoutes } from './auth/routes.js';
 
 const env = loadEnv();
 
-export const app = new Hono();
+export interface BuildAppOptions {
+  readonly emailSender?: EmailSender;
+  readonly baseUrl?: string;
+  readonly secureCookies?: boolean;
+  readonly authFlows?: AuthFlows;
+}
 
-app.get('/health', (c) =>
-  c.json({
-    status: 'ok',
-    version: process.env.npm_package_version ?? '0.0.0',
-    env: env.NODE_ENV,
-  }),
-);
+const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+export function buildApp(options: BuildAppOptions = {}): Hono {
+  const app = new Hono();
+
+  const baseUrl = options.baseUrl ?? env.REEVE_BASE_URL;
+  const secureCookies = options.secureCookies ?? env.NODE_ENV !== 'development';
+
+  const emailSender =
+    options.emailSender ??
+    (env.RESEND_API_KEY
+      ? new ResendEmailSender({
+          apiKey: env.RESEND_API_KEY,
+          defaultFrom: env.REEVE_MAGIC_LINK_FROM,
+        })
+      : noopEmailSender());
+
+  const flows =
+    options.authFlows ??
+    createAuthFlows({
+      emailSender,
+      baseUrl,
+      magicLinkSenderAddress: env.REEVE_MAGIC_LINK_FROM,
+    });
+
+  app.use('*', sessionMiddleware);
+
+  app.get('/health', (c) =>
+    c.json({
+      status: 'ok',
+      version: process.env.npm_package_version ?? '0.0.0',
+      env: env.NODE_ENV,
+    }),
+  );
+
+  app.route(
+    '/',
+    authRoutes({
+      flows,
+      secureCookies,
+      sessionMaxAgeMs: SESSION_MAX_AGE_MS,
+    }),
+  );
+
+  app.get('/', (c) => {
+    const auth = c.get('auth');
+    if (!auth) return c.redirect('/login');
+    return c.html(
+      `<!doctype html><html><body style="font-family: ui-sans-serif; max-width: 480px; margin: 48px auto; padding: 0 16px; color: #1c1917;">
+<h1 style="font-size: 22px; font-weight: 600;">Welcome, ${escapeHtml(auth.operator.displayName)}</h1>
+<p style="color:#57534e">You're signed in.</p>
+<form method="post" action="/logout"><button type="submit">Sign out</button></form>
+</body></html>`,
+    );
+  });
+
+  return app;
+}
+
+export const app = buildApp();
+
+function noopEmailSender(): EmailSender {
+  return {
+    async send(msg) {
+      logger.warn(
+        { to: msg.to, subject: msg.subject },
+        'no email sender configured (set RESEND_API_KEY); message dropped',
+      );
+    },
+  };
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = env.PORT;
