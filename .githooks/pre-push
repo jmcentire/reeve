@@ -26,12 +26,13 @@ TEST_HOST="${TEST_PG_HOST:-localhost}"
 TEST_PORT="${TEST_PG_PORT:-5432}"
 
 if pg_isready -h "$TEST_HOST" -p "$TEST_PORT" -q 2>/dev/null; then
-  echo "[pre-push] Postgres reachable at $TEST_HOST:$TEST_PORT — running integration tests."
+  echo "[pre-push] Postgres reachable at $TEST_HOST:$TEST_PORT — running integration + e2e tests."
   make test-integration
+  make test-e2e
 else
-  echo "[pre-push] No Postgres reachable at $TEST_HOST:$TEST_PORT — skipping integration tests."
-  echo "          If this push touches src/persistence/, src/adapters/, or webhooks,"
-  echo "          start Postgres and run 'make test-integration' before merging."
+  echo "[pre-push] No Postgres reachable at $TEST_HOST:$TEST_PORT — skipping integration and e2e tests."
+  echo "          If this push touches src/persistence/, src/adapters/, src/web/, or webhooks,"
+  echo "          start Postgres and run 'make test-integration test-e2e' before merging."
 fi
 
 echo "[pre-push] All gates passed."

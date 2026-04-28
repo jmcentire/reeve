@@ -60,8 +60,8 @@ test:
 test-integration: migrate-test
 	@DATABASE_URL="$(TEST_DATABASE_URL)" npm run test:integration
 
-test-e2e: docker-up migrate
-	npm run test:e2e
+test-e2e: migrate-test
+	@DATABASE_URL="$(TEST_DATABASE_URL)" npm run test:e2e
 
 lint:
 	npm run lint
