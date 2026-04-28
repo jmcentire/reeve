@@ -20,6 +20,8 @@ Pre-v0. Sprint 0 in progress. See `docs/sprint-deliverables.md` for the current 
 
 ## Dev quickstart
 
+Prereqs on your machine: Node 20+, Docker (Desktop / Colima / OrbStack), `direnv`, `dbmate` (`brew install dbmate` on macOS), and the API keys in `.envrc.example` populated via `~/.profile` or a private `.envrc`.
+
 ```bash
 git clone git@github.com:jmcentire/reeve.git
 cd reeve

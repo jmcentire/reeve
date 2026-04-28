@@ -2,6 +2,17 @@
 
 This file is the first thing Claude reads when working in this repo. The design docs in `docs/` are canonical for what reeve is and why; this file is the operating manual for how Claude should write code in it.
 
+## Identity (Non-Negotiable)
+
+When working on reeve:
+
+- Active `gh` account MUST be `jmcentire` (the personal account). Never switch to `jmc-wander` for any operation against this repo.
+- Per-repo git identity is `Jeremy McEntire <jandrewmcentire@gmail.com>`. The repo's `.git/config` already has this; do not modify.
+- All commits and pushes attribute to that identity. The permissions tool's pre-bash hook enforces this — git push will be blocked if the active gh account doesn't match the remote owner.
+- Co-Authored-By line on Claude commits: `Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>`.
+
+If a Wander task interleaves with reeve work, switch contexts cleanly — never assume "switch back to wander after pushing reeve" is the polite default. It isn't; it's an error.
+
 ## Read These First
 
 - `docs/architecture.md` — foundational decisions, principals, domain model, hypervisor, phase model.
