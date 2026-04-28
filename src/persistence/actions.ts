@@ -5,6 +5,7 @@
 
 import type { CustomerId, OperatorId, TenantId } from '../domain/types.js';
 import type { ReviewClass } from '../hypervisor/index.js';
+import { getAuthPool } from './auth-pool.js';
 import type { ConversationId } from './conversations.js';
 import { withTenant } from './tenant-context.js';
 
@@ -44,6 +45,8 @@ export interface Action {
   readonly customerId: CustomerId | null;
   readonly conversationId: ConversationId | null;
   readonly correlationId: string | null;
+  readonly shippedAt: Date | null;
+  readonly externalSendId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -64,6 +67,8 @@ interface Row {
   readonly customer_id: string | null;
   readonly conversation_id: string | null;
   readonly correlation_id: string | null;
+  readonly shipped_at: Date | null;
+  readonly external_send_id: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
@@ -85,6 +90,8 @@ function rowToAction(row: Row): Action {
     customerId: row.customer_id ? (row.customer_id as CustomerId) : null,
     conversationId: row.conversation_id ? (row.conversation_id as ConversationId) : null,
     correlationId: row.correlation_id,
+    shippedAt: row.shipped_at,
+    externalSendId: row.external_send_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -115,7 +122,7 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
         RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
                   payload, rationale, disposition, payload_final,
                   operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                  created_at, updated_at`,
+                  shipped_at, external_send_id, created_at, updated_at`,
       [
         tenantId,
         args.proposedBy,
@@ -142,7 +149,7 @@ export async function getActionById(tenantId: TenantId, id: ActionId): Promise<A
       `SELECT id, tenant_id, proposed_by, action_type, review_class, confidence,
               payload, rationale, disposition, payload_final,
               operator_id, decided_at, customer_id, conversation_id, correlation_id,
-              created_at, updated_at
+              shipped_at, external_send_id, created_at, updated_at
          FROM actions WHERE id = $1`,
       [id],
     );
@@ -167,7 +174,7 @@ export async function listPendingActions(
         `SELECT id, tenant_id, proposed_by, action_type, review_class, confidence,
                 payload, rationale, disposition, payload_final,
                 operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                created_at, updated_at
+                shipped_at, external_send_id, created_at, updated_at
            FROM actions
           WHERE disposition = 'pending'
             AND customer_id = $1
@@ -181,7 +188,7 @@ export async function listPendingActions(
       `SELECT id, tenant_id, proposed_by, action_type, review_class, confidence,
               payload, rationale, disposition, payload_final,
               operator_id, decided_at, customer_id, conversation_id, correlation_id,
-              created_at, updated_at
+              shipped_at, external_send_id, created_at, updated_at
          FROM actions
         WHERE disposition = 'pending'
         ORDER BY created_at ASC
@@ -216,7 +223,7 @@ export async function decideAction(
         RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
                   payload, rationale, disposition, payload_final,
                   operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                  created_at, updated_at`,
+                  shipped_at, external_send_id, created_at, updated_at`,
       [args.disposition, args.operatorId, args.payloadFinal ?? null, id],
     );
     const row = result.rows[0];
@@ -240,12 +247,42 @@ export async function markAutoShipped(tenantId: TenantId, id: ActionId): Promise
         RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
                   payload, rationale, disposition, payload_final,
                   operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                  created_at, updated_at`,
+                  shipped_at, external_send_id, created_at, updated_at`,
       [id],
     );
     const row = result.rows[0];
     if (!row) {
       throw new Error(`markAutoShipped: action ${id} not pending or not found`);
+    }
+    return rowToAction(row);
+  });
+}
+
+// Mark an operator-approved action as successfully shipped to the
+// vendor. Disposition stays 'approved' or 'edited' — the operator's
+// decision is invariant; this just records the side-effect result.
+export async function markActionShipped(
+  tenantId: TenantId,
+  id: ActionId,
+  externalSendId: string,
+): Promise<Action> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `UPDATE actions
+          SET shipped_at = now(),
+              external_send_id = $2
+        WHERE id = $1
+          AND disposition IN ('approved', 'edited')
+          AND shipped_at IS NULL
+        RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
+                  payload, rationale, disposition, payload_final,
+                  operator_id, decided_at, customer_id, conversation_id, correlation_id,
+                  shipped_at, external_send_id, created_at, updated_at`,
+      [id, externalSendId],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      throw new Error(`markActionShipped: action ${id} not approved/edited or already shipped`);
     }
     return rowToAction(row);
   });
@@ -268,11 +305,32 @@ export async function markActionFailed(
         RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
                   payload, rationale, disposition, payload_final,
                   operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                  created_at, updated_at`,
+                  shipped_at, external_send_id, created_at, updated_at`,
       [id, JSON.stringify({ failure_reason: reason, failed_at: new Date().toISOString() })],
     );
     const row = result.rows[0];
     if (!row) throw new Error(`markActionFailed: action ${id} not found`);
     return rowToAction(row);
   });
+}
+
+// Privileged cross-tenant lister. Returns actions that have been
+// approved or edited by the operator but not yet shipped to the vendor.
+// Used by the outbound shipper cycle; bypasses RLS the same way the
+// gmail polling cycle does its tenant enumeration. Application code
+// outside the jobs layer should never call this.
+export async function listShippableActions(limit = 200): Promise<readonly Action[]> {
+  const result = await getAuthPool().query<Row>(
+    `SELECT id, tenant_id, proposed_by, action_type, review_class, confidence,
+            payload, rationale, disposition, payload_final,
+            operator_id, decided_at, customer_id, conversation_id, correlation_id,
+            shipped_at, external_send_id, created_at, updated_at
+       FROM actions
+      WHERE disposition IN ('approved', 'edited')
+        AND shipped_at IS NULL
+      ORDER BY created_at ASC
+      LIMIT $1`,
+    [limit],
+  );
+  return result.rows.map(rowToAction);
 }
