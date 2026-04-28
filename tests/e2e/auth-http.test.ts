@@ -79,8 +79,8 @@ describe('signup → verify → authenticated → logout end-to-end', () => {
     const homeRes = await app.request('/', {
       headers: { Cookie: `${cookie.name}=${cookie.value}` },
     });
-    expect(homeRes.status).toBe(200);
-    expect(await homeRes.text()).toMatch(/welcome, e2e operator/i);
+    expect(homeRes.status).toBe(302);
+    expect(homeRes.headers.get('Location')).toBe('/operator/review-queue');
 
     const homeUnauthRes = await app.request('/');
     expect(homeUnauthRes.status).toBe(302);
