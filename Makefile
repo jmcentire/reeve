@@ -76,10 +76,17 @@ build:
 	npm run build
 
 migrate:
-	./ops/scripts/migrate.sh up
+	@DBMATE_NO_DUMP_SCHEMA=true ./ops/scripts/migrate.sh up
 
 migrate-test:
-	@DATABASE_URL="$(TEST_DATABASE_URL)" ./ops/scripts/migrate.sh up
+	@DBMATE_NO_DUMP_SCHEMA=true DATABASE_URL="$(TEST_DATABASE_URL)" ./ops/scripts/migrate.sh up
+
+# Dump the current schema to db/schema.sql. Uses a superuser connection so
+# the dump can read RLS-protected tables (the application role can't because
+# we enforce FORCE ROW LEVEL SECURITY).
+schema-dump:
+	@DATABASE_URL="postgres://jmcentire@localhost:5432/reeve?sslmode=disable" dbmate dump
+	@echo "Wrote db/schema.sql"
 
 migrate-create:
 	@if [ -z "$(NAME)" ]; then echo "Usage: make migrate-create NAME=descriptive_name"; exit 1; fi

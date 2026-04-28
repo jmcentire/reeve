@@ -1,15 +1,46 @@
 // Helpers for integration tests against a real Postgres. Each test that uses
 // these helpers runs in isolation by creating its own ephemeral tenant and
 // cleaning up after itself.
+//
+// Cleanup uses a privileged superuser connection with
+// session_replication_role = replica so it can bypass triggers (notably the
+// append-only triggers on the events table). This mirrors how production
+// retention will eventually age events out: with a privileged job, not
+// application code.
 
+import pg from 'pg';
 import { afterEach, beforeAll } from 'vitest';
 import type { Tenant, TenantId } from '../../../src/domain/types.js';
 import { tenantId as toTenantId } from '../../../src/domain/types.js';
 import { closePool, getPool } from '../../../src/persistence/pool.js';
-import { withTenant } from '../../../src/persistence/tenant-context.js';
 import { createTenant } from '../../../src/persistence/tenants.js';
 
 const createdTenantIds: TenantId[] = [];
+
+// Privileged cleanup pool. Uses jmcentire (Mac superuser) by default,
+// override with TEST_CLEANUP_DATABASE_URL.
+const cleanupConnString =
+  process.env.TEST_CLEANUP_DATABASE_URL ??
+  'postgres://jmcentire@localhost:5432/reeve_test?sslmode=disable';
+
+let cleanupPool: pg.Pool | undefined;
+
+function getCleanupPool(): pg.Pool {
+  if (cleanupPool) return cleanupPool;
+  cleanupPool = new pg.Pool({
+    connectionString: cleanupConnString,
+    max: 2,
+    idleTimeoutMillis: 5_000,
+  });
+  return cleanupPool;
+}
+
+async function closeCleanupPool(): Promise<void> {
+  if (cleanupPool) {
+    await cleanupPool.end();
+    cleanupPool = undefined;
+  }
+}
 
 // Each test or describe block can call this to get a fresh tenant.
 export async function createTestTenant(prefix = 'test'): Promise<Tenant> {
@@ -23,27 +54,32 @@ export async function createTestTenant(prefix = 'test'): Promise<Tenant> {
 }
 
 // Drop all data created by createTestTenant. Runs after each test.
-// Uses withTenant for each cleanup query so RLS context is set correctly
-// inside an explicit transaction.
+// Privileged path: bypasses both RLS (superuser has BYPASSRLS) and
+// append-only triggers (session_replication_role = replica).
 export async function cleanupTestTenants(): Promise<void> {
   if (createdTenantIds.length === 0) return;
-  // Snapshot the list and clear it before iterating, so a partial failure
-  // does not leave stale ids that re-ran cleanups would re-attempt.
   const ids = createdTenantIds.splice(0, createdTenantIds.length);
-  for (const id of ids) {
-    // operators has ON DELETE RESTRICT against tenants, so delete operators
-    // first. customer_* tables and signet_vault_stub use ON DELETE CASCADE.
-    await withTenant(id, async (client) => {
+  const pool = getCleanupPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SET LOCAL session_replication_role = 'replica'");
+    for (const id of ids) {
+      // Cascading FKs handle the rest. operators uses ON DELETE RESTRICT,
+      // so delete operators explicitly first.
       await client.query('DELETE FROM operators WHERE tenant_id = $1', [id]);
-    });
-    await withTenant(id, async (client) => {
       await client.query('DELETE FROM tenants WHERE id = $1', [id]);
-    });
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
   }
 }
 
-// Each test file using these helpers should call this in a top-level
-// beforeAll/afterEach.
+// Each test file using these helpers should call this at top level.
 export function registerTestHooks(): void {
   beforeAll(async () => {
     // Trigger pool initialization eagerly so connection failures show up
@@ -59,6 +95,11 @@ export function registerTestHooks(): void {
   afterEach(async () => {
     await cleanupTestTenants();
   });
+}
+
+export async function closeAllPools(): Promise<void> {
+  await closePool();
+  await closeCleanupPool();
 }
 
 export { closePool, toTenantId };
