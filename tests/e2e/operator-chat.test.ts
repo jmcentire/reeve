@@ -145,6 +145,82 @@ describe('operator chat HTTP', () => {
     expect(transport.calls.length).toBe(beforeCalls);
   });
 
+  it('renders a customer-profile card when the agent calls render_customer_profile', async () => {
+    const op = await signUpAndAuthenticate('render');
+
+    // Seed a customer with a message so the profile has something to show.
+    const { findOrCreateCustomerByEmail } = await import(
+      '../../src/persistence/customer-emails.js'
+    );
+    const { createConversation } = await import('../../src/persistence/conversations.js');
+    const { insertInboundEmail } = await import('../../src/persistence/messages.js');
+    const { getAuthPool } = await import('../../src/persistence/auth-pool.js');
+    const { hashToken } = await import('../../src/web/auth/tokens.js');
+    const cookieValue = op.cookie.split('=')[1] ?? '';
+    const sessionRow = await getAuthPool().query<{ tenant_id: string }>(
+      'SELECT tenant_id FROM operator_sessions WHERE token_hash = $1 AND revoked_at IS NULL',
+      [hashToken(cookieValue)],
+    );
+    const tenantId = mustBeDefined(sessionRow.rows[0]?.tenant_id);
+
+    const customer = await findOrCreateCustomerByEmail(
+      tenantId as never,
+      'bob@cust.example',
+      'Bob Customer',
+    );
+    const conv = await createConversation(tenantId as never, {
+      customerId: customer.customerId,
+      externalThreadId: 'thr-render-e2e',
+      externalThreadVendor: 'google',
+    });
+    await insertInboundEmail(tenantId as never, {
+      conversationId: conv.id,
+      customerId: customer.customerId,
+      externalId: 'e2e-render-1',
+      externalVendor: 'google',
+      subject: 'Need a plumber',
+      bodyText: 'Sink is leaking.',
+      bodyHtml: null,
+      inReplyToExternalId: null,
+      receivedAt: new Date('2026-04-29T10:00:00Z'),
+    });
+
+    transport.responses = [
+      {
+        toolUses: [
+          {
+            toolName: 'render_customer_profile',
+            input: {
+              customerId: customer.customerId,
+              summary: 'Bob asked about a leaking sink.',
+            },
+          },
+        ],
+        text: null,
+        stopReason: 'tool_use',
+        usage: { inputTokens: 50, outputTokens: 10 },
+      },
+    ];
+    const res = await app.request('/operator/chat/turn', {
+      method: 'POST',
+      headers: {
+        Cookie: op.cookie,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ message: "show me bob's account" }),
+    });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+
+    // The agent's prose summary appears.
+    expect(html).toContain('Bob asked about a leaking sink');
+    // The card itself rendered: customer name, email, message count, subject.
+    expect(html).toContain('Bob Customer');
+    expect(html).toContain('bob@cust.example');
+    expect(html).toContain('1 message');
+    expect(html).toContain('Need a plumber');
+  });
+
   it('records a system turn when the agent transport throws so the operator sees the failure', async () => {
     const op = await signUpAndAuthenticate('fail');
     transport.responses = [];
