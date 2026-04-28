@@ -9,8 +9,10 @@
   },
   "scripts": {
     "dev": "tsx watch src/web/server.ts",
+    "poller": "tsx src/bin/poller.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/web/server.js",
+    "start:poller": "node dist/bin/poller.js",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:e2e": "vitest run --project e2e",
@@ -27,6 +29,7 @@
     "@hono/node-server": "^1.13.0",
     "hono": "^4.6.0",
     "pg": "^8.13.0",
+    "pg-boss": "^10.4.2",
     "pino": "^9.5.0",
     "resend": "^4.0.0",
     "stripe": "^17.4.0",
