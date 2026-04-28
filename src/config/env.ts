@@ -17,15 +17,18 @@ const envSchema = z.object({
   TWILIO_ACCOUNT_SID: z.string().optional(),
   TWILIO_AUTH_TOKEN: z.string().optional(),
 
-  GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
-  GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
+  // <VENDOR>_REEVE_<ROLE> naming convention. Restricted key is optional —
+  // sandbox dev uses the secret key directly; production wants restricted.
+  GCP_REEVE_OAUTH_CLIENT_ID: z.string().optional(),
+  GCP_REEVE_OAUTH_CLIENT_SECRET: z.string().optional(),
 
-  STRIPE_SECRET_KEY: z.string().optional(),
-  STRIPE_CONNECT_CLIENT_ID: z.string().optional(),
-  STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  STRIPE_REEVE_SECRET_KEY: z.string().optional(),
+  STRIPE_REEVE_RESTRICTED_KEY: z.string().optional(),
+  STRIPE_REEVE_PUBLISHABLE_KEY: z.string().optional(),
+  STRIPE_REEVE_WEBHOOK_SECRET: z.string().optional(),
 
-  QBO_CLIENT_ID: z.string().optional(),
-  QBO_CLIENT_SECRET: z.string().optional(),
+  INTUIT_REEVE_CLIENT_ID: z.string().optional(),
+  INTUIT_REEVE_CLIENT_SECRET: z.string().optional(),
 
   R2_ACCESS_KEY_ID: z.string().optional(),
   R2_SECRET_ACCESS_KEY: z.string().optional(),
