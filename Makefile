@@ -74,6 +74,8 @@ type-check:
 
 build:
 	npm run build
+	@# Copy non-TS assets the runtime imports via import.meta.url
+	@mkdir -p dist/agents/prompts && cp -r src/agents/prompts/. dist/agents/prompts/
 
 migrate:
 	@DBMATE_NO_DUMP_SCHEMA=true ./ops/scripts/migrate.sh up

@@ -1,0 +1,246 @@
+// Receptionist agent role. Given an inbound email and recent timeline,
+// drafts a reply via the LLM, classifies it through the hypervisor, and
+// records the proposal as a pending action. The operator reviews and
+// approves/edits/rejects from the review queue.
+//
+// Phase 1 v0: every action queues — the receptionist's role here is
+// strictly to *propose*. The hypervisor's decision and rationale are
+// recorded on the action's rationale field for audit.
+
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import type { CustomerId, TenantId } from '../domain/types.js';
+import {
+  type Decision,
+  type ReviewClass,
+  classifyAction,
+  decide,
+  getCurrentPhase,
+} from '../hypervisor/index.js';
+import { type Action, createAction } from '../persistence/actions.js';
+import type { TimelineItem } from '../persistence/conversation-timeline.js';
+import type { ConversationId } from '../persistence/conversations.js';
+import type { AgentTool, AgentTransport } from './runtime.js';
+
+const PROPOSE_EMAIL_REPLY_TOOL: AgentTool = {
+  name: 'propose_email_reply',
+  description:
+    'Propose a draft email reply to the inbound message. The operator will review the draft before it is sent.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      to: { type: 'string', description: 'Recipient email address (the customer).' },
+      subject: { type: 'string', description: 'Subject line for the reply.' },
+      body: { type: 'string', description: 'Plain-text body of the reply.' },
+      reasoning: {
+        type: 'string',
+        description:
+          'One or two sentences for the operator: what you understood the customer to be asking, and why you drafted this reply.',
+      },
+    },
+    required: ['to', 'subject', 'body', 'reasoning'],
+  },
+};
+
+const FLAG_FOR_REVIEW_TOOL: AgentTool = {
+  name: 'flag_for_human_review',
+  description:
+    'Use only when you genuinely cannot draft a useful reply — abusive messages, legal threats, requests for irreversible actions outside your authority, or messages so off-topic that any draft would be guesswork.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      reason: { type: 'string', description: 'One sentence explaining why you flagged.' },
+    },
+    required: ['reason'],
+  },
+};
+
+const RECEPTIONIST_TOOLS: readonly AgentTool[] = [PROPOSE_EMAIL_REPLY_TOOL, FLAG_FOR_REVIEW_TOOL];
+
+let cachedPrompt: string | undefined;
+
+async function loadReceptionistPrompt(): Promise<string> {
+  if (cachedPrompt !== undefined) return cachedPrompt;
+  const promptUrl = new URL('./prompts/receptionist.md', import.meta.url);
+  cachedPrompt = await readFile(fileURLToPath(promptUrl), 'utf8');
+  return cachedPrompt;
+}
+
+export interface ReceptionistInput {
+  readonly tenantId: TenantId;
+  readonly operatorBusinessName: string;
+  readonly customerId: CustomerId | null;
+  readonly conversationId: ConversationId | null;
+  readonly correlationId: string | null;
+  readonly inboundFrom: string; // RFC 5322 address
+  readonly inboundFromAddress: string; // bare email
+  readonly inboundSubject: string;
+  readonly inboundBody: string;
+  readonly recentTimeline?: readonly TimelineItem[];
+}
+
+export interface ReceptionistRunArgs {
+  readonly transport: AgentTransport;
+  readonly input: ReceptionistInput;
+}
+
+export interface ReceptionistRunResult {
+  readonly action: Action;
+  readonly decision: Decision;
+}
+
+export async function runReceptionist(args: ReceptionistRunArgs): Promise<ReceptionistRunResult> {
+  const { transport, input } = args;
+
+  const prompt = (await loadReceptionistPrompt()).replace(
+    '{{operator_name}}',
+    input.operatorBusinessName,
+  );
+
+  const userText = buildUserContext(input);
+
+  const turn = await transport.run({
+    systemPrompt: prompt,
+    userText,
+    tools: RECEPTIONIST_TOOLS,
+  });
+
+  const toolUse = turn.toolUses[0];
+  if (!toolUse) {
+    return persistFlagged(input, 'no tool call returned by the agent', turn.text);
+  }
+
+  if (toolUse.toolName === 'flag_for_human_review') {
+    const reason = readString(toolUse.input.reason) ?? 'agent flagged for review';
+    return persistFlagged(input, reason, turn.text);
+  }
+
+  if (toolUse.toolName === 'propose_email_reply') {
+    return persistProposal(input, toolUse.input, turn);
+  }
+
+  // Unknown tool. Treat as a flag so the operator sees what happened.
+  return persistFlagged(input, `agent called unknown tool: ${toolUse.toolName}`, turn.text);
+}
+
+function buildUserContext(input: ReceptionistInput): string {
+  const parts: string[] = [];
+  parts.push('## Inbound message');
+  parts.push(`From: ${input.inboundFrom}`);
+  parts.push(`Subject: ${input.inboundSubject || '(no subject)'}`);
+  parts.push('');
+  parts.push(input.inboundBody);
+
+  if (input.recentTimeline && input.recentTimeline.length > 0) {
+    parts.push('');
+    parts.push('## Recent timeline (newest last)');
+    const ascending = [...input.recentTimeline].sort(
+      (a, b) => a.occurredAt.getTime() - b.occurredAt.getTime(),
+    );
+    for (const item of ascending) {
+      if (item.type === 'message') {
+        parts.push(
+          `- [${item.occurredAt.toISOString()}] message ${item.direction} (${item.channel}) — ${
+            item.subject ?? '(no subject)'
+          }: ${item.preview ?? ''}`,
+        );
+      } else {
+        parts.push(
+          `- [${item.occurredAt.toISOString()}] calendar event (${item.status}) — ${
+            item.summary ?? '(no summary)'
+          }`,
+        );
+      }
+    }
+  }
+
+  return parts.join('\n');
+}
+
+async function persistProposal(
+  input: ReceptionistInput,
+  toolInput: Readonly<Record<string, unknown>>,
+  turn: { text: string | null; usage: { inputTokens: number; outputTokens: number } },
+): Promise<ReceptionistRunResult> {
+  const to = readString(toolInput.to) ?? input.inboundFromAddress;
+  const subject = readString(toolInput.subject) ?? '';
+  const body = readString(toolInput.body) ?? '';
+  const reasoning = readString(toolInput.reasoning) ?? '';
+
+  const payload = { to, subject, body };
+  const reviewClass: ReviewClass = classifyAction({
+    actionType: 'send_email_reply',
+    payload,
+  });
+  const phase = await getCurrentPhase(input.tenantId, 'send_email_reply');
+  const decision = decide({
+    actionType: 'send_email_reply',
+    reviewClass,
+    confidence: 0.7, // v0 self-reported placeholder; apprentice replaces this in v0.5
+    phase,
+    signetPreflight: { allowed: true },
+  });
+
+  const action = await createAction(input.tenantId, {
+    proposedBy: 'receptionist',
+    actionType: 'send_email_reply',
+    reviewClass,
+    confidence: 0.7,
+    payload,
+    rationale: {
+      hypervisor_decision: decision.kind,
+      hypervisor_reason: decision.reason,
+      agent_reasoning: reasoning,
+      agent_text: turn.text,
+      tokens_in: turn.usage.inputTokens,
+      tokens_out: turn.usage.outputTokens,
+    },
+    disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
+    customerId: input.customerId,
+    conversationId: input.conversationId,
+    correlationId: input.correlationId,
+  });
+
+  return { action, decision };
+}
+
+async function persistFlagged(
+  input: ReceptionistInput,
+  reason: string,
+  agentText: string | null,
+): Promise<ReceptionistRunResult> {
+  // Flagged proposals are still recorded as pending so the operator can
+  // see them. The action_type captures that the agent didn't draft —
+  // the operator handles it directly.
+  const reviewClass: ReviewClass = 'sensitive'; // human-required by definition
+  const phase = await getCurrentPhase(input.tenantId, 'flag_for_human_review');
+  const decision = decide({
+    actionType: 'flag_for_human_review',
+    reviewClass,
+    confidence: 0,
+    phase,
+    signetPreflight: { allowed: true },
+  });
+  const action = await createAction(input.tenantId, {
+    proposedBy: 'receptionist',
+    actionType: 'flag_for_human_review',
+    reviewClass,
+    confidence: 0,
+    payload: { reason },
+    rationale: {
+      hypervisor_decision: decision.kind,
+      hypervisor_reason: decision.reason,
+      agent_text: agentText,
+      flag_reason: reason,
+    },
+    disposition: 'pending',
+    customerId: input.customerId,
+    conversationId: input.conversationId,
+    correlationId: input.correlationId,
+  });
+  return { action, decision };
+}
+
+function readString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
