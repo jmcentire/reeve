@@ -12,7 +12,14 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { CustomerId, OperatorId, TenantId } from '../domain/types.js';
+import {
+  type ReviewClass,
+  classifyAction,
+  decideWithPolicies,
+  getCurrentPhase,
+} from '../hypervisor/index.js';
 import { logger } from '../observability/logger.js';
+import { type ActionId, createAction } from '../persistence/actions.js';
 import { getConversationTimeline } from '../persistence/conversation-timeline.js';
 import { findCustomerByEmail } from '../persistence/customer-emails.js';
 import { type CustomerProfile, getCustomerProfile } from '../persistence/customer-profile.js';
@@ -72,10 +79,43 @@ const RENDER_CUSTOMER_PROFILE_TOOL: AgentTool = {
   },
 };
 
+const PROPOSE_POLICY_TOOL: AgentTool = {
+  name: 'propose_tenant_policy',
+  description:
+    'Propose a configuration change for the operator\'s tenant. Use this when the operator says something like "stop booking Sundays", "don\'t reply to anyone with @spam.example", or otherwise asks reeve to change a default behavior. Calling this tool queues a set_tenant_policy action for the operator to approve in the review queue — it does NOT take effect immediately. Return your one-line summary in the `summary` argument.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      key: {
+        type: 'string',
+        description:
+          'A short, snake_case key for the policy. Example: "no_sundays". Use an existing key when the operator is updating an existing policy; otherwise pick a clear new one.',
+      },
+      value: {
+        type: 'object',
+        description:
+          'Structured value for the policy. Shape depends on the key. For boolean toggles, use {"enabled": true} or {"enabled": false}.',
+      },
+      summary: {
+        type: 'string',
+        description:
+          'One short sentence the operator will see in chat: what you are queuing for their approval. Example: "I queued a policy: no Sunday bookings. Approve in the review queue when ready."',
+      },
+      notes: {
+        type: 'string',
+        description:
+          'Optional free-text annotation that will be saved with the policy when it is approved. Helpful when the policy has any nuance the operator might want to reread later.',
+      },
+    },
+    required: ['key', 'value', 'summary'],
+  },
+};
+
 const OPERATOR_TOOLS: readonly AgentTool[] = [
   FIND_CUSTOMER_TOOL,
   GET_TIMELINE_TOOL,
   RENDER_CUSTOMER_PROFILE_TOOL,
+  PROPOSE_POLICY_TOOL,
 ];
 
 // Tools whose output IS the agent's reply rather than data fed back
@@ -83,6 +123,12 @@ const OPERATOR_TOOLS: readonly AgentTool[] = [
 // renders the structured payload, and the agent's `summary` argument
 // becomes the turn's prose content.
 const RENDERING_TOOLS = new Set(['render_customer_profile']);
+
+// Tools that propose a queued action via the hypervisor. The agent's
+// call terminates the loop; the chat turn carries an action_id pointing
+// at the queued proposal so the operator can approve it from the review
+// queue (or, in 6c+, inline in the chat).
+const PROPOSAL_TOOLS = new Set(['propose_tenant_policy']);
 
 let cachedPrompt: string | undefined;
 
@@ -128,6 +174,7 @@ export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOpe
   let toolCallsMade = 0;
   let lastAgentText: string | null = null;
   let viewPayload: Readonly<Record<string, unknown>> | null = null;
+  let proposedActionId: ActionId | null = null;
   let userText = transcript;
 
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
@@ -155,6 +202,16 @@ export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOpe
       break;
     }
 
+    // Proposal tools terminate the loop too: the agent has handed off
+    // the request to the review queue. The chat turn carries the
+    // action id so the UI can link to it.
+    if (PROPOSAL_TOOLS.has(toolUse.toolName)) {
+      const proposal = await runProposalTool(args.tenantId, toolUse.toolName, toolUse.input);
+      lastAgentText = proposal.summary;
+      proposedActionId = proposal.actionId;
+      break;
+    }
+
     const toolResult = await runTool(args.tenantId, toolUse.toolName, toolUse.input);
     userText = `${transcript}\n\n[tool_result for ${toolUse.toolName}]\n${JSON.stringify(toolResult)}\n\nWith this result, reply to the operator.`;
   }
@@ -175,6 +232,7 @@ export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOpe
     role: 'agent',
     content: lastAgentText,
     payload,
+    ...(proposedActionId ? { actionId: proposedActionId } : {}),
   });
 
   return { operatorTurn, agentTurn, toolCallsMade };
@@ -338,10 +396,93 @@ function serializeCustomerProfile(profile: CustomerProfile): Record<string, unkn
   };
 }
 
+interface ProposalResult {
+  readonly summary: string;
+  readonly actionId: ActionId | null;
+}
+
+async function runProposalTool(
+  tenantId: TenantId,
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+): Promise<ProposalResult> {
+  switch (name) {
+    case 'propose_tenant_policy':
+      return proposeTenantPolicy(tenantId, input);
+    default:
+      return {
+        summary: `I tried to propose ${name} but I don't know how.`,
+        actionId: null,
+      };
+  }
+}
+
+async function proposeTenantPolicy(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+): Promise<ProposalResult> {
+  const key = readString(input.key);
+  const summary = readString(input.summary) ?? 'Policy proposal queued for your review.';
+  const value = readObject(input.value);
+  const notes = readString(input.notes);
+  if (!key || !value) {
+    return {
+      summary: 'I couldn’t queue that policy — I needed both a key and a value.',
+      actionId: null,
+    };
+  }
+
+  const actionType = 'set_tenant_policy';
+  const payload: Record<string, unknown> = { key, value };
+  if (notes) payload.notes = notes;
+
+  const reviewClass: ReviewClass = classifyAction({ actionType, payload });
+  const phase = await getCurrentPhase(tenantId, actionType);
+  const { decision } = await decideWithPolicies({
+    tenantId,
+    actionType,
+    reviewClass,
+    confidence: 1, // operator-initiated; the agent isn't guessing
+    phase,
+    payload,
+    signetPreflight: { allowed: true },
+  });
+
+  // Even rejected proposals get persisted as actions (with disposition
+  // 'rejected' on insert) so the operator can see them and the audit
+  // trail is intact. queue is the v0 happy path.
+  const action = await createAction(tenantId, {
+    proposedBy: 'operator-facing',
+    actionType,
+    reviewClass,
+    confidence: 1,
+    payload,
+    rationale: {
+      hypervisor_decision: decision.kind,
+      hypervisor_reason: decision.reason,
+      origin: 'operator_chat',
+    },
+    disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
+  });
+
+  if (decision.kind === 'reject') {
+    return {
+      summary: `I couldn’t queue that policy — ${decision.reason}.`,
+      actionId: action.id,
+    };
+  }
+  return { summary, actionId: action.id };
+}
+
 function readString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
 function readNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function readObject(value: unknown): Readonly<Record<string, unknown>> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
 }

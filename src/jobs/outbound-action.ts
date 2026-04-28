@@ -25,6 +25,7 @@ import {
   markActionShipped,
 } from '../persistence/actions.js';
 import { getConversationById } from '../persistence/conversations.js';
+import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 
 export interface ShipOutboundArgs {
   readonly emailSender: TenantEmailSender;
@@ -92,6 +93,9 @@ async function shipOne(
     case 'send_email_reply':
       await shipEmailReply(action, deps.emailSender);
       return { kind: 'shipped' };
+    case 'set_tenant_policy':
+      await shipTenantPolicy(action);
+      return { kind: 'shipped' };
     default:
       // Unsupported action types stay 'approved' but un-shipped. They
       // surface here every cycle until either:
@@ -104,6 +108,34 @@ async function shipOne(
       );
       return { kind: 'unsupported' };
   }
+}
+
+async function shipTenantPolicy(action: Action): Promise<void> {
+  // payload_final wins over payload (operator may have edited the
+  // proposal in the review queue). The handler is purely a database
+  // write — there's no vendor to call.
+  const payload = (action.payloadFinal ?? action.payload) as {
+    key?: string;
+    value?: Readonly<Record<string, unknown>>;
+    notes?: string | null;
+  };
+  if (typeof payload.key !== 'string' || !payload.key) {
+    throw new Error(`set_tenant_policy missing key for action ${action.id}`);
+  }
+  if (!payload.value || typeof payload.value !== 'object') {
+    throw new Error(`set_tenant_policy missing value for action ${action.id}`);
+  }
+  await applyTenantPolicy(action.tenantId as TenantId, {
+    key: payload.key,
+    value: payload.value,
+    setByActionId: action.id,
+    notes: payload.notes ?? null,
+  });
+  // The "external_send_id" is logically the action id itself for
+  // policy applications — no vendor produced an id, but we want to
+  // record that the side effect ran. Using the action id keeps the
+  // markActionShipped invariant intact.
+  await markActionShipped(action.tenantId as TenantId, action.id, action.id);
 }
 
 async function shipEmailReply(action: Action, sender: TenantEmailSender): Promise<void> {
