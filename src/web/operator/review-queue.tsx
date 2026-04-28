@@ -1,0 +1,394 @@
+// Operator review-queue UI. Server-rendered Hono JSX with Tailwind CDN
+// styling and HTMX for partial swaps — the operator approves, edits, or
+// rejects a pending action and only that card re-renders.
+//
+// Phase 1 v0: every action arrives with disposition='pending'. The
+// review queue is the only UI surface that moves an action to
+// approved | edited | rejected. Sprint 5 part 5d adds the outbound
+// shipper that picks up approved/edited actions and hands them to the
+// right adapter.
+
+import { Hono } from 'hono';
+import type { FC } from 'hono/jsx';
+import {
+  type Action,
+  type ActionId,
+  decideAction,
+  getActionById,
+  listPendingActions,
+  actionId as toActionId,
+} from '../../persistence/actions.js';
+import { requireAuth } from '../auth/middleware.js';
+
+export function reviewQueueRoutes(): Hono {
+  const app = new Hono();
+
+  app.get('/operator/review-queue', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    const pending = await listPendingActions(auth.tenantId);
+    return c.html(<ReviewQueuePage actions={pending} operatorName={auth.operator.displayName} />);
+  });
+
+  app.get('/operator/actions/:id', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    const id = toActionId(c.req.param('id'));
+    const action = await getActionById(auth.tenantId, id);
+    if (!action) return c.html(<NotFoundFragment />, 404);
+    return c.html(<ActionCard action={action} expanded />);
+  });
+
+  app.get('/operator/actions/:id/edit-form', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    const id = toActionId(c.req.param('id'));
+    const action = await getActionById(auth.tenantId, id);
+    if (!action) return c.html(<NotFoundFragment />, 404);
+    return c.html(<EditFormCard action={action} />);
+  });
+
+  // HTMX: approve. Returns the resolved-state card to swap in.
+  app.post('/operator/actions/:id/approve', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    const id = toActionId(c.req.param('id'));
+    try {
+      const updated = await decideAction(auth.tenantId, id, {
+        disposition: 'approved',
+        operatorId: auth.operator.id,
+      });
+      return c.html(<ResolvedCard action={updated} />);
+    } catch (err) {
+      return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
+    }
+  });
+
+  // HTMX: reject. Returns the resolved-state card.
+  app.post('/operator/actions/:id/reject', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    const id = toActionId(c.req.param('id'));
+    try {
+      const updated = await decideAction(auth.tenantId, id, {
+        disposition: 'rejected',
+        operatorId: auth.operator.id,
+      });
+      return c.html(<ResolvedCard action={updated} />);
+    } catch (err) {
+      return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
+    }
+  });
+
+  // HTMX: edit. Form-encoded body fields land here; we package them as
+  // payload_final and ship as 'edited'.
+  app.post('/operator/actions/:id/edit', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    const id = toActionId(c.req.param('id'));
+    const form = await c.req.formData();
+    const payloadFinal: Record<string, unknown> = {};
+    form.forEach((value, key) => {
+      if (typeof value === 'string') payloadFinal[key] = value;
+    });
+    try {
+      const updated = await decideAction(auth.tenantId, id, {
+        disposition: 'edited',
+        operatorId: auth.operator.id,
+        payloadFinal,
+      });
+      return c.html(<ResolvedCard action={updated} />);
+    } catch (err) {
+      return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
+    }
+  });
+
+  return app;
+}
+
+const ReviewQueuePage: FC<{ actions: readonly Action[]; operatorName: string }> = ({
+  actions,
+  operatorName,
+}) => (
+  <html lang="en">
+    <head>
+      <meta charSet="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <title>Review queue · Reeve</title>
+      <script src="https://cdn.tailwindcss.com" />
+      <script src="https://unpkg.com/htmx.org@2.0.3" />
+    </head>
+    <body class="bg-stone-50 text-stone-900 antialiased">
+      <main class="mx-auto max-w-3xl px-4 py-8">
+        <header class="flex items-baseline justify-between">
+          <h1 class="text-2xl font-semibold">Review queue</h1>
+          <span class="text-sm text-stone-500">Signed in as {operatorName}</span>
+        </header>
+        <p class="mt-1 text-sm text-stone-600">
+          {actions.length === 0
+            ? 'Nothing pending. The agent will draft replies as customer messages arrive.'
+            : `${actions.length} pending action${actions.length === 1 ? '' : 's'}.`}
+        </p>
+        <ul class="mt-6 flex flex-col gap-3" id="queue-list">
+          {actions.map((a) => (
+            <li key={a.id} id={cardId(a.id)}>
+              <ActionCard action={a} />
+            </li>
+          ))}
+        </ul>
+      </main>
+    </body>
+  </html>
+);
+
+const ActionCard: FC<{ action: Action; expanded?: boolean }> = ({ action, expanded }) => {
+  const accent = reviewClassAccent(action.reviewClass);
+  return (
+    <article
+      id={cardId(action.id)}
+      class={`rounded-lg border ${accent.border} ${accent.bg} p-4 shadow-sm`}
+    >
+      <header class="flex items-baseline justify-between">
+        <div>
+          <span class="text-xs uppercase tracking-wide text-stone-500">
+            {action.proposedBy} · {action.actionType}
+          </span>
+          <h2 class="mt-1 text-base font-semibold text-stone-900">{previewSubject(action)}</h2>
+        </div>
+        <span
+          class={`rounded-full px-2 py-0.5 text-xs font-medium ${accent.badgeBg} ${accent.badgeText}`}
+        >
+          {action.reviewClass}
+        </span>
+      </header>
+
+      <ProposalBody action={action} expanded={expanded ?? false} />
+
+      <Rationale action={action} />
+
+      <footer class="mt-4 flex items-center gap-2">
+        <button
+          type="button"
+          class="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
+          hx-post={`/operator/actions/${action.id}/approve`}
+          hx-target={`#${cardId(action.id)}`}
+          hx-swap="outerHTML"
+        >
+          Approve as-is
+        </button>
+        <button
+          type="button"
+          class="rounded-md bg-stone-200 px-3 py-1.5 text-sm font-medium text-stone-900 hover:bg-stone-300"
+          hx-get={`/operator/actions/${action.id}/edit-form`}
+          hx-target={`#${cardId(action.id)}`}
+          hx-swap="outerHTML"
+        >
+          Edit
+        </button>
+        <button
+          type="button"
+          class="ml-auto rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
+          hx-post={`/operator/actions/${action.id}/reject`}
+          hx-target={`#${cardId(action.id)}`}
+          hx-swap="outerHTML"
+          hx-confirm="Reject this draft? The customer won't receive a reply through reeve."
+        >
+          Reject
+        </button>
+      </footer>
+    </article>
+  );
+};
+
+// Edit form is requested via HTMX; replaces the card body with an inline
+// form. Submit posts to /edit, which swaps the resolved card back in.
+export const EditFormCard: FC<{ action: Action }> = ({ action }) => {
+  const payload = action.payload as { to?: string; subject?: string; body?: string };
+  return (
+    <article
+      id={cardId(action.id)}
+      class="rounded-lg border border-amber-200 bg-amber-50 p-4 shadow-sm"
+    >
+      <header class="flex items-baseline justify-between">
+        <span class="text-xs uppercase tracking-wide text-stone-500">
+          Editing {action.actionType}
+        </span>
+        <span class="text-xs text-stone-500">{action.reviewClass}</span>
+      </header>
+      <form
+        class="mt-3 flex flex-col gap-2"
+        hx-post={`/operator/actions/${action.id}/edit`}
+        hx-target={`#${cardId(action.id)}`}
+        hx-swap="outerHTML"
+      >
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="text-stone-600">To</span>
+          <input
+            class="rounded border border-stone-300 px-2 py-1 text-sm"
+            type="text"
+            name="to"
+            value={payload.to ?? ''}
+          />
+        </label>
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="text-stone-600">Subject</span>
+          <input
+            class="rounded border border-stone-300 px-2 py-1 text-sm"
+            type="text"
+            name="subject"
+            value={payload.subject ?? ''}
+          />
+        </label>
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="text-stone-600">Body</span>
+          <textarea
+            class="min-h-[8rem] rounded border border-stone-300 px-2 py-1 text-sm"
+            name="body"
+          >
+            {payload.body ?? ''}
+          </textarea>
+        </label>
+        <div class="mt-2 flex items-center gap-2">
+          <button
+            type="submit"
+            class="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
+          >
+            Approve edited
+          </button>
+          <button
+            type="button"
+            class="rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
+            hx-get={`/operator/actions/${action.id}`}
+            hx-target={`#${cardId(action.id)}`}
+            hx-swap="outerHTML"
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+    </article>
+  );
+};
+
+const ResolvedCard: FC<{ action: Action }> = ({ action }) => {
+  const tone =
+    action.disposition === 'rejected'
+      ? 'border-stone-300 bg-stone-100 text-stone-600'
+      : 'border-emerald-200 bg-emerald-50 text-emerald-900';
+  return (
+    <article id={cardId(action.id)} class={`rounded-lg border ${tone} p-3 text-sm`}>
+      <span class="font-medium">{action.disposition}</span>
+      {action.payloadFinal ? <span class="ml-1 text-stone-600">(edited)</span> : null}
+      <span class="ml-2 text-stone-500">— {action.actionType}</span>
+    </article>
+  );
+};
+
+const NotFoundFragment: FC = () => (
+  <div class="rounded-md border border-stone-300 bg-white p-3 text-sm text-stone-600">
+    Not found.
+  </div>
+);
+
+const ErrorFragment: FC<{ message: string }> = ({ message }) => (
+  <div class="rounded-md border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800">
+    {message}
+  </div>
+);
+
+const ProposalBody: FC<{ action: Action; expanded: boolean }> = ({ action, expanded }) => {
+  const payload = action.payload as { to?: string; subject?: string; body?: string };
+  return (
+    <div class="mt-3 rounded-md border border-stone-200 bg-white p-3 text-sm">
+      {payload.to ? (
+        <p class="text-xs text-stone-500">
+          To <span class="font-mono text-stone-700">{payload.to}</span>
+        </p>
+      ) : null}
+      {payload.subject ? <p class="mt-0.5 text-stone-900 font-medium">{payload.subject}</p> : null}
+      <pre class="mt-2 whitespace-pre-wrap font-sans text-stone-800">
+        {expanded ? (payload.body ?? '') : truncate(payload.body ?? '', 320)}
+      </pre>
+    </div>
+  );
+};
+
+const Rationale: FC<{ action: Action }> = ({ action }) => {
+  const r = action.rationale as Record<string, unknown>;
+  const reasoning = typeof r.agent_reasoning === 'string' ? r.agent_reasoning : null;
+  const decisionReason = typeof r.hypervisor_reason === 'string' ? r.hypervisor_reason : null;
+  if (!reasoning && !decisionReason) return null;
+  return (
+    <details class="mt-3 text-xs text-stone-600">
+      <summary class="cursor-pointer text-stone-500 hover:text-stone-700">Why this draft</summary>
+      <div class="mt-2 space-y-1">
+        {reasoning ? (
+          <p>
+            <span class="font-medium text-stone-700">Agent:</span> {reasoning}
+          </p>
+        ) : null}
+        {decisionReason ? (
+          <p>
+            <span class="font-medium text-stone-700">Hypervisor:</span> {decisionReason}
+          </p>
+        ) : null}
+      </div>
+    </details>
+  );
+};
+
+function reviewClassAccent(rc: Action['reviewClass']): {
+  border: string;
+  bg: string;
+  badgeBg: string;
+  badgeText: string;
+} {
+  switch (rc) {
+    case 'routine':
+      return {
+        border: 'border-stone-200',
+        bg: 'bg-white',
+        badgeBg: 'bg-stone-100',
+        badgeText: 'text-stone-700',
+      };
+    case 'standard':
+      return {
+        border: 'border-sky-200',
+        bg: 'bg-white',
+        badgeBg: 'bg-sky-100',
+        badgeText: 'text-sky-800',
+      };
+    case 'sensitive':
+      return {
+        border: 'border-amber-200',
+        bg: 'bg-amber-50',
+        badgeBg: 'bg-amber-100',
+        badgeText: 'text-amber-900',
+      };
+    case 'restricted':
+      return {
+        border: 'border-rose-300',
+        bg: 'bg-rose-50',
+        badgeBg: 'bg-rose-100',
+        badgeText: 'text-rose-900',
+      };
+  }
+}
+
+function previewSubject(action: Action): string {
+  const p = action.payload as { subject?: string; reason?: string };
+  return p.subject ?? p.reason ?? action.actionType;
+}
+
+function truncate(text: string, n: number): string {
+  if (text.length <= n) return text;
+  return `${text.slice(0, n).trimEnd()}…`;
+}
+
+function cardId(id: ActionId): string {
+  return `action-${id}`;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : 'Unknown error';
+}
