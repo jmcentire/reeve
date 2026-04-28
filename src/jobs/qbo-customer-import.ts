@@ -19,6 +19,7 @@ import {
   findOrCreateCustomerByEmail,
 } from '../persistence/customer-emails.js';
 import { createCustomer } from '../persistence/customers.js';
+import { backfillInvoiceCustomerLinks } from '../persistence/external-invoices.js';
 import { findImportedRecord, recordImport } from '../persistence/imported-records.js';
 
 export interface ImportQBOCustomersArgs {
@@ -119,6 +120,22 @@ async function ingestOne(tenantId: TenantId, qbo: QBOCustomer): Promise<IngestOu
     internalId: customer.id,
     raw: qbo.raw,
   });
+
+  // Back-fill any invoices that arrived before this customer was
+  // imported. The first customer-import pass after an invoice-import
+  // pass cleans up the dangling references in one go.
+  const backfilled = await backfillInvoiceCustomerLinks(
+    tenantId,
+    'qbo',
+    qbo.externalId,
+    customer.id,
+  );
+  if (backfilled > 0) {
+    logger.debug(
+      { tenantId, externalId: qbo.externalId, backfilled },
+      'qbo customer import: linked dangling invoices',
+    );
+  }
 
   return createdNew ? 'created' : 'linked';
 }
