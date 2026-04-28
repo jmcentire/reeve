@@ -2,11 +2,16 @@ import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import type { EmailSender } from '../adapters/email/interface.js';
 import { ResendEmailSender } from '../adapters/email/resend.js';
+import type { PaymentsConnect } from '../adapters/payments/interface.js';
+import { StripeConnectAdapter } from '../adapters/payments/stripe-connect.js';
 import { loadEnv } from '../config/env.js';
 import { logger } from '../observability/logger.js';
+import type { SignetClient } from '../signet/interface.js';
+import { getSignet } from '../signet/stub.js';
 import { type AuthFlows, createAuthFlows } from './auth/flows.js';
 import { sessionMiddleware } from './auth/middleware.js';
 import { authRoutes } from './auth/routes.js';
+import { stripeRoutes } from './auth/stripe-routes.js';
 
 const env = loadEnv();
 
@@ -15,6 +20,8 @@ export interface BuildAppOptions {
   readonly baseUrl?: string;
   readonly secureCookies?: boolean;
   readonly authFlows?: AuthFlows;
+  readonly paymentsConnect?: PaymentsConnect;
+  readonly signet?: SignetClient;
 }
 
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -60,6 +67,16 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
       sessionMaxAgeMs: SESSION_MAX_AGE_MS,
     }),
   );
+
+  const signet = options.signet ?? getSignet();
+  const paymentsConnect =
+    options.paymentsConnect ??
+    (env.STRIPE_REEVE_SECRET_KEY
+      ? new StripeConnectAdapter({ secretKey: env.STRIPE_REEVE_SECRET_KEY })
+      : undefined);
+  if (paymentsConnect) {
+    app.route('/', stripeRoutes({ paymentsConnect, signet, baseUrl }));
+  }
 
   app.get('/', (c) => {
     const auth = c.get('auth');
