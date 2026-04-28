@@ -1,0 +1,14 @@
+// Test-only env defaults. Loaded before any test module imports application
+// code so that `loadEnv()` succeeds without requiring real credentials in
+// CI or local test runs.
+
+process.env.NODE_ENV = process.env.NODE_ENV ?? 'test';
+process.env.LOG_LEVEL = process.env.LOG_LEVEL ?? 'fatal';
+process.env.PORT = process.env.PORT ?? '8081';
+
+process.env.DATABASE_URL =
+  process.env.DATABASE_URL ??
+  'postgres://reeve:reeve_dev_password@localhost:5432/reeve_test?sslmode=disable';
+
+process.env.SIGNET_STUB_ENCRYPTION_KEY =
+  process.env.SIGNET_STUB_ENCRYPTION_KEY ?? 'test-encryption-key-not-for-production-use';

@@ -1,5 +1,5 @@
 import pino from 'pino';
-import { loadEnv } from '../config/env.ts';
+import { loadEnv } from '../config/env.js';
 
 const env = loadEnv();
 
@@ -33,5 +33,8 @@ export type Logger = pino.Logger;
 export const logger: Logger = baseLogger;
 
 export function withCorrelation(correlationId: string, tenantId?: string): Logger {
-  return baseLogger.child({ correlation_id: correlationId, ...(tenantId ? { tenant_id: tenantId } : {}) });
+  return baseLogger.child({
+    correlation_id: correlationId,
+    ...(tenantId ? { tenant_id: tenantId } : {}),
+  });
 }

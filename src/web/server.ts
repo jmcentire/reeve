@@ -1,7 +1,7 @@
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
-import { loadEnv } from '../config/env.ts';
-import { logger } from '../observability/logger.ts';
+import { loadEnv } from '../config/env.js';
+import { logger } from '../observability/logger.js';
 
 const env = loadEnv();
 

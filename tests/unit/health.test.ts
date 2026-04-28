@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { app } from '../../src/web/server.ts';
+import { app } from '../../src/web/server.js';
 
 describe('GET /health', () => {
   it('returns 200 with status ok', async () => {
