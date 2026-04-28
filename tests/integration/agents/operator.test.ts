@@ -260,4 +260,71 @@ describe('runOperatorTurn', () => {
     // No view payload was attached when the lookup failed.
     expect(view).toBeUndefined();
   });
+
+  it('propose_tenant_policy queues a set_tenant_policy action and links it to the chat turn', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op-policy@example.com',
+      displayName: 'Op',
+    });
+    const transport = new ScriptedTransport([
+      toolUseResponse('propose_tenant_policy', {
+        key: 'no_sundays',
+        value: { enabled: true },
+        summary: 'Queued: no Sunday bookings. Approve in the review queue when ready.',
+        notes: 'requested by operator on 2026-04-29',
+      }),
+    ]);
+    const result = await runOperatorTurn({
+      transport,
+      tenantId: tenant.id,
+      tenantName: 'Op Plumbing',
+      operatorId: op.id,
+      operatorMessage: 'stop booking Sundays',
+    });
+
+    // Loop ends after one tool call; no further LLM round trip.
+    expect(transport.calls).toHaveLength(1);
+    expect(result.agentTurn.content).toContain('Queued');
+    // The chat turn carries the queued action id.
+    expect(result.agentTurn.actionId).not.toBeNull();
+
+    // The action exists, with the right shape and disposition='pending'.
+    const { listPendingActions } = await import('../../../src/persistence/actions.js');
+    const pending = await listPendingActions(tenant.id);
+    const policyAction = pending.find(
+      (a) => a.id === result.agentTurn.actionId && a.actionType === 'set_tenant_policy',
+    );
+    expect(policyAction).toBeDefined();
+    expect(policyAction?.payload).toMatchObject({
+      key: 'no_sundays',
+      value: { enabled: true },
+    });
+    expect(policyAction?.proposedBy).toBe('operator-facing');
+    expect(policyAction?.reviewClass).toBe('sensitive');
+  });
+
+  it('propose_tenant_policy with a missing key returns a polite error and creates no action', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op-policy-bad@example.com',
+      displayName: 'Op',
+    });
+    const transport = new ScriptedTransport([
+      toolUseResponse('propose_tenant_policy', {
+        // key omitted
+        value: { enabled: true },
+        summary: 'should fail',
+      }),
+    ]);
+    const result = await runOperatorTurn({
+      transport,
+      tenantId: tenant.id,
+      tenantName: 'Op',
+      operatorId: op.id,
+      operatorMessage: 'change something vague',
+    });
+    expect(result.agentTurn.content).toMatch(/couldn[’']t queue/);
+    expect(result.agentTurn.actionId).toBeNull();
+  });
 });
