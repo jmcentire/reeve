@@ -17,10 +17,8 @@ import {
   createConversation,
   findConversationByExternalThread,
 } from '../persistence/conversations.js';
-import { attachEmailToCustomer, findCustomerByEmail } from '../persistence/customer-emails.js';
-import { createCustomer } from '../persistence/customers.js';
+import { findOrCreateCustomerByEmail } from '../persistence/customer-emails.js';
 import { insertInboundEmail } from '../persistence/messages.js';
-import { withTenant } from '../persistence/tenant-context.js';
 import {
   getPollingState,
   recordPollingFailure,
@@ -100,10 +98,11 @@ async function ingestOne(
   msg: InboundEmailMessage,
 ): Promise<IngestOneOutcome> {
   // 1. Find or create customer by from-address.
-  const { customer, customerCreated } = await findOrCreateCustomerByEmail(
+  const displayNameHint = parseDisplayName(msg.from);
+  const { customer, created: customerCreated } = await findOrCreateCustomerByEmail(
     tenantId,
     msg.fromAddress,
-    msg.from,
+    displayNameHint,
   );
 
   // 2. Find or create conversation by (vendor, externalThreadId).
@@ -135,54 +134,6 @@ async function ingestOne(
     return { duplicate: true, customerCreated, conversationCreated };
   }
   return { duplicate: false, customerCreated, conversationCreated };
-}
-
-async function findOrCreateCustomerByEmail(
-  tenantId: TenantId,
-  email: string,
-  rawFrom: string,
-): Promise<{ customer: Customer; customerCreated: boolean }> {
-  const existing = await findCustomerByEmail(tenantId, email);
-  if (existing) {
-    const customer = await loadCustomer(tenantId, existing.customerId);
-    return { customer, customerCreated: false };
-  }
-  // Parse a display name from the rfc5322 "From" if possible.
-  const displayName = parseDisplayName(rawFrom) ?? email;
-  const customer = await createCustomer(tenantId, { displayName });
-  await attachEmailToCustomer(tenantId, customer.id, email);
-  return { customer, customerCreated: true };
-}
-
-async function loadCustomer(tenantId: TenantId, id: Customer['id']): Promise<Customer> {
-  return withTenant(tenantId, async (client) => {
-    const result = await client.query<{
-      id: string;
-      tenant_id: string;
-      display_name: string | null;
-      notes: string | null;
-      status: 'active' | 'archived' | 'merged';
-      merged_into_id: string | null;
-      created_at: Date;
-      updated_at: Date;
-    }>(
-      `SELECT id, tenant_id, display_name, notes, status, merged_into_id, created_at, updated_at
-         FROM customers WHERE id = $1`,
-      [id],
-    );
-    const row = result.rows[0];
-    if (!row) throw new Error(`customer ${id} not found in tenant ${tenantId}`);
-    return {
-      id: row.id as Customer['id'],
-      tenantId: row.tenant_id as TenantId,
-      displayName: row.display_name,
-      notes: row.notes,
-      status: row.status,
-      mergedIntoId: row.merged_into_id ? (row.merged_into_id as Customer['id']) : null,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
-  });
 }
 
 async function findOrCreateConversationByThread(
