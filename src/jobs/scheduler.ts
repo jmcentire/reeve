@@ -11,9 +11,11 @@ import { GoogleCalendarFetcher } from '../adapters/calendar/google.js';
 import { GmailInboundFetcher } from '../adapters/email/gmail-inbound.js';
 import { GmailTenantSender } from '../adapters/email/gmail-outbound.js';
 import { GoogleOauthProvider } from '../adapters/oauth/google.js';
+import { AnthropicTransport } from '../agents/runtime.js';
 import { loadEnv } from '../config/env.js';
 import { logger } from '../observability/logger.js';
 import { getSignet } from '../signet/stub.js';
+import { draftPendingMessages } from './draft-inbound.js';
 import { shipOutboundActions } from './outbound-action.js';
 import { pollAllTenantsForCalendar } from './poll-calendar.js';
 import { pollAllTenantsForEmail } from './poll-gmail.js';
@@ -21,6 +23,7 @@ import { pollAllTenantsForEmail } from './poll-gmail.js';
 const GMAIL_CYCLE_NAME = 'reeve.poll-gmail-all-tenants';
 const CALENDAR_CYCLE_NAME = 'reeve.poll-calendar-all-tenants';
 const OUTBOUND_CYCLE_NAME = 'reeve.ship-outbound-actions';
+const DRAFT_CYCLE_NAME = 'reeve.draft-pending-messages';
 const DEFAULT_CRON = '* * * * *'; // every minute
 
 let boss: PgBoss | undefined;
@@ -32,6 +35,8 @@ export interface StartSchedulerOptions {
   readonly calendarCron?: string;
   // Override the outbound cron (tests). Default: every minute.
   readonly outboundCron?: string;
+  // Override the draft cron (tests). Default: every minute.
+  readonly draftCron?: string;
 }
 
 export async function startScheduler(options: StartSchedulerOptions = {}): Promise<void> {
@@ -44,6 +49,10 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     logger.info('GCP OAuth not configured; scheduler not starting');
     return;
   }
+  if (!env.ANTHROPIC_API_KEY) {
+    logger.info('ANTHROPIC_API_KEY not configured; scheduler not starting');
+    return;
+  }
 
   const oauthProvider = new GoogleOauthProvider({
     clientId: env.GCP_REEVE_OAUTH_CLIENT_ID,
@@ -53,6 +62,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const gmailFetcher = new GmailInboundFetcher({ signet, googleOauthProvider: oauthProvider });
   const calendarFetcher = new GoogleCalendarFetcher({ signet, googleOauthProvider: oauthProvider });
   const gmailSender = new GmailTenantSender({ signet, googleOauthProvider: oauthProvider });
+  const agentTransport = new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY });
 
   boss = new PgBoss(env.DATABASE_URL);
   boss.on('error', (err) => {
@@ -96,15 +106,28 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     }
   });
 
+  await boss.work(DRAFT_CYCLE_NAME, async () => {
+    const start = Date.now();
+    try {
+      const result = await draftPendingMessages({ transport: agentTransport });
+      logger.info({ ...result, duration_ms: Date.now() - start }, 'draft cycle complete');
+    } catch (err) {
+      logger.error({ err }, 'draft cycle failed at the top level');
+      throw err;
+    }
+  });
+
   const gmailCron = options.gmailCron ?? DEFAULT_CRON;
   const calendarCron = options.calendarCron ?? DEFAULT_CRON;
   const outboundCron = options.outboundCron ?? DEFAULT_CRON;
+  const draftCron = options.draftCron ?? DEFAULT_CRON;
   await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
   await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
   await boss.schedule(OUTBOUND_CYCLE_NAME, outboundCron);
+  await boss.schedule(DRAFT_CYCLE_NAME, draftCron);
   logger.info(
-    { gmailCron, calendarCron, outboundCron },
-    'scheduler started; gmail polling, calendar polling, and outbound shipper armed',
+    { gmailCron, calendarCron, outboundCron, draftCron },
+    'scheduler started; gmail polling, calendar polling, outbound shipper, and draft cycle armed',
   );
 }
 
