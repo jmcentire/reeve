@@ -1,0 +1,37 @@
+import pino from 'pino';
+import { loadEnv } from '../config/env.ts';
+
+const env = loadEnv();
+
+const baseLogger = pino({
+  level: env.LOG_LEVEL,
+  base: { service: 'reeve', env: env.NODE_ENV },
+  timestamp: pino.stdTimeFunctions.isoTime,
+  redact: {
+    paths: [
+      'req.headers.authorization',
+      'req.headers.cookie',
+      '*.password',
+      '*.token',
+      '*.api_key',
+      '*.apiKey',
+      '*.secret',
+    ],
+    censor: '[REDACTED]',
+  },
+  ...(env.NODE_ENV === 'development'
+    ? {
+        transport: {
+          target: 'pino-pretty',
+          options: { colorize: true, singleLine: false, translateTime: 'HH:MM:ss.l' },
+        },
+      }
+    : {}),
+});
+
+export type Logger = pino.Logger;
+export const logger: Logger = baseLogger;
+
+export function withCorrelation(correlationId: string, tenantId?: string): Logger {
+  return baseLogger.child({ correlation_id: correlationId, ...(tenantId ? { tenant_id: tenantId } : {}) });
+}

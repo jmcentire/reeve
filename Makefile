@@ -1,0 +1,78 @@
+# Reeve dev interface. See docs/sprint-deliverables.md for what each target does.
+
+.PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
+        migrate migrate-create migrate-status migrate-rollback psql \
+        deploy-staging clean docker-up docker-down
+
+help:
+	@echo "Reeve Makefile targets:"
+	@echo "  install            Install npm dependencies"
+	@echo "  dev                Bring up Postgres + reeve dev server"
+	@echo "  docker-up          Bring up Postgres only"
+	@echo "  docker-down        Stop and remove dev containers"
+	@echo "  test               Run unit tests"
+	@echo "  test-integration   Run integration tests (requires Postgres)"
+	@echo "  test-e2e           Run end-to-end tests"
+	@echo "  lint               Run Biome linter"
+	@echo "  lint-fix           Auto-fix lint issues"
+	@echo "  type-check         Run TypeScript type checker"
+	@echo "  migrate            Apply pending DB migrations"
+	@echo "  migrate-create     Create a new migration (NAME=...)"
+	@echo "  migrate-status     Show migration status"
+	@echo "  migrate-rollback   Roll back most recent migration"
+	@echo "  psql               Open psql against the dev DB"
+	@echo "  deploy-staging     Deploy to fly.io staging app"
+	@echo "  clean              Remove build artifacts and caches"
+
+install:
+	npm install
+
+dev: docker-up
+	npm run dev
+
+docker-up:
+	docker compose up -d postgres
+	@./ops/scripts/wait-for-postgres.sh
+
+docker-down:
+	docker compose down
+
+test:
+	npm run test
+
+test-integration: docker-up migrate
+	npm run test:integration
+
+test-e2e: docker-up migrate
+	npm run test:e2e
+
+lint:
+	npm run lint
+
+lint-fix:
+	npm run lint:fix
+
+type-check:
+	npm run type-check
+
+migrate: docker-up
+	./ops/scripts/migrate.sh up
+
+migrate-create:
+	@if [ -z "$(NAME)" ]; then echo "Usage: make migrate-create NAME=descriptive_name"; exit 1; fi
+	./ops/scripts/migrate.sh new $(NAME)
+
+migrate-status:
+	./ops/scripts/migrate.sh status
+
+migrate-rollback:
+	./ops/scripts/migrate.sh rollback
+
+psql: docker-up
+	docker compose exec postgres psql -U reeve -d reeve
+
+deploy-staging:
+	flyctl deploy --config ops/fly.staging.toml --remote-only
+
+clean:
+	rm -rf dist node_modules .vitest-cache

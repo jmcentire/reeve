@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: reeve-postgres
+    environment:
+      POSTGRES_USER: reeve
+      POSTGRES_PASSWORD: reeve_dev_password
+      POSTGRES_DB: reeve
+    ports:
+      - "5432:5432"
+    volumes:
+      - reeve-postgres-data:/var/lib/postgresql/data
+      - ./ops/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reeve -d reeve"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  reeve-postgres-data:

@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.github
+.vitest-cache
+*.log
+.env
+.envrc
+docs
+tests
+ops/runbooks
+marketing
