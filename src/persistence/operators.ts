@@ -67,6 +67,22 @@ export async function getOperatorById(
   });
 }
 
+// Lists active operators for a tenant. Used by the morning-summary
+// cycle to address the email and append the chat turn under their id.
+export async function listActiveOperatorsForTenant(
+  tenantId: TenantId,
+): Promise<readonly Operator[]> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<OperatorRow>(
+      `SELECT id, tenant_id, email, display_name, status, created_at, updated_at
+         FROM operators
+        WHERE status = 'active'
+        ORDER BY created_at ASC`,
+    );
+    return result.rows.map(rowToOperator);
+  });
+}
+
 // PRIVILEGED. Looks up an operator by email without tenant context. Used
 // only by the magic-link auth flow. Production deployments should restrict
 // the auth-pool role's access to this single query path.
