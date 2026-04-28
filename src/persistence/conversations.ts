@@ -39,6 +39,22 @@ function rowToConversation(row: Row): Conversation {
   };
 }
 
+export async function getConversationById(
+  tenantId: TenantId,
+  id: ConversationId,
+): Promise<Conversation | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `SELECT id, tenant_id, customer_id, status, external_thread_id, external_thread_vendor
+         FROM conversations
+        WHERE id = $1`,
+      [id],
+    );
+    const row = result.rows[0];
+    return row ? rowToConversation(row) : null;
+  });
+}
+
 export async function findConversationByExternalThread(
   tenantId: TenantId,
   vendor: string,
