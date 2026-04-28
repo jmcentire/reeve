@@ -10,12 +10,15 @@ import PgBoss from 'pg-boss';
 import { GoogleCalendarFetcher } from '../adapters/calendar/google.js';
 import { GmailInboundFetcher } from '../adapters/email/gmail-inbound.js';
 import { GmailTenantSender } from '../adapters/email/gmail-outbound.js';
+import type { EmailSender } from '../adapters/email/interface.js';
+import { ResendEmailSender } from '../adapters/email/resend.js';
 import { GoogleOauthProvider } from '../adapters/oauth/google.js';
 import { AnthropicTransport } from '../agents/runtime.js';
 import { loadEnv } from '../config/env.js';
 import { logger } from '../observability/logger.js';
 import { getSignet } from '../signet/stub.js';
 import { draftPendingMessages } from './draft-inbound.js';
+import { runMorningSummaryCycle } from './morning-summary.js';
 import { shipOutboundActions } from './outbound-action.js';
 import { pollAllTenantsForCalendar } from './poll-calendar.js';
 import { pollAllTenantsForEmail } from './poll-gmail.js';
@@ -24,7 +27,12 @@ const GMAIL_CYCLE_NAME = 'reeve.poll-gmail-all-tenants';
 const CALENDAR_CYCLE_NAME = 'reeve.poll-calendar-all-tenants';
 const OUTBOUND_CYCLE_NAME = 'reeve.ship-outbound-actions';
 const DRAFT_CYCLE_NAME = 'reeve.draft-pending-messages';
+const MORNING_SUMMARY_CYCLE_NAME = 'reeve.morning-summary';
 const DEFAULT_CRON = '* * * * *'; // every minute
+// Morning summary fires at the top of each quarter hour. Tenant-local
+// 6 AM lands in the 06:00–06:14 window for everyone, regardless of
+// timezone, because we evaluate the predicate per tenant.
+const MORNING_SUMMARY_CRON = '*/15 * * * *';
 
 let boss: PgBoss | undefined;
 
@@ -37,6 +45,8 @@ export interface StartSchedulerOptions {
   readonly outboundCron?: string;
   // Override the draft cron (tests). Default: every minute.
   readonly draftCron?: string;
+  // Override the morning-summary cron (tests). Default: every 15 minutes.
+  readonly morningSummaryCron?: string;
 }
 
 export async function startScheduler(options: StartSchedulerOptions = {}): Promise<void> {
@@ -63,6 +73,16 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const calendarFetcher = new GoogleCalendarFetcher({ signet, googleOauthProvider: oauthProvider });
   const gmailSender = new GmailTenantSender({ signet, googleOauthProvider: oauthProvider });
   const agentTransport = new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY });
+  const morningEmailSender: EmailSender = env.RESEND_API_KEY
+    ? new ResendEmailSender({
+        apiKey: env.RESEND_API_KEY,
+        defaultFrom: env.REEVE_MAGIC_LINK_FROM,
+      })
+    : {
+        async send() {
+          /* noop in dev when RESEND_API_KEY is unset */
+        },
+      };
 
   boss = new PgBoss(env.DATABASE_URL);
   boss.on('error', (err) => {
@@ -117,17 +137,33 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     }
   });
 
+  await boss.work(MORNING_SUMMARY_CYCLE_NAME, async () => {
+    const start = Date.now();
+    try {
+      const result = await runMorningSummaryCycle({
+        emailSender: morningEmailSender,
+        senderAddress: env.REEVE_MAGIC_LINK_FROM,
+      });
+      logger.info({ ...result, duration_ms: Date.now() - start }, 'morning summary cycle complete');
+    } catch (err) {
+      logger.error({ err }, 'morning summary cycle failed at the top level');
+      throw err;
+    }
+  });
+
   const gmailCron = options.gmailCron ?? DEFAULT_CRON;
   const calendarCron = options.calendarCron ?? DEFAULT_CRON;
   const outboundCron = options.outboundCron ?? DEFAULT_CRON;
   const draftCron = options.draftCron ?? DEFAULT_CRON;
+  const morningSummaryCron = options.morningSummaryCron ?? MORNING_SUMMARY_CRON;
   await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
   await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
   await boss.schedule(OUTBOUND_CYCLE_NAME, outboundCron);
   await boss.schedule(DRAFT_CYCLE_NAME, draftCron);
+  await boss.schedule(MORNING_SUMMARY_CYCLE_NAME, morningSummaryCron);
   logger.info(
-    { gmailCron, calendarCron, outboundCron, draftCron },
-    'scheduler started; gmail polling, calendar polling, outbound shipper, and draft cycle armed',
+    { gmailCron, calendarCron, outboundCron, draftCron, morningSummaryCron },
+    'scheduler started; all cycles armed',
   );
 }
 

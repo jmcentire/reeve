@@ -10,6 +10,7 @@
 
 import type { Tenant, TenantId, TenantStatus } from '../domain/types.js';
 import { tenantId as toTenantId } from '../domain/types.js';
+import { getAuthPool } from './auth-pool.js';
 import { withSystem, withTenant } from './tenant-context.js';
 
 interface CreateTenantInput {
@@ -84,4 +85,18 @@ export async function getTenantById(id: TenantId): Promise<Tenant | null> {
     const row = result.rows[0];
     return row ? rowToTenant(row) : null;
   });
+}
+
+// Privileged cross-tenant lister. Used by scheduler cycles that iterate
+// every tenant (morning summary, etc.). Bypasses RLS the same way
+// listShippableActions does; application code outside src/jobs/ should
+// not call this.
+export async function listAllActiveTenants(): Promise<readonly Tenant[]> {
+  const result = await getAuthPool().query<TenantRow>(
+    `SELECT id, name, status, timezone, created_at, updated_at
+       FROM tenants
+      WHERE status = 'active'
+      ORDER BY created_at ASC`,
+  );
+  return result.rows.map(rowToTenant);
 }
