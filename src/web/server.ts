@@ -2,6 +2,9 @@ import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import type { EmailSender } from '../adapters/email/interface.js';
 import { ResendEmailSender } from '../adapters/email/resend.js';
+import { GoogleOauthProvider } from '../adapters/oauth/google.js';
+import type { OauthProvider } from '../adapters/oauth/interface.js';
+import { IntuitOauthProvider } from '../adapters/oauth/intuit.js';
 import type { PaymentsConnect } from '../adapters/payments/interface.js';
 import { StripeConnectAdapter } from '../adapters/payments/stripe-connect.js';
 import { loadEnv } from '../config/env.js';
@@ -10,6 +13,7 @@ import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
 import { type AuthFlows, createAuthFlows } from './auth/flows.js';
 import { sessionMiddleware } from './auth/middleware.js';
+import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
 
@@ -22,6 +26,7 @@ export interface BuildAppOptions {
   readonly authFlows?: AuthFlows;
   readonly paymentsConnect?: PaymentsConnect;
   readonly signet?: SignetClient;
+  readonly oauthProviders?: readonly OauthProvider[];
 }
 
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -78,6 +83,20 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
     app.route('/', stripeRoutes({ paymentsConnect, signet, baseUrl }));
   }
 
+  const oauthProviders = options.oauthProviders ?? defaultOauthProviders(env);
+  for (const provider of oauthProviders) {
+    const extraCallbackParams = provider.vendor === 'intuit' ? (['realmId'] as const) : undefined;
+    app.route(
+      '/',
+      oauthRoutes({
+        provider,
+        signet,
+        baseUrl,
+        ...(extraCallbackParams ? { extraCallbackParams } : {}),
+      }),
+    );
+  }
+
   app.get('/', (c) => {
     const auth = c.get('auth');
     if (!auth) return c.redirect('/login');
@@ -94,6 +113,27 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
 }
 
 export const app = buildApp();
+
+function defaultOauthProviders(env: ReturnType<typeof loadEnv>): readonly OauthProvider[] {
+  const providers: OauthProvider[] = [];
+  if (env.GCP_REEVE_OAUTH_CLIENT_ID && env.GCP_REEVE_OAUTH_CLIENT_SECRET) {
+    providers.push(
+      new GoogleOauthProvider({
+        clientId: env.GCP_REEVE_OAUTH_CLIENT_ID,
+        clientSecret: env.GCP_REEVE_OAUTH_CLIENT_SECRET,
+      }),
+    );
+  }
+  if (env.INTUIT_REEVE_CLIENT_ID && env.INTUIT_REEVE_CLIENT_SECRET) {
+    providers.push(
+      new IntuitOauthProvider({
+        clientId: env.INTUIT_REEVE_CLIENT_ID,
+        clientSecret: env.INTUIT_REEVE_CLIENT_SECRET,
+      }),
+    );
+  }
+  return providers;
+}
 
 function noopEmailSender(): EmailSender {
   return {
