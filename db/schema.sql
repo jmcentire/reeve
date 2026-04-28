@@ -190,6 +190,25 @@ ALTER TABLE ONLY public.actions FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: auth_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.auth_events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    event_type text NOT NULL,
+    actor text NOT NULL,
+    email public.citext,
+    operator_id uuid,
+    tenant_id uuid,
+    correlation_id uuid,
+    ip_address inet,
+    user_agent text,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: bookings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -370,6 +389,25 @@ ALTER TABLE ONLY public.invoices FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: magic_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.magic_links (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    email public.citext NOT NULL,
+    token_hash bytea NOT NULL,
+    purpose text NOT NULL,
+    pending_signup_payload jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    redeemed_at timestamp with time zone,
+    created_ip inet,
+    redeemed_ip inet,
+    CONSTRAINT magic_links_purpose_check CHECK ((purpose = ANY (ARRAY['signup'::text, 'login'::text])))
+);
+
+
+--
 -- Name: messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -390,6 +428,27 @@ CREATE TABLE public.messages (
 );
 
 ALTER TABLE ONLY public.messages FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: operator_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.operator_sessions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    operator_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    token_hash bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    last_seen_at timestamp with time zone DEFAULT now() NOT NULL,
+    revoked_at timestamp with time zone,
+    revoked_reason text,
+    created_ip inet,
+    user_agent text
+);
+
+ALTER TABLE ONLY public.operator_sessions FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -583,6 +642,14 @@ ALTER TABLE ONLY public.actions
 
 
 --
+-- Name: auth_events auth_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_events
+    ADD CONSTRAINT auth_events_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: bookings bookings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -679,11 +746,43 @@ ALTER TABLE ONLY public.invoices
 
 
 --
+-- Name: magic_links magic_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.magic_links
+    ADD CONSTRAINT magic_links_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: magic_links magic_links_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.magic_links
+    ADD CONSTRAINT magic_links_token_hash_key UNIQUE (token_hash);
+
+
+--
 -- Name: messages messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.messages
     ADD CONSTRAINT messages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: operator_sessions operator_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_sessions
+    ADD CONSTRAINT operator_sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: operator_sessions operator_sessions_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_sessions
+    ADD CONSTRAINT operator_sessions_token_hash_key UNIQUE (token_hash);
 
 
 --
@@ -785,6 +884,34 @@ CREATE INDEX actions_tenant_disposition_idx ON public.actions USING btree (tenan
 --
 
 CREATE INDEX actions_tenant_pending_idx ON public.actions USING btree (tenant_id, created_at DESC) WHERE (disposition = 'pending'::text);
+
+
+--
+-- Name: auth_events_correlation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_events_correlation_idx ON public.auth_events USING btree (correlation_id) WHERE (correlation_id IS NOT NULL);
+
+
+--
+-- Name: auth_events_email_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_events_email_idx ON public.auth_events USING btree (email, occurred_at DESC) WHERE (email IS NOT NULL);
+
+
+--
+-- Name: auth_events_event_type_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_events_event_type_idx ON public.auth_events USING btree (event_type, occurred_at DESC);
+
+
+--
+-- Name: auth_events_operator_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_events_operator_idx ON public.auth_events USING btree (operator_id, occurred_at DESC) WHERE (operator_id IS NOT NULL);
 
 
 --
@@ -921,6 +1048,27 @@ CREATE INDEX invoices_tenant_customer_idx ON public.invoices USING btree (tenant
 
 
 --
+-- Name: magic_links_email_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX magic_links_email_idx ON public.magic_links USING btree (email, created_at DESC);
+
+
+--
+-- Name: magic_links_expires_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX magic_links_expires_idx ON public.magic_links USING btree (expires_at) WHERE (redeemed_at IS NULL);
+
+
+--
+-- Name: magic_links_unredeemed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX magic_links_unredeemed_idx ON public.magic_links USING btree (token_hash) WHERE (redeemed_at IS NULL);
+
+
+--
 -- Name: messages_conversation_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -932,6 +1080,20 @@ CREATE INDEX messages_conversation_idx ON public.messages USING btree (conversat
 --
 
 CREATE INDEX messages_tenant_created_idx ON public.messages USING btree (tenant_id, created_at DESC);
+
+
+--
+-- Name: operator_sessions_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operator_sessions_active_idx ON public.operator_sessions USING btree (token_hash) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: operator_sessions_operator_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operator_sessions_operator_idx ON public.operator_sessions USING btree (operator_id);
 
 
 --
@@ -1009,6 +1171,27 @@ CREATE INDEX vendors_tenant_idx ON public.vendors USING btree (tenant_id);
 --
 
 CREATE TRIGGER actions_set_updated_at BEFORE UPDATE ON public.actions FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: auth_events auth_events_no_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER auth_events_no_delete BEFORE DELETE ON public.auth_events FOR EACH STATEMENT EXECUTE FUNCTION public.events_append_only();
+
+
+--
+-- Name: auth_events auth_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER auth_events_no_truncate BEFORE TRUNCATE ON public.auth_events FOR EACH STATEMENT EXECUTE FUNCTION public.events_append_only();
+
+
+--
+-- Name: auth_events auth_events_no_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER auth_events_no_update BEFORE UPDATE ON public.auth_events FOR EACH STATEMENT EXECUTE FUNCTION public.events_append_only();
 
 
 --
@@ -1146,6 +1329,22 @@ ALTER TABLE ONLY public.actions
 
 ALTER TABLE ONLY public.actions
     ADD CONSTRAINT actions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: auth_events auth_events_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_events
+    ADD CONSTRAINT auth_events_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES public.operators(id);
+
+
+--
+-- Name: auth_events auth_events_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_events
+    ADD CONSTRAINT auth_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 
 --
@@ -1357,6 +1556,22 @@ ALTER TABLE ONLY public.messages
 
 
 --
+-- Name: operator_sessions operator_sessions_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_sessions
+    ADD CONSTRAINT operator_sessions_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES public.operators(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operator_sessions operator_sessions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_sessions
+    ADD CONSTRAINT operator_sessions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: operators operators_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1511,6 +1726,12 @@ ALTER TABLE public.invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: operator_sessions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.operator_sessions ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: operators; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -1624,6 +1845,13 @@ CREATE POLICY tenant_isolation ON public.messages USING ((tenant_id = public.app
 
 
 --
+-- Name: operator_sessions tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.operator_sessions USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
 -- Name: operators tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -1714,4 +1942,7 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260427210800'),
     ('20260427210900'),
     ('20260427211000'),
-    ('20260427211100');
+    ('20260427211100'),
+    ('20260427211200'),
+    ('20260427211300'),
+    ('20260427211400');
