@@ -1,0 +1,69 @@
+// Review-class registry. Every action_type maps to a default review
+// class; per-payload overrides (e.g., quote amount thresholds) live in
+// classifier.ts on top of this baseline.
+//
+// The four classes from architecture.md:
+//   routine     — Phase 3 ships unconditionally
+//   standard    — Phase 3 ships if confidence above threshold
+//   sensitive   — always queues for review
+//   restricted  — never auto-ships, even in Phase 3
+//
+// The set of action_types here is a starting point; future sprints add
+// more as new agent roles ship. Any action_type the classifier doesn't
+// recognize falls back to 'sensitive' — fail-safe default.
+
+export type ReviewClass = 'routine' | 'standard' | 'sensitive' | 'restricted';
+
+export const REVIEW_CLASSES: readonly ReviewClass[] = [
+  'routine',
+  'standard',
+  'sensitive',
+  'restricted',
+] as const;
+
+// Action types known to the hypervisor at v0. New action types add an
+// entry here; classifier.ts may override based on payload contents.
+export type ActionType =
+  // Receptionist outputs
+  | 'send_email_reply'
+  | 'send_sms_reply'
+  | 'send_appointment_confirmation'
+  | 'send_faq_reply'
+  // Scheduler
+  | 'book_appointment'
+  | 'reschedule_appointment'
+  | 'cancel_appointment'
+  // Pricing
+  | 'send_quote'
+  // Collections
+  | 'send_payment_reminder'
+  | 'issue_refund'
+  | 'reply_to_dispute'
+  // Restricted
+  | 'close_account'
+  | 'export_data'
+  | 'grant_capability';
+
+// Default review class for each known action type. Per-payload upgrades
+// (e.g., a large quote → sensitive) layer on top in classifier.ts.
+export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
+  send_email_reply: 'standard',
+  send_sms_reply: 'standard',
+  send_appointment_confirmation: 'routine',
+  send_faq_reply: 'routine',
+  book_appointment: 'standard',
+  reschedule_appointment: 'standard',
+  cancel_appointment: 'standard',
+  send_quote: 'standard',
+  send_payment_reminder: 'standard',
+  issue_refund: 'sensitive',
+  reply_to_dispute: 'sensitive',
+  close_account: 'restricted',
+  export_data: 'restricted',
+  grant_capability: 'restricted',
+};
+
+// Fallback for unrecognized action types. Fail-safe: if the agent
+// proposes something we haven't taught the hypervisor about, treat it
+// as sensitive so a human looks before it ships.
+export const UNKNOWN_ACTION_REVIEW_CLASS: ReviewClass = 'sensitive';
