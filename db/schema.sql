@@ -431,6 +431,25 @@ ALTER TABLE ONLY public.messages FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: oauth_pending_states; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.oauth_pending_states (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    operator_id uuid NOT NULL,
+    vendor text NOT NULL,
+    state_hash bytea NOT NULL,
+    redirect_uri text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    redeemed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.oauth_pending_states FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: operator_sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -770,6 +789,22 @@ ALTER TABLE ONLY public.messages
 
 
 --
+-- Name: oauth_pending_states oauth_pending_states_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.oauth_pending_states
+    ADD CONSTRAINT oauth_pending_states_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: oauth_pending_states oauth_pending_states_state_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.oauth_pending_states
+    ADD CONSTRAINT oauth_pending_states_state_hash_key UNIQUE (state_hash);
+
+
+--
 -- Name: operator_sessions operator_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1080,6 +1115,20 @@ CREATE INDEX messages_conversation_idx ON public.messages USING btree (conversat
 --
 
 CREATE INDEX messages_tenant_created_idx ON public.messages USING btree (tenant_id, created_at DESC);
+
+
+--
+-- Name: oauth_pending_states_operator_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX oauth_pending_states_operator_idx ON public.oauth_pending_states USING btree (operator_id, created_at DESC);
+
+
+--
+-- Name: oauth_pending_states_unredeemed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX oauth_pending_states_unredeemed_idx ON public.oauth_pending_states USING btree (state_hash) WHERE (redeemed_at IS NULL);
 
 
 --
@@ -1556,6 +1605,22 @@ ALTER TABLE ONLY public.messages
 
 
 --
+-- Name: oauth_pending_states oauth_pending_states_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.oauth_pending_states
+    ADD CONSTRAINT oauth_pending_states_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES public.operators(id) ON DELETE CASCADE;
+
+
+--
+-- Name: oauth_pending_states oauth_pending_states_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.oauth_pending_states
+    ADD CONSTRAINT oauth_pending_states_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: operator_sessions operator_sessions_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1726,6 +1791,12 @@ ALTER TABLE public.invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: oauth_pending_states; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.oauth_pending_states ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: operator_sessions; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -1845,6 +1916,13 @@ CREATE POLICY tenant_isolation ON public.messages USING ((tenant_id = public.app
 
 
 --
+-- Name: oauth_pending_states tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.oauth_pending_states USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
 -- Name: operator_sessions tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -1945,4 +2023,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260427211100'),
     ('20260427211200'),
     ('20260427211300'),
-    ('20260427211400');
+    ('20260427211400'),
+    ('20260428020000');
