@@ -240,6 +240,8 @@ CREATE TABLE public.conversations (
     last_message_at timestamp with time zone DEFAULT now() NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    external_thread_id text,
+    external_thread_vendor text,
     CONSTRAINT conversations_status_check CHECK ((status = ANY (ARRAY['active'::text, 'archived'::text])))
 );
 
@@ -423,6 +425,12 @@ CREATE TABLE public.messages (
     author_operator_id uuid,
     action_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    external_id text,
+    external_vendor text,
+    subject text,
+    body_html text,
+    in_reply_to_external_id text,
+    received_at timestamp with time zone,
     CONSTRAINT messages_channel_check CHECK ((channel = ANY (ARRAY['sms'::text, 'voice'::text, 'email'::text, 'web'::text, 'system'::text]))),
     CONSTRAINT messages_direction_check CHECK ((direction = ANY (ARRAY['inbound'::text, 'outbound'::text])))
 );
@@ -606,6 +614,26 @@ CREATE TABLE public.signet_vault_stub (
 );
 
 ALTER TABLE ONLY public.signet_vault_stub FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: tenant_polling_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_polling_state (
+    tenant_id uuid NOT NULL,
+    vendor text NOT NULL,
+    channel text NOT NULL,
+    cursor text,
+    last_polled_at timestamp with time zone,
+    last_error text,
+    last_error_at timestamp with time zone,
+    consecutive_errors integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.tenant_polling_state FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -885,6 +913,14 @@ ALTER TABLE ONLY public.signet_vault_stub
 
 
 --
+-- Name: tenant_polling_state tenant_polling_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_polling_state
+    ADD CONSTRAINT tenant_polling_state_pkey PRIMARY KEY (tenant_id, vendor, channel);
+
+
+--
 -- Name: tenants tenants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -982,6 +1018,13 @@ CREATE INDEX bookings_tenant_resource_idx ON public.bookings USING btree (tenant
 --
 
 CREATE INDEX conversations_customer_idx ON public.conversations USING btree (customer_id);
+
+
+--
+-- Name: conversations_external_thread_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX conversations_external_thread_unique ON public.conversations USING btree (tenant_id, external_thread_vendor, external_thread_id) WHERE (external_thread_id IS NOT NULL);
 
 
 --
@@ -1108,6 +1151,13 @@ CREATE INDEX magic_links_unredeemed_idx ON public.magic_links USING btree (token
 --
 
 CREATE INDEX messages_conversation_idx ON public.messages USING btree (conversation_id, created_at);
+
+
+--
+-- Name: messages_external_id_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX messages_external_id_unique ON public.messages USING btree (tenant_id, external_vendor, external_id) WHERE (external_id IS NOT NULL);
 
 
 --
@@ -1332,6 +1382,13 @@ CREATE TRIGGER services_set_updated_at BEFORE UPDATE ON public.services FOR EACH
 --
 
 CREATE TRIGGER signet_vault_stub_set_updated_at BEFORE UPDATE ON public.signet_vault_stub FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: tenant_polling_state tenant_polling_state_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_polling_state_set_updated_at BEFORE UPDATE ON public.tenant_polling_state FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
@@ -1717,6 +1774,14 @@ ALTER TABLE ONLY public.signet_vault_stub
 
 
 --
+-- Name: tenant_polling_state tenant_polling_state_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_polling_state
+    ADD CONSTRAINT tenant_polling_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: vendors vendors_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1972,6 +2037,13 @@ CREATE POLICY tenant_isolation ON public.signet_vault_stub USING ((tenant_id = p
 
 
 --
+-- Name: tenant_polling_state tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.tenant_polling_state USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
 -- Name: tenants tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -1984,6 +2056,12 @@ CREATE POLICY tenant_isolation ON public.tenants USING ((id = public.app_current
 
 CREATE POLICY tenant_isolation ON public.vendors USING ((tenant_id = public.app_current_tenant_id()));
 
+
+--
+-- Name: tenant_polling_state; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenant_polling_state ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: tenants; Type: ROW SECURITY; Schema: public; Owner: -
@@ -2024,4 +2102,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260427211200'),
     ('20260427211300'),
     ('20260427211400'),
-    ('20260428020000');
+    ('20260428020000'),
+    ('20260428030000'),
+    ('20260428040000');
