@@ -20,20 +20,18 @@ echo "[pre-push] Running verification gates..."
 make verify
 
 # Soft gate: integration tests if Postgres is reachable. Skipped (with notice)
-# if Docker is not running. Integration tests are not optional in absolute
-# terms — Sprint 1+ requires them — but they require an external dependency
-# that may not be running on every developer-machine state.
-if docker info >/dev/null 2>&1 && docker compose ps postgres --status running 2>/dev/null | grep -q reeve-postgres; then
-  echo "[pre-push] Postgres is running — running integration tests."
+# if no Postgres responds. We don't care WHERE Postgres runs (native, Docker,
+# remote dev DB) — only that it's reachable on the configured host:port.
+TEST_HOST="${TEST_PG_HOST:-localhost}"
+TEST_PORT="${TEST_PG_PORT:-5432}"
+
+if pg_isready -h "$TEST_HOST" -p "$TEST_PORT" -q 2>/dev/null; then
+  echo "[pre-push] Postgres reachable at $TEST_HOST:$TEST_PORT — running integration tests."
   make test-integration
-elif docker info >/dev/null 2>&1; then
-  echo "[pre-push] Docker is up but reeve Postgres container is not running."
-  echo "          Run 'make docker-up && make migrate && make test-integration'"
-  echo "          before merging if integration tests are relevant to this change."
 else
-  echo "[pre-push] Docker is not running — skipping integration tests."
+  echo "[pre-push] No Postgres reachable at $TEST_HOST:$TEST_PORT — skipping integration tests."
   echo "          If this push touches src/persistence/, src/adapters/, or webhooks,"
-  echo "          start Docker and run 'make test-integration' before merging."
+  echo "          start Postgres and run 'make test-integration' before merging."
 fi
 
 echo "[pre-push] All gates passed."
