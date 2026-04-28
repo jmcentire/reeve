@@ -278,6 +278,45 @@ describe('shipOutboundActions', () => {
     expect(stored.disposition).toBe('failed');
   });
 
+  it('applies an approved set_tenant_policy action via the shipper', async () => {
+    const tenant = await createTestTenant();
+    const operator = await createOperator(tenant.id, {
+      email: 'policyop@example.com',
+      displayName: 'Op',
+    });
+    // Create + approve a set_tenant_policy action.
+    const action = await createAction(tenant.id, {
+      proposedBy: 'operator-facing',
+      actionType: 'set_tenant_policy',
+      reviewClass: 'sensitive',
+      confidence: 1,
+      payload: {
+        key: 'no_sundays',
+        value: { enabled: true },
+        notes: 'requested via chat',
+      },
+    });
+    await decideAction(tenant.id, action.id, {
+      disposition: 'approved',
+      operatorId: operator.id,
+    });
+
+    const sender = new StubSender();
+    await shipOutboundActions({ emailSender: sender });
+
+    // The policy is now active in the database.
+    const { getTenantPolicy } = await import('../../../src/persistence/tenant-policies.js');
+    const policy = mustBeDefined(await getTenantPolicy(tenant.id, 'no_sundays'));
+    expect(policy.value).toEqual({ enabled: true });
+    expect(policy.setByActionId).toBe(action.id);
+    expect(policy.notes).toBe('requested via chat');
+
+    // The action is marked shipped.
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.shippedAt).toBeInstanceOf(Date);
+    expect(stored.disposition).toBe('approved');
+  });
+
   function expectActionId(id: ActionId): void {
     expect(typeof id).toBe('string');
   }

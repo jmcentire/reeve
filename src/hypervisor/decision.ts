@@ -17,8 +17,15 @@
 //
 // A failed Signet preflight short-circuits to 'reject' regardless of
 // phase or class. Capability denial is a hard gate.
+//
+// `decide` is pure. `decideWithPolicies` is the I/O-aware wrapper that
+// fetches active tenant policies and short-circuits to reject if any
+// of them vote against the action. Application code calls
+// decideWithPolicies; tests of pure logic call decide.
 
+import type { TenantId } from '../domain/types.js';
 import { meetsConfidenceThreshold } from './confidence.js';
+import { type PolicyViolation, checkPolicies } from './policies.js';
 import type { ReviewClass } from './review-classes.js';
 
 export type Phase = 1 | 2 | 3;
@@ -84,4 +91,35 @@ export function decide(input: DecisionInput): Decision {
     kind: 'queue',
     reason: `phase 3 + standard class + confidence ${input.confidence.toFixed(2)} below threshold`,
   };
+}
+
+// I/O-aware wrapper around `decide`. Fetches active tenant policies
+// for this action, short-circuits to reject if any vote against it,
+// otherwise delegates to the pure decision function.
+export interface DecideWithPoliciesInput extends DecisionInput {
+  readonly tenantId: TenantId;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+export interface DecideWithPoliciesResult {
+  readonly decision: Decision;
+  readonly policyViolations: readonly PolicyViolation[];
+}
+
+export async function decideWithPolicies(
+  input: DecideWithPoliciesInput,
+): Promise<DecideWithPoliciesResult> {
+  const violations = await checkPolicies({
+    tenantId: input.tenantId,
+    actionType: input.actionType,
+    payload: input.payload,
+  });
+  if (violations.length > 0) {
+    const reason = violations.map((v) => `${v.policyKey}: ${v.reason}`).join('; ');
+    return {
+      decision: { kind: 'reject', reason: `policy denied — ${reason}` },
+      policyViolations: violations,
+    };
+  }
+  return { decision: decide(input), policyViolations: [] };
 }
