@@ -175,4 +175,89 @@ describe('runOperatorTurn', () => {
     expect(result.agentTurn.role).toBe('agent');
     expect(result.agentTurn.content).toMatch(/couldn[’']t finish/);
   });
+
+  it('render_customer_profile terminates the loop with a structured view payload', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op-render@example.com',
+      displayName: 'Op',
+    });
+    const customer = await findOrCreateCustomerByEmail(
+      tenant.id,
+      'bob@cust.example',
+      'Bob Customer',
+    );
+    const conv = await createConversation(tenant.id, {
+      customerId: customer.customerId,
+      externalThreadId: 'thr-render',
+      externalThreadVendor: 'google',
+    });
+    await insertInboundEmail(tenant.id, {
+      conversationId: conv.id,
+      customerId: customer.customerId,
+      externalId: 'render-1',
+      externalVendor: 'google',
+      subject: 'Need a plumber',
+      bodyText: 'Sink is leaking',
+      bodyHtml: null,
+      inReplyToExternalId: null,
+      receivedAt: new Date('2026-04-29T10:00:00Z'),
+    });
+
+    // The agent calls render_customer_profile directly; this should
+    // terminate the loop without any further LLM round trip.
+    const transport = new ScriptedTransport([
+      toolUseResponse('render_customer_profile', {
+        customerId: customer.customerId,
+        summary: 'Bob is asking about a leaking sink.',
+      }),
+    ]);
+    const result = await runOperatorTurn({
+      transport,
+      tenantId: tenant.id,
+      tenantName: 'Op Plumbing',
+      operatorId: op.id,
+      operatorMessage: "show me bob's account",
+    });
+
+    // Loop ended after one tool call; no second LLM round trip.
+    expect(result.toolCallsMade).toBe(1);
+    expect(transport.calls).toHaveLength(1);
+    expect(result.agentTurn.content).toBe('Bob is asking about a leaking sink.');
+
+    // The structured view payload made it onto the persisted turn.
+    const view = (
+      result.agentTurn.payload as { view?: { kind?: string; customerProfile?: unknown } }
+    ).view;
+    expect(view?.kind).toBe('customer_profile');
+    expect(view?.customerProfile).toMatchObject({
+      customer: { displayName: 'Bob Customer' },
+      messageCount: 1,
+    });
+  });
+
+  it('render_customer_profile with a missing customerId returns a polite error summary', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op-render-bad@example.com',
+      displayName: 'Op',
+    });
+    const transport = new ScriptedTransport([
+      toolUseResponse('render_customer_profile', {
+        customerId: '00000000-0000-0000-0000-000000000000',
+        summary: 'fail',
+      }),
+    ]);
+    const result = await runOperatorTurn({
+      transport,
+      tenantId: tenant.id,
+      tenantName: 'Op',
+      operatorId: op.id,
+      operatorMessage: 'show me an unknown customer',
+    });
+    expect(result.agentTurn.content).toMatch(/couldn[’']t find/);
+    const view = (result.agentTurn.payload as { view?: unknown }).view;
+    // No view payload was attached when the lookup failed.
+    expect(view).toBeUndefined();
+  });
 });

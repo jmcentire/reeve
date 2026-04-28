@@ -15,6 +15,7 @@ import type { CustomerId, OperatorId, TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
 import { getConversationTimeline } from '../persistence/conversation-timeline.js';
 import { findCustomerByEmail } from '../persistence/customer-emails.js';
+import { type CustomerProfile, getCustomerProfile } from '../persistence/customer-profile.js';
 import { listCustomers } from '../persistence/customers.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../persistence/operator-chat.js';
 import type { AgentTool, AgentTransport, AgentTurnResult } from './runtime.js';
@@ -50,7 +51,38 @@ const GET_TIMELINE_TOOL: AgentTool = {
   },
 };
 
-const OPERATOR_TOOLS: readonly AgentTool[] = [FIND_CUSTOMER_TOOL, GET_TIMELINE_TOOL];
+const RENDER_CUSTOMER_PROFILE_TOOL: AgentTool = {
+  name: 'render_customer_profile',
+  description:
+    "Render a customer-profile card for the operator. Use this when the operator wants to see who a customer is at a glance — contact info, recent activity, total messages. Calling this tool is a final answer; the chat UI renders the card alongside your one-line summary, so don't repeat the data in prose. Only call once you've identified the right customer (via find_customer_by_query if needed).",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      customerId: {
+        type: 'string',
+        description: 'The customer id (e.g. from find_customer_by_query).',
+      },
+      summary: {
+        type: 'string',
+        description:
+          'One short sentence (≤120 chars) introducing the card. Example: “Bob’s been in touch about a leaking sink.”',
+      },
+    },
+    required: ['customerId', 'summary'],
+  },
+};
+
+const OPERATOR_TOOLS: readonly AgentTool[] = [
+  FIND_CUSTOMER_TOOL,
+  GET_TIMELINE_TOOL,
+  RENDER_CUSTOMER_PROFILE_TOOL,
+];
+
+// Tools whose output IS the agent's reply rather than data fed back
+// into the next turn. When one is called, the loop stops, the chat UI
+// renders the structured payload, and the agent's `summary` argument
+// becomes the turn's prose content.
+const RENDERING_TOOLS = new Set(['render_customer_profile']);
 
 let cachedPrompt: string | undefined;
 
@@ -95,6 +127,7 @@ export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOpe
 
   let toolCallsMade = 0;
   let lastAgentText: string | null = null;
+  let viewPayload: Readonly<Record<string, unknown>> | null = null;
   let userText = transcript;
 
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
@@ -112,6 +145,16 @@ export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOpe
     }
 
     toolCallsMade += 1;
+
+    // Rendering tools terminate the loop: the agent's call is the
+    // final answer. The chat UI will render the structured view.
+    if (RENDERING_TOOLS.has(toolUse.toolName)) {
+      const rendered = await runRenderingTool(args.tenantId, toolUse.toolName, toolUse.input);
+      lastAgentText = rendered.summary;
+      viewPayload = rendered.payload;
+      break;
+    }
+
     const toolResult = await runTool(args.tenantId, toolUse.toolName, toolUse.input);
     userText = `${transcript}\n\n[tool_result for ${toolUse.toolName}]\n${JSON.stringify(toolResult)}\n\nWith this result, reply to the operator.`;
   }
@@ -124,11 +167,14 @@ export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOpe
     );
   }
 
+  const payload: Record<string, unknown> = { toolCallsMade };
+  if (viewPayload) payload.view = viewPayload;
+
   const agentTurn = await appendChatTurn(args.tenantId, {
     operatorId: args.operatorId,
     role: 'agent',
     content: lastAgentText,
-    payload: { toolCallsMade },
+    payload,
   });
 
   return { operatorTurn, agentTurn, toolCallsMade };
@@ -208,6 +254,88 @@ async function findCustomerByQuery(
     displayName: c.displayName,
     email: null,
   }));
+}
+
+interface RenderedView {
+  readonly summary: string;
+  // null when the rendering tool failed (e.g., customer not found): the
+  // summary explains the failure but no view payload is attached to the
+  // chat turn.
+  readonly payload: Readonly<Record<string, unknown>> | null;
+}
+
+async function runRenderingTool(
+  tenantId: TenantId,
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+): Promise<RenderedView> {
+  switch (name) {
+    case 'render_customer_profile': {
+      const customerId = readString(input.customerId);
+      const summary = readString(input.summary) ?? 'Profile';
+      if (!customerId) {
+        return {
+          summary: 'I needed a customerId to render the profile but none was provided.',
+          payload: null,
+        };
+      }
+      const profile = await getCustomerProfile(tenantId, customerId as CustomerId, {
+        timelineLimit: 10,
+      });
+      if (!profile) {
+        return {
+          summary: `I couldn’t find customer ${customerId}.`,
+          payload: null,
+        };
+      }
+      return {
+        summary,
+        payload: {
+          kind: 'customer_profile',
+          customerProfile: serializeCustomerProfile(profile),
+        },
+      };
+    }
+    default:
+      return {
+        summary: `I tried to render ${name} but I don't know how to render that.`,
+        payload: null,
+      };
+  }
+}
+
+// Wire-format serialization for the view payload. Dates become ISO
+// strings so the JSONB roundtrip through Postgres preserves them.
+function serializeCustomerProfile(profile: CustomerProfile): Record<string, unknown> {
+  return {
+    customer: {
+      id: profile.customer.id,
+      displayName: profile.customer.displayName,
+      notes: profile.customer.notes,
+      status: profile.customer.status,
+      createdAt: profile.customer.createdAt.toISOString(),
+    },
+    emails: profile.emails,
+    messageCount: profile.messageCount,
+    firstSeenAt: profile.firstSeenAt ? profile.firstSeenAt.toISOString() : null,
+    recentTimeline: profile.recentTimeline.map((it) => ({
+      type: it.type,
+      occurredAt: it.occurredAt.toISOString(),
+      ...(it.type === 'message'
+        ? {
+            direction: it.direction,
+            channel: it.channel,
+            subject: it.subject,
+            preview: it.preview,
+          }
+        : {
+            summary: it.summary,
+            startsAt: it.startsAt.toISOString(),
+            endsAt: it.endsAt.toISOString(),
+            status: it.status,
+          }),
+    })),
+  };
 }
 
 function readString(value: unknown): string | null {
