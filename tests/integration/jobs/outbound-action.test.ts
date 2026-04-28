@@ -1,0 +1,285 @@
+// Outbound shipper integration tests. Real Postgres for the actions
+// table; a stub TenantEmailSender so the cycle exercises end-to-end
+// without hitting Gmail.
+//
+// Asserts on the specific actions we create in each test (set-based
+// rather than count-based) so the suite is robust to leaked rows from
+// any prior crashed run.
+
+import { afterAll, describe, expect, it } from 'vitest';
+import type {
+  TenantEmailSender,
+  TenantOutboundEmail,
+  TenantOutboundResult,
+} from '../../../src/adapters/email/tenant-sender-interface.js';
+import { shipOutboundActions } from '../../../src/jobs/outbound-action.js';
+import {
+  type Action,
+  type ActionId,
+  createAction,
+  decideAction,
+  getActionById,
+} from '../../../src/persistence/actions.js';
+import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
+import { createConversation } from '../../../src/persistence/conversations.js';
+import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
+import { createOperator } from '../../../src/persistence/operators.js';
+import { mustBeDefined } from '../../_helpers/assertions.js';
+import {
+  closeAllPools,
+  createTestTenant,
+  registerTestHooks,
+} from '../_helpers/db-test-fixtures.js';
+
+registerTestHooks();
+
+afterAll(async () => {
+  await closeAllPools();
+  await closeAuthPool();
+});
+
+interface CapturedSend {
+  readonly tenantId: string;
+  readonly message: TenantOutboundEmail;
+}
+
+class StubSender implements TenantEmailSender {
+  readonly vendor = 'google';
+  sends: CapturedSend[] = [];
+  failOn: (m: TenantOutboundEmail) => boolean = () => false;
+  private idCounter = 0;
+  async send(args: {
+    tenantId: string;
+    message: TenantOutboundEmail;
+  }): Promise<TenantOutboundResult> {
+    if (this.failOn(args.message)) throw new Error('vendor: rate limited');
+    this.sends.push({ tenantId: args.tenantId, message: args.message });
+    this.idCounter += 1;
+    return {
+      externalId: `gmail-msg-${this.idCounter}`,
+      externalThreadId: args.message.externalThreadId ?? `gmail-thr-${this.idCounter}`,
+    };
+  }
+}
+
+async function approvedAction(
+  tenantId: ReturnType<typeof createTestTenant> extends Promise<{ id: infer I }> ? I : never,
+  args: {
+    payload: Record<string, unknown>;
+    payloadFinal?: Record<string, unknown>;
+    conversationId?: string;
+  },
+): Promise<Action> {
+  const operator = await createOperator(tenantId as never, {
+    email: `op-${Math.random().toString(36).slice(2, 6)}@example.com`,
+    displayName: 'Op',
+  });
+  const action = await createAction(tenantId as never, {
+    proposedBy: 'receptionist',
+    actionType: 'send_email_reply',
+    reviewClass: 'standard',
+    confidence: 0.8,
+    payload: args.payload,
+    ...(args.conversationId ? { conversationId: args.conversationId as never } : {}),
+  });
+  await decideAction(tenantId as never, action.id, {
+    disposition: args.payloadFinal ? 'edited' : 'approved',
+    operatorId: operator.id,
+    ...(args.payloadFinal ? { payloadFinal: args.payloadFinal } : {}),
+  });
+  return mustBeDefined(await getActionById(tenantId as never, action.id));
+}
+
+describe('shipOutboundActions', () => {
+  it('ships an approved send_email_reply via the email sender and marks shipped_at', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedAction(tenant.id, {
+      payload: {
+        to: 'bob@cust.example',
+        subject: 'Re: Need a plumber',
+        body: 'Tuesday at 2 works.',
+      },
+    });
+
+    const sender = new StubSender();
+    await shipOutboundActions({ emailSender: sender });
+
+    // The sender saw exactly one call for our action.
+    const ours = sender.sends.filter((s) => s.tenantId === tenant.id);
+    expect(ours).toHaveLength(1);
+    expect(ours[0]?.message).toMatchObject({
+      to: 'bob@cust.example',
+      subject: 'Re: Need a plumber',
+      bodyText: 'Tuesday at 2 works.',
+    });
+
+    // The action is marked shipped with a real external_send_id, but
+    // disposition stays 'approved' (the operator's decision is invariant).
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.shippedAt).toBeInstanceOf(Date);
+    expect(stored.externalSendId).toMatch(/^gmail-msg-/);
+    expect(stored.disposition).toBe('approved');
+  });
+
+  it('uses payload_final over payload when the operator edited the draft', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedAction(tenant.id, {
+      payload: { to: 'a@b.example', subject: 'orig', body: 'orig body' },
+      payloadFinal: { to: 'a@b.example', subject: 'edited', body: 'edited final body' },
+    });
+    expect(action.disposition).toBe('edited');
+
+    const sender = new StubSender();
+    await shipOutboundActions({ emailSender: sender });
+
+    const sent = mustBeDefined(sender.sends.find((s) => s.tenantId === tenant.id));
+    expect(sent.message.subject).toBe('edited');
+    expect(sent.message.bodyText).toBe('edited final body');
+
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.shippedAt).toBeInstanceOf(Date);
+    expect(stored.disposition).toBe('edited');
+  });
+
+  it('passes externalThreadId through when the conversation has a Gmail thread', async () => {
+    const tenant = await createTestTenant();
+    const customer = await findOrCreateCustomerByEmail(tenant.id, 'thr@cust.example');
+    const conv = await createConversation(tenant.id, {
+      customerId: customer.customerId,
+      externalThreadId: 'gmail-thread-XYZ',
+      externalThreadVendor: 'google',
+    });
+    await approvedAction(tenant.id, {
+      payload: { to: 'thr@cust.example', subject: 'Re: hi', body: 'reply body' },
+      conversationId: conv.id,
+    });
+
+    const sender = new StubSender();
+    await shipOutboundActions({ emailSender: sender });
+    const sent = mustBeDefined(sender.sends.find((s) => s.tenantId === tenant.id));
+    expect(sent.message.externalThreadId).toBe('gmail-thread-XYZ');
+  });
+
+  it('marks an action failed when the underlying send throws', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedAction(tenant.id, {
+      payload: { to: 'x@y.example', subject: 'hi', body: 'body' },
+    });
+    const sender = new StubSender();
+    sender.failOn = () => true;
+
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    const ourErr = result.errors.find((e) => e.actionId === action.id);
+    expect(ourErr?.error).toMatch(/rate limited/);
+
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('failed');
+    expect(stored.shippedAt).toBeNull();
+    expect(stored.rationale).toMatchObject({
+      failure_reason: expect.stringContaining('rate limited'),
+    });
+  });
+
+  it('does not re-ship an already-shipped action on a second cycle', async () => {
+    const tenant = await createTestTenant();
+    await approvedAction(tenant.id, {
+      payload: { to: 'once@cust.example', subject: 'hi', body: 'body' },
+    });
+    const sender = new StubSender();
+    await shipOutboundActions({ emailSender: sender });
+    const firstCount = sender.sends.filter((s) => s.tenantId === tenant.id).length;
+    expect(firstCount).toBe(1);
+
+    await shipOutboundActions({ emailSender: sender });
+    const secondCount = sender.sends.filter((s) => s.tenantId === tenant.id).length;
+    expect(secondCount).toBe(1); // unchanged
+  });
+
+  it('does not pick up rejected or pending actions', async () => {
+    const tenant = await createTestTenant();
+    const operator = await createOperator(tenant.id, {
+      email: 'rejop@example.com',
+      displayName: 'Op',
+    });
+
+    // Rejected action.
+    const rejected = await createAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.7,
+      payload: { to: 'rej@cust.example', subject: 'hi', body: 'body' },
+    });
+    await decideAction(tenant.id, rejected.id, {
+      disposition: 'rejected',
+      operatorId: operator.id,
+    });
+
+    // Pending action.
+    const pending = await createAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.7,
+      payload: { to: 'pend@cust.example', subject: 'hi', body: 'body' },
+    });
+
+    const sender = new StubSender();
+    await shipOutboundActions({ emailSender: sender });
+    expect(sender.sends.filter((s) => s.tenantId === tenant.id)).toHaveLength(0);
+
+    expect(mustBeDefined(await getActionById(tenant.id, rejected.id)).shippedAt).toBeNull();
+    expect(mustBeDefined(await getActionById(tenant.id, pending.id)).shippedAt).toBeNull();
+  });
+
+  it('skips action types it does not know how to ship (counted as unsupported)', async () => {
+    const tenant = await createTestTenant();
+    const operator = await createOperator(tenant.id, {
+      email: 'unsupop@example.com',
+      displayName: 'Op',
+    });
+    const action = await createAction(tenant.id, {
+      proposedBy: 'scheduler',
+      actionType: 'book_appointment', // no shipper handler yet
+      reviewClass: 'standard',
+      confidence: 0.7,
+      payload: { resourceId: 'fake', startsAt: new Date().toISOString() },
+    });
+    await decideAction(tenant.id, action.id, {
+      disposition: 'approved',
+      operatorId: operator.id,
+    });
+
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    // Our action should have contributed at least one to skippedUnsupported.
+    expect(result.skippedUnsupported).toBeGreaterThanOrEqual(1);
+
+    // The action stays approved-but-unshipped — it'll re-appear next cycle.
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.shippedAt).toBeNull();
+    expect(stored.disposition).toBe('approved');
+  });
+
+  it('ships fail when payload is missing required fields', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedAction(tenant.id, {
+      payload: { to: 'incomplete@cust.example' /* missing subject, body */ },
+    });
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    const ourErr = result.errors.find((e) => e.actionId === action.id);
+    expect(ourErr).toBeDefined();
+    expect(ourErr?.error).toMatch(/missing required fields/);
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('failed');
+  });
+
+  function expectActionId(id: ActionId): void {
+    expect(typeof id).toBe('string');
+  }
+  void expectActionId;
+});
