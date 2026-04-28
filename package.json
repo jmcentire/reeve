@@ -26,6 +26,7 @@
     "migrate:rollback": "dbmate rollback"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.91.1",
     "@hono/node-server": "^1.13.0",
     "hono": "^4.6.0",
     "pg": "^8.13.0",
