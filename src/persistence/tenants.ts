@@ -1,0 +1,87 @@
+// Tenant lifecycle. Most tenant operations require existing tenant context,
+// but tenant CREATION is necessarily a system operation — at the moment we
+// create a tenant, no tenant context exists yet.
+//
+// Tenant lookups by id can also happen pre-context (the auth flow looks
+// up the tenant of the operator-by-email; that lookup needs a SECURITY
+// DEFINER path). For now, this file provides:
+//   - createTenant: system-mode INSERT
+//   - getTenantById: tenant-mode SELECT (the regular path; RLS verifies)
+
+import type { Tenant, TenantId, TenantStatus } from '../domain/types.js';
+import { tenantId as toTenantId } from '../domain/types.js';
+import { withSystem, withTenant } from './tenant-context.js';
+
+interface CreateTenantInput {
+  readonly name: string;
+  readonly timezone?: string;
+  readonly status?: TenantStatus;
+}
+
+interface TenantRow {
+  readonly id: string;
+  readonly name: string;
+  readonly status: TenantStatus;
+  readonly timezone: string;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+}
+
+function rowToTenant(row: TenantRow): Tenant {
+  return {
+    id: toTenantId(row.id),
+    name: row.name,
+    status: row.status,
+    timezone: row.timezone,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+// System-mode insert. Creating a tenant is a privileged operation; in the
+// production app it is initiated by the signup flow (Sprint 2) which has
+// already authenticated the operator at a higher level.
+export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
+  return withSystem(async (client) => {
+    // Use a session-local privilege escalation: the application role does not
+    // have BYPASSRLS, so we cannot insert into tenants without setting up
+    // a context first. Use a transient self-referential context: insert into
+    // tenants returning id, and that id IS the tenant context for this row.
+    //
+    // Implementation: do an insert with a synthetic UUID, set context to
+    // that UUID, and run the insert.
+    await client.query('BEGIN');
+    try {
+      const idResult = await client.query<{ id: string }>('SELECT gen_random_uuid() AS id');
+      const newId = idResult.rows[0]?.id;
+      if (!newId) {
+        throw new Error('failed to generate tenant id');
+      }
+      await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [newId]);
+      const result = await client.query<TenantRow>(
+        `INSERT INTO tenants (id, name, status, timezone)
+         VALUES ($1, $2, COALESCE($3, 'pending'), COALESCE($4, 'America/Chicago'))
+         RETURNING id, name, status, timezone, created_at, updated_at`,
+        [newId, input.name, input.status ?? null, input.timezone ?? null],
+      );
+      await client.query('COMMIT');
+      const row = result.rows[0];
+      if (!row) throw new Error('insert tenant returned no row');
+      return rowToTenant(row);
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    }
+  });
+}
+
+export async function getTenantById(id: TenantId): Promise<Tenant | null> {
+  return withTenant(id, async (client) => {
+    const result = await client.query<TenantRow>(
+      'SELECT id, name, status, timezone, created_at, updated_at FROM tenants WHERE id = $1',
+      [id],
+    );
+    const row = result.rows[0];
+    return row ? rowToTenant(row) : null;
+  });
+}
