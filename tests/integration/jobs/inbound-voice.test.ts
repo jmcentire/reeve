@@ -6,6 +6,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { MemoryTelephony } from '../../../src/adapters/telephony/memory.js';
 import {
+  DefaultGreetingProvider,
   type VoicemailGreetingProvider,
   ingestCallInitiated,
   ingestRecordingSaved,
@@ -99,6 +100,29 @@ describe('ingestCallInitiated', () => {
     });
     expect(second.kind).toBe('duplicate');
     expect(adapter.answerCalls).toHaveLength(1); // unchanged
+  });
+});
+
+describe('DefaultGreetingProvider', () => {
+  it("uses the voicemail prompt when voice_mode='voicemail'", async () => {
+    const provider = new DefaultGreetingProvider(async () => ({
+      name: "Mary's Plumbing",
+      voiceMode: 'voicemail',
+    }));
+    const greeting = await provider.greetingFor('any' as never);
+    expect(greeting).toContain("Mary's Plumbing");
+    expect(greeting).toMatch(/leave a message/i);
+  });
+
+  it("uses the open-ended prompt when voice_mode='live'", async () => {
+    const provider = new DefaultGreetingProvider(async () => ({
+      name: "Mary's Plumbing",
+      voiceMode: 'live',
+    }));
+    const greeting = await provider.greetingFor('any' as never);
+    expect(greeting).toContain("Mary's Plumbing");
+    expect(greeting).toMatch(/tell me what you need/i);
+    expect(greeting).not.toMatch(/leave a message/i);
   });
 });
 

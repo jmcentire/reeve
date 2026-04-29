@@ -8,7 +8,7 @@
 //   - createTenant: system-mode INSERT
 //   - getTenantById: tenant-mode SELECT (the regular path; RLS verifies)
 
-import type { Tenant, TenantId, TenantStatus } from '../domain/types.js';
+import type { Tenant, TenantId, TenantStatus, VoiceMode } from '../domain/types.js';
 import { tenantId as toTenantId } from '../domain/types.js';
 import { getAuthPool } from './auth-pool.js';
 import { withSystem, withTenant } from './tenant-context.js';
@@ -24,6 +24,7 @@ interface TenantRow {
   readonly name: string;
   readonly status: TenantStatus;
   readonly timezone: string;
+  readonly voice_mode: VoiceMode;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
@@ -34,6 +35,7 @@ function rowToTenant(row: TenantRow): Tenant {
     name: row.name,
     status: row.status,
     timezone: row.timezone,
+    voiceMode: row.voice_mode,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -62,7 +64,7 @@ export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
       const result = await client.query<TenantRow>(
         `INSERT INTO tenants (id, name, status, timezone)
          VALUES ($1, $2, COALESCE($3, 'pending'), COALESCE($4, 'America/Chicago'))
-         RETURNING id, name, status, timezone, created_at, updated_at`,
+         RETURNING id, name, status, timezone, voice_mode, created_at, updated_at`,
         [newId, input.name, input.status ?? null, input.timezone ?? null],
       );
       await client.query('COMMIT');
@@ -76,10 +78,26 @@ export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
   });
 }
 
+// Set the tenant's voice answer mode. Tenant-context required (the
+// caller is the operator, not a system job).
+export async function setTenantVoiceMode(id: TenantId, mode: VoiceMode): Promise<Tenant> {
+  return withTenant(id, async (client) => {
+    const result = await client.query<TenantRow>(
+      `UPDATE tenants SET voice_mode = $2
+        WHERE id = $1
+        RETURNING id, name, status, timezone, voice_mode, created_at, updated_at`,
+      [id, mode],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error(`tenant ${id} not found`);
+    return rowToTenant(row);
+  });
+}
+
 export async function getTenantById(id: TenantId): Promise<Tenant | null> {
   return withTenant(id, async (client) => {
     const result = await client.query<TenantRow>(
-      'SELECT id, name, status, timezone, created_at, updated_at FROM tenants WHERE id = $1',
+      'SELECT id, name, status, timezone, voice_mode, created_at, updated_at FROM tenants WHERE id = $1',
       [id],
     );
     const row = result.rows[0];
@@ -93,7 +111,7 @@ export async function getTenantById(id: TenantId): Promise<Tenant | null> {
 // not call this.
 export async function listAllActiveTenants(): Promise<readonly Tenant[]> {
   const result = await getAuthPool().query<TenantRow>(
-    `SELECT id, name, status, timezone, created_at, updated_at
+    `SELECT id, name, status, timezone, voice_mode, created_at, updated_at
        FROM tenants
       WHERE status = 'active'
       ORDER BY created_at ASC`,

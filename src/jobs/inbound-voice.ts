@@ -27,7 +27,7 @@ import type {
   InboundVoiceTranscriptionSaved,
   Telephony,
 } from '../adapters/telephony/interface.js';
-import type { TenantId } from '../domain/types.js';
+import type { TenantId, VoiceMode } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
 import {
   createConversation,
@@ -232,21 +232,30 @@ function contentTypeFor(format: string): string {
   }
 }
 
-// Default greeting provider used in production. The greeting reads:
-//   "Hi, you've reached <business name>. Please leave a message after
-//    the tone and we'll get back to you."
-// The orchestrator's ingestCallInitiated calls greetingFor before
-// answering. Operators can override later by replacing this provider.
+// Default greeting provider. Branches on the tenant's voice_mode:
+//   'voicemail' — terse "leave a message" prompt
+//   'live'      — open-ended "how can I help" prompt that captures
+//                 more context up front. v0 still records and
+//                 transcribes the answer; v0.1 will hand off to a
+//                 Telnyx AI Assistant for real turn-taking, but the
+//                 'live' policy value is the same.
+// Operators can override by replacing this provider.
 export class DefaultGreetingProvider implements VoicemailGreetingProvider {
   constructor(
-    // Resolves a tenant id to its operator-facing business name. We
+    // Resolves a tenant id to its (business name, voice mode). We
     // don't import tenant persistence here because that adds a coupling
     // jobs/inbound-voice.ts wouldn't otherwise need; the caller wires
     // it up.
-    private readonly tenantNameLookup: (tenantId: TenantId) => Promise<string>,
+    private readonly tenantLookup: (tenantId: TenantId) => Promise<{
+      name: string;
+      voiceMode: VoiceMode;
+    }>,
   ) {}
   async greetingFor(tenantId: TenantId): Promise<string> {
-    const name = await this.tenantNameLookup(tenantId);
+    const { name, voiceMode } = await this.tenantLookup(tenantId);
+    if (voiceMode === 'live') {
+      return `Hi, you've reached ${name}. I can take a message — please tell me what you need, and ${name} will follow up with you shortly.`;
+    }
     return `Hi, you've reached ${name}. Please leave a message after the tone and we'll get back to you.`;
   }
 }

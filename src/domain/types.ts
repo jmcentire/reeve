@@ -16,11 +16,21 @@ export const customerId = (s: string): CustomerId => s as CustomerId;
 // Tenant lifecycle status. Mirror of the SQL CHECK constraint.
 export type TenantStatus = 'pending' | 'active' | 'suspended' | 'archived';
 
+// How the tenant wants reeve to answer inbound voice calls.
+//   'voicemail' — TTS greeting + record + transcribe (Sprint 3c flow)
+//   'live'      — open-ended greeting that captures more context
+//                 ("How can I help?" rather than "Leave a message").
+//                 v0 still records and transcribes; real-time
+//                 turn-taking via Telnyx AI Assistants lands in v0.1
+//                 under this same policy value.
+export type VoiceMode = 'voicemail' | 'live';
+
 export interface Tenant {
   readonly id: TenantId;
   readonly name: string;
   readonly status: TenantStatus;
   readonly timezone: string;
+  readonly voiceMode: VoiceMode;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
