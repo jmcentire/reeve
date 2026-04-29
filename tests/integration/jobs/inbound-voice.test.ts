@@ -164,10 +164,17 @@ describe('ingestRecordingSaved', () => {
 
     expect(result.kind).toBe('stored');
     if (result.kind !== 'stored') throw new Error('expected stored');
-    expect(result.objectKey).toMatch(/^recordings\/.*\/call_rec\.mp3$/);
+    // Key includes tenant and customer ids — not just tenant — so
+    // SAR/delete enumeration works by customer prefix.
+    expect(result.objectKey).toMatch(
+      new RegExp(`^recordings/${tenant.id}/[0-9a-f-]+/call_rec\\.mp3$`),
+    );
 
+    const customerId = (await findCustomerByPhone(tenant.id, '+15555550199'))?.customerId;
+    if (!customerId) throw new Error('expected customer');
     const stored = await storage.getRecording({
       tenantId: tenant.id,
+      customerId,
       callId: 'call_rec',
       extension: 'mp3',
     });
