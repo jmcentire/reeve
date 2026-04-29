@@ -53,23 +53,53 @@ export async function createTestTenant(prefix = 'test'): Promise<Tenant> {
   return tenant;
 }
 
+// Tables with a `tenant_id` column we'll wipe between tests. Discovered
+// via information_schema once at startup so a new business table doesn't
+// silently leak rows across test files. Deliberately excludes
+// `tenants` itself (cleared at the end after children are gone).
+let cachedTenantChildTables: readonly string[] | undefined;
+
+async function discoverTenantChildTables(): Promise<readonly string[]> {
+  if (cachedTenantChildTables) return cachedTenantChildTables;
+  const pool = getCleanupPool();
+  const result = await pool.query<{ table_name: string }>(
+    `SELECT c.table_name
+       FROM information_schema.columns c
+       JOIN information_schema.tables t
+         ON t.table_schema = c.table_schema
+        AND t.table_name = c.table_name
+      WHERE c.column_name = 'tenant_id'
+        AND c.table_schema = 'public'
+        AND t.table_type = 'BASE TABLE'
+        AND t.table_name <> 'tenants'
+      ORDER BY c.table_name`,
+  );
+  cachedTenantChildTables = result.rows.map((r) => r.table_name);
+  return cachedTenantChildTables;
+}
+
 // Drop all data created by createTestTenant. Runs after each test.
-// Privileged path: bypasses both RLS (superuser has BYPASSRLS) and
-// append-only triggers (session_replication_role = replica).
+// Privileged path: bypasses RLS (superuser has BYPASSRLS) and append-
+// only triggers (session_replication_role = replica). We can't rely on
+// FK cascade here — replica mode disables those triggers too — so we
+// delete from every business table that carries a tenant_id, then the
+// tenant itself.
 export async function cleanupTestTenants(): Promise<void> {
   if (createdTenantIds.length === 0) return;
   const ids = createdTenantIds.splice(0, createdTenantIds.length);
+  const childTables = await discoverTenantChildTables();
   const pool = getCleanupPool();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query("SET LOCAL session_replication_role = 'replica'");
-    for (const id of ids) {
-      // Cascading FKs handle the rest. operators uses ON DELETE RESTRICT,
-      // so delete operators explicitly first.
-      await client.query('DELETE FROM operators WHERE tenant_id = $1', [id]);
-      await client.query('DELETE FROM tenants WHERE id = $1', [id]);
+    for (const table of childTables) {
+      await client.query(
+        `DELETE FROM ${client.escapeIdentifier(table)} WHERE tenant_id = ANY($1)`,
+        [ids],
+      );
     }
+    await client.query('DELETE FROM tenants WHERE id = ANY($1)', [ids]);
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
