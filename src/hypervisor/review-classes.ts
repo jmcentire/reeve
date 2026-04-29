@@ -35,6 +35,7 @@ export type ActionType =
   | 'cancel_appointment'
   // Pricing
   | 'send_quote'
+  | 'propose_pricing_model'
   // Collections
   | 'send_payment_reminder'
   | 'issue_refund'
@@ -57,6 +58,10 @@ export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
   reschedule_appointment: 'standard',
   cancel_appointment: 'standard',
   send_quote: 'standard',
+  // The advertised pricing model affects every future quote and
+  // collections decision; an apprentice that learns the wrong model
+  // compounds. Always queues, regardless of agent confidence.
+  propose_pricing_model: 'sensitive',
   send_payment_reminder: 'standard',
   issue_refund: 'sensitive',
   reply_to_dispute: 'sensitive',
