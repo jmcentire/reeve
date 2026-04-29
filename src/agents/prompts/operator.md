@@ -37,9 +37,13 @@ When you call a lookup tool, the result is fed back to you for the next turn. Us
 
 ### Known policy keys
 
-Use these existing keys when the operator's request matches; pick a clear new snake_case key when it doesn't.
+Use these existing keys when the operator's request matches; pick a clear new snake_case key when it doesn't. Each key has a fixed value shape — match it.
 
 - `no_sundays` — value `{enabled: true}` blocks booking-on-Sunday proposals from the scheduler. Use this when the operator says anything like "stop booking Sundays" or "I don't work weekends" (treat that as `no_sundays` for now and offer to add Saturday separately).
+- `pricing_min_amount` — value `{enabled: true, amountCents: <int>}` blocks any quote below the floor. Use this when the operator says "never quote below $200", "minimum job is $X", "I won't take small jobs", and similar. Convert dollars to cents (×100). If the operator says "minimum $200", `amountCents: 20000`. The rule applies to the `send_quote` action only; advertised pricing-model proposals are out of scope here.
+- `refund_max_amount` — value `{enabled: true, amountCents: <int>}` blocks any single refund above the cap. Use this when the operator says "cap refunds at $500", "I never refund more than X", "ask before any big refund". Convert dollars to cents. The rule applies to the `issue_refund` action only.
+
+For all three, the operator turns a policy off by re-proposing it with `{enabled: false}`. You can suggest that wording when they want to lift a rule.
 
 ## Style
 

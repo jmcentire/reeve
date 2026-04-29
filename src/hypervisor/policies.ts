@@ -3,10 +3,29 @@
 // rejected with the policy's reason. Policies cannot vote ship — they
 // are only a brake, never an accelerator.
 //
-// v0 ships with one rule: `no_sundays`, which rejects book_appointment
-// proposals whose start time falls on a Sunday in the tenant's
-// timezone. The rule pattern is the load-bearing piece; new rules
-// register here as new policies and action types arrive.
+// Rules are functions, keyed by policy key. Value JSON in the DB
+// configures thresholds; the function reads the value, examines the
+// action payload, and returns a violation or null. The pattern is
+// modeled on the permissions tool's git-identity gate: declarative
+// from the operator's perspective ("never quote below $200") and
+// programmatic from the agent's: the proposal is rejected before it
+// ships.
+//
+// Adding a new rule:
+//   1. Write a `<key>Rule(policy, input)` function
+//   2. Register it in the `applyRule` switch
+//   3. (Optional) teach the operator agent's prompt about the new key
+//      so it can suggest it when the operator asks
+//
+// Rules currently shipped:
+//   no_sundays           — value: {enabled: bool}
+//                          rejects book_appointment on Sunday
+//   pricing_min_amount   — value: {enabled: bool, amountCents: int}
+//                          rejects send_quote with payload.amountCents
+//                          below the floor
+//   refund_max_amount    — value: {enabled: bool, amountCents: int}
+//                          rejects issue_refund with payload.amountCents
+//                          above the cap
 
 import type { TenantId } from '../domain/types.js';
 import { type TenantPolicy, listTenantPolicies } from '../persistence/tenant-policies.js';
@@ -44,6 +63,10 @@ function applyRule(policy: TenantPolicy, input: PolicyCheckInput): PolicyViolati
   switch (policy.key) {
     case 'no_sundays':
       return noSundaysRule(policy, input);
+    case 'pricing_min_amount':
+      return pricingMinAmountRule(policy, input);
+    case 'refund_max_amount':
+      return refundMaxAmountRule(policy, input);
     default:
       return null;
   }
@@ -69,6 +92,57 @@ function noSundaysRule(policy: TenantPolicy, input: PolicyCheckInput): PolicyVio
   return null;
 }
 
+// Pricing floor. Rejects send_quote proposals below the configured
+// amountCents. Mirrors the apprentice-mode disposition: the agent can
+// propose anything, but the operator's pricing rule wins.
+//
+// Missing or non-numeric payload.amountCents skips the rule; the
+// hypervisor's classifier already escalates malformed quotes through
+// review-class, and we'd rather under-block than reject on what may
+// be a payload-shape mismatch from a future agent.
+function pricingMinAmountRule(
+  policy: TenantPolicy,
+  input: PolicyCheckInput,
+): PolicyViolation | null {
+  const enabled = readBoolean(policy.value.enabled);
+  if (!enabled) return null;
+  if (input.actionType !== 'send_quote') return null;
+  const floor = readNumber(policy.value.amountCents);
+  if (floor === null || floor <= 0) return null;
+  const amount = readNumber(input.payload.amountCents);
+  if (amount === null) return null;
+  if (amount < floor) {
+    return {
+      policyKey: 'pricing_min_amount',
+      reason: `quote ${formatCents(amount)} is below the configured floor of ${formatCents(floor)}`,
+    };
+  }
+  return null;
+}
+
+// Refund cap. Rejects issue_refund proposals above the configured
+// per-issuance amount. Single-shot cap — does not aggregate across
+// issuances; a daily-cap rule would be a separate key.
+function refundMaxAmountRule(
+  policy: TenantPolicy,
+  input: PolicyCheckInput,
+): PolicyViolation | null {
+  const enabled = readBoolean(policy.value.enabled);
+  if (!enabled) return null;
+  if (input.actionType !== 'issue_refund') return null;
+  const cap = readNumber(policy.value.amountCents);
+  if (cap === null || cap <= 0) return null;
+  const amount = readNumber(input.payload.amountCents);
+  if (amount === null) return null;
+  if (amount > cap) {
+    return {
+      policyKey: 'refund_max_amount',
+      reason: `refund ${formatCents(amount)} is above the configured cap of ${formatCents(cap)}`,
+    };
+  }
+  return null;
+}
+
 function readBoolean(value: unknown): boolean {
   return value === true;
 }
@@ -77,4 +151,17 @@ function readDate(value: unknown): Date | null {
   if (typeof value !== 'string') return null;
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function readNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return null;
+}
+
+// Cents → display string for human-readable rejection reasons. Two
+// decimal places, no currency symbol — the policy is currency-agnostic
+// and the tenant's locale isn't in scope here.
+function formatCents(cents: number): string {
+  const dollars = cents / 100;
+  return dollars.toFixed(2);
 }

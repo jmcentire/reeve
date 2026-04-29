@@ -17,6 +17,7 @@
 import type { TenantEmailSender } from '../adapters/email/tenant-sender-interface.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
 import type { TenantId } from '../domain/types.js';
+import { checkPolicies } from '../hypervisor/policies.js';
 import { logger } from '../observability/logger.js';
 import {
   type Action,
@@ -63,10 +64,17 @@ export async function shipOutboundActions(args: ShipOutboundArgs): Promise<ShipO
       else if (outcome.kind === 'unsupported') skippedUnsupported += 1;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      logger.warn(
-        { actionId: action.id, tenantId: action.tenantId, err: msg },
-        'outbound shipper: action failed',
-      );
+      // Policy violations are expected behavior (the operator added a
+      // rule between approve and ship); log at info, not warn.
+      const isPolicyViolation = err instanceof PolicyViolationError;
+      const logLine = isPolicyViolation
+        ? 'outbound shipper: policy denied at ship time'
+        : 'outbound shipper: action failed';
+      if (isPolicyViolation) {
+        logger.info({ actionId: action.id, tenantId: action.tenantId, err: msg }, logLine);
+      } else {
+        logger.warn({ actionId: action.id, tenantId: action.tenantId, err: msg }, logLine);
+      }
       try {
         await markActionFailed(action.tenantId, action.id, msg);
       } catch (failErr) {
@@ -93,10 +101,45 @@ interface ShipOneOutcome {
   readonly kind: 'shipped' | 'unsupported';
 }
 
+// Re-check tenant policies at ship time. Policies that were added or
+// changed between propose-time approval and now must still apply —
+// the operator's pricing floor or refund cap should not be bypassed by
+// an action that happened to be approved before the rule existed.
+//
+// The check uses the effective payload (payloadFinal wins over payload)
+// because that is what the shipper is about to act on. Throws a typed
+// error on violation; the outer try/catch in shipOutboundActions will
+// mark the action failed with the policy reason.
+async function enforceShipTimePolicies(action: Action): Promise<void> {
+  const effectivePayload = (action.payloadFinal ?? action.payload) as Readonly<
+    Record<string, unknown>
+  >;
+  const violations = await checkPolicies({
+    tenantId: action.tenantId as TenantId,
+    actionType: action.actionType,
+    payload: effectivePayload,
+  });
+  if (violations.length > 0) {
+    const reason = violations.map((v) => `${v.policyKey}: ${v.reason}`).join('; ');
+    throw new PolicyViolationError(reason);
+  }
+}
+
+// Distinguishable error type so the catch in shipOutboundActions can
+// log it at the right level — a policy violation is expected behavior,
+// not a bug in the shipper.
+class PolicyViolationError extends Error {
+  constructor(reason: string) {
+    super(`policy denied at ship time — ${reason}`);
+    this.name = 'PolicyViolationError';
+  }
+}
+
 async function shipOne(
   action: Action,
   deps: { emailSender: TenantEmailSender; telephony?: Telephony },
 ): Promise<ShipOneOutcome> {
+  await enforceShipTimePolicies(action);
   switch (action.actionType) {
     case 'send_email_reply':
       await shipEmailReply(action, deps.emailSender);

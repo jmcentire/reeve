@@ -278,6 +278,88 @@ describe('shipOutboundActions', () => {
     expect(stored.disposition).toBe('failed');
   });
 
+  it('blocks an approved action when a policy added later forbids it (ship-time gate)', async () => {
+    // The operator approves a quote at $150. Then before the shipper
+    // runs they add a $200 floor policy. The shipper must re-check
+    // policies and refuse to ship — the policy is the operator's wish
+    // at the moment of execution, not at the moment of approval.
+    const tenant = await createTestTenant();
+    const operator = await createOperator(tenant.id, {
+      email: `gatedop-${Math.random().toString(36).slice(2, 6)}@example.com`,
+      displayName: 'Op',
+    });
+    const action = await createAction(tenant.id, {
+      proposedBy: 'pricing',
+      actionType: 'send_quote',
+      reviewClass: 'standard',
+      confidence: 0.9,
+      payload: { amountCents: 15000, summary: 'small repair' },
+    });
+    await decideAction(tenant.id, action.id, {
+      disposition: 'approved',
+      operatorId: operator.id,
+    });
+
+    // Policy added after approval, before ship.
+    const { applyTenantPolicy } = await import('../../../src/persistence/tenant-policies.js');
+    await applyTenantPolicy(tenant.id, {
+      key: 'pricing_min_amount',
+      value: { enabled: true, amountCents: 20000 },
+    });
+
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    const ourErr = result.errors.find((e) => e.actionId === action.id);
+    expect(ourErr?.error).toContain('policy denied at ship time');
+    expect(ourErr?.error).toContain('pricing_min_amount');
+
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('failed');
+    expect(stored.shippedAt).toBeNull();
+    expect(stored.rationale).toMatchObject({
+      failure_reason: expect.stringContaining('pricing_min_amount'),
+    });
+
+    // Sanity: no email vendor call was made (the gate fires before
+    // dispatch). send_quote has no email shipper handler, but the
+    // assertion confirms the gate short-circuited rather than bubbling
+    // through to "unsupported".
+    expect(sender.sends.filter((s) => s.tenantId === tenant.id)).toHaveLength(0);
+  });
+
+  it('checks the effective payload (payload_final) against ship-time policies', async () => {
+    // Operator originally approved at $150 with a $100 floor (compliant).
+    // Then they edited the draft up to $250 — still compliant. Then
+    // they tightened the floor to $300. Edit-then-tighten must be
+    // caught by the gate using the edited (final) payload.
+    const tenant = await createTestTenant();
+    const action = await approvedAction(tenant.id, {
+      payload: { amountCents: 15000, summary: 'starting price' },
+      payloadFinal: { amountCents: 25000, summary: 'edited up' },
+    });
+    // Force the action_type to send_quote so the rule applies.
+    // approvedAction defaults to send_email_reply; manually rewrite.
+    const { getAuthPool } = await import('../../../src/persistence/auth-pool.js');
+    await getAuthPool().query(`UPDATE actions SET action_type = 'send_quote' WHERE id = $1`, [
+      action.id,
+    ]);
+
+    const { applyTenantPolicy } = await import('../../../src/persistence/tenant-policies.js');
+    await applyTenantPolicy(tenant.id, {
+      key: 'pricing_min_amount',
+      value: { enabled: true, amountCents: 30000 },
+    });
+
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    const ourErr = result.errors.find((e) => e.actionId === action.id);
+    expect(ourErr?.error).toContain('pricing_min_amount');
+    // The reason should cite the edited amount (250.00), not the original 150.00.
+    expect(ourErr?.error).toContain('250.00');
+  });
+
   it('applies an approved set_tenant_policy action via the shipper', async () => {
     const tenant = await createTestTenant();
     const operator = await createOperator(tenant.id, {
