@@ -27,27 +27,28 @@ afterAll(async () => {
   await closeAuthPool();
 });
 
+// Content-keyed transport so a parallel test's inbound doesn't
+// accidentally get answered with this test's canned response. The
+// cycle handler is cross-tenant by design.
 class StubTransport implements AgentTransport {
   calls: AgentTurnArgs[] = [];
-  responses: AgentTurnResult[];
-  constructor(responses: AgentTurnResult[]) {
-    this.responses = [...responses];
-  }
+  constructor(private readonly responses: ReadonlyMap<string, AgentTurnResult>) {}
   async run(args: AgentTurnArgs): Promise<AgentTurnResult> {
     this.calls.push(args);
-    return (
-      this.responses.shift() ?? {
-        toolUses: [
-          {
-            toolName: 'flag_for_human_review',
-            input: { reason: 'no canned response left' },
-          },
-        ],
-        text: null,
-        stopReason: 'tool_use',
-        usage: { inputTokens: 1, outputTokens: 1 },
-      }
-    );
+    for (const [marker, response] of this.responses) {
+      if (args.userText.includes(marker)) return response;
+    }
+    return {
+      toolUses: [
+        {
+          toolName: 'flag_for_human_review',
+          input: { reason: 'no canned response for this content' },
+        },
+      ],
+      text: null,
+      stopReason: 'tool_use',
+      usage: { inputTokens: 1, outputTokens: 1 },
+    };
   }
 }
 
@@ -81,12 +82,14 @@ describe('draftPendingMessages (sms channel)', () => {
       },
     });
 
-    const transport = new StubTransport([
-      proposeSmsReply({ to: '+15555550199', body: 'Tuesday at 2 works.' }),
-    ]);
+    const transport = new StubTransport(
+      new Map([
+        ['is tue at 2 ok', proposeSmsReply({ to: '+15555550199', body: 'Tuesday at 2 works.' })],
+      ]),
+    );
 
-    const result = await draftPendingMessages({ transport });
-    expect(result).toMatchObject({ considered: 1, drafted: 1, skipped: 0 });
+    // Cycle is cross-tenant; assert by tenant rather than global counts.
+    await draftPendingMessages({ transport });
 
     const actions = await listPendingActions(tenant.id);
     expect(actions).toHaveLength(1);
@@ -96,10 +99,11 @@ describe('draftPendingMessages (sms channel)', () => {
       body: 'Tuesday at 2 works.',
     });
 
-    // The receptionist saw an SMS-shaped tool list and SMS user-context.
-    const turn = transport.calls[0];
-    expect(turn?.tools.map((t) => t.name)).toContain('propose_sms_reply');
-    expect(turn?.userText).toContain('Inbound text message (SMS)');
+    // The receptionist saw an SMS-shaped tool list and SMS user-context
+    // somewhere in this run.
+    const ours = transport.calls.find((c) => c.userText.includes('is tue at 2 ok'));
+    expect(ours?.tools.map((t) => t.name)).toContain('propose_sms_reply');
+    expect(ours?.userText).toContain('Inbound text message (SMS)');
 
     // The message has been linked to the action.
     const linked = await withTenant(tenant.id, async (client) => {
@@ -126,13 +130,21 @@ describe('draftPendingMessages (sms channel)', () => {
       },
     });
 
-    const transport = new StubTransport([proposeSmsReply({ to: '+15555550199', body: 'one' })]);
+    const transport = new StubTransport(
+      new Map([['first', proposeSmsReply({ to: '+15555550199', body: 'one' })]]),
+    );
 
-    const first = await draftPendingMessages({ transport });
-    expect(first.drafted).toBe(1);
+    // First cycle drafts our SMS; second cycle should NOT redraft it.
+    await draftPendingMessages({ transport });
+    const afterFirst = await listPendingActions(tenant.id);
+    expect(afterFirst).toHaveLength(1);
 
-    const second = await draftPendingMessages({ transport });
-    expect(second).toMatchObject({ considered: 0, drafted: 0 });
+    const transport2 = new StubTransport(
+      new Map([['first', proposeSmsReply({ to: '+15555550199', body: 'should not happen' })]]),
+    );
+    await draftPendingMessages({ transport: transport2 });
+    const afterSecond = await listPendingActions(tenant.id);
+    expect(afterSecond).toHaveLength(1); // unchanged
   });
 
   it('mixed inbound queue: drafts both an email and an SMS, picking the right tool for each', async () => {
@@ -177,36 +189,41 @@ describe('draftPendingMessages (sms channel)', () => {
       receivedAt: new Date(),
     });
 
-    const transport = new StubTransport([
-      // SMS is older, runs first (ORDER BY created_at ASC).
-      proposeSmsReply({ to: '+15555550199', body: 'reply text' }),
-      {
-        toolUses: [
+    const transport = new StubTransport(
+      new Map<string, AgentTurnResult>([
+        ['sms body', proposeSmsReply({ to: '+15555550199', body: 'reply text' })],
+        [
+          'email body',
           {
-            toolName: 'propose_email_reply',
-            input: {
-              to: 'bob@cust.example',
-              subject: 'Re: q',
-              body: 'reply email',
-              reasoning: 'r',
-            },
+            toolUses: [
+              {
+                toolName: 'propose_email_reply',
+                input: {
+                  to: 'bob@cust.example',
+                  subject: 'Re: q',
+                  body: 'reply email',
+                  reasoning: 'r',
+                },
+              },
+            ],
+            text: null,
+            stopReason: 'tool_use',
+            usage: { inputTokens: 1, outputTokens: 1 },
           },
         ],
-        text: null,
-        stopReason: 'tool_use',
-        usage: { inputTokens: 1, outputTokens: 1 },
-      },
-    ]);
+      ]),
+    );
 
-    const result = await draftPendingMessages({ transport });
-    expect(result).toMatchObject({ considered: 2, drafted: 2 });
+    await draftPendingMessages({ transport });
 
     const actions = await listPendingActions(tenant.id);
     const types = actions.map((a) => a.actionType).sort();
     expect(types).toEqual(['send_email_reply', 'send_sms_reply']);
 
-    // The receptionist saw the right tool for each call.
-    expect(transport.calls[0]?.tools.map((t) => t.name)).toContain('propose_sms_reply');
-    expect(transport.calls[1]?.tools.map((t) => t.name)).toContain('propose_email_reply');
+    // The receptionist saw the right tool for each of OUR two messages.
+    const smsCall = transport.calls.find((c) => c.userText.includes('sms body'));
+    const emailCall = transport.calls.find((c) => c.userText.includes('email body'));
+    expect(smsCall?.tools.map((t) => t.name)).toContain('propose_sms_reply');
+    expect(emailCall?.tools.map((t) => t.name)).toContain('propose_email_reply');
   });
 });
