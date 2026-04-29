@@ -14,6 +14,7 @@ import type { AgentTransport } from '../agents/runtime.js';
 import { loadEnv } from '../config/env.js';
 import { DefaultGreetingProvider, type VoicemailGreetingProvider } from '../jobs/inbound-voice.js';
 import { logger } from '../observability/logger.js';
+import { getAuthPool } from '../persistence/auth-pool.js';
 import { getTenantById } from '../persistence/tenants.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
@@ -72,13 +73,68 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
 
   app.use('*', sessionMiddleware);
 
-  app.get('/health', (c) =>
+  // Liveness: process is up. Always 200 unless the runtime is broken
+  // enough that the request loop itself can't respond. Fly's liveness
+  // probe targets this — restarting on a 200 here would be wrong.
+  app.get('/health/live', (c) =>
     c.json({
       status: 'ok',
       version: process.env.npm_package_version ?? '0.0.0',
       env: env.NODE_ENV,
     }),
   );
+
+  // Readiness: process is up AND its critical dependencies (Postgres)
+  // are reachable. Fly's readiness probe and BetterStack's external
+  // monitor target this. 503 routes traffic away from this instance
+  // while the runtime stays alive — the right behavior when the DB
+  // blips. The DB check uses the auth pool (no tenant context) and a
+  // hard timeout so a slow Postgres can't hang the probe.
+  app.get('/health/ready', async (c) => {
+    const dbOk = await pingDatabase();
+    if (!dbOk) {
+      logger.warn('health: readiness probe failed — DB unreachable');
+      return c.json(
+        {
+          status: 'degraded',
+          version: process.env.npm_package_version ?? '0.0.0',
+          env: env.NODE_ENV,
+          checks: { db: 'unreachable' },
+        },
+        503,
+      );
+    }
+    return c.json({
+      status: 'ok',
+      version: process.env.npm_package_version ?? '0.0.0',
+      env: env.NODE_ENV,
+      checks: { db: 'ok' },
+    });
+  });
+
+  // Backwards-compatible alias for /health/ready. Existing monitors and
+  // anything that pings /health continue to work; new monitors should
+  // target /health/live or /health/ready explicitly.
+  app.get('/health', async (c) => {
+    const dbOk = await pingDatabase();
+    if (!dbOk) {
+      return c.json(
+        {
+          status: 'degraded',
+          version: process.env.npm_package_version ?? '0.0.0',
+          env: env.NODE_ENV,
+          checks: { db: 'unreachable' },
+        },
+        503,
+      );
+    }
+    return c.json({
+      status: 'ok',
+      version: process.env.npm_package_version ?? '0.0.0',
+      env: env.NODE_ENV,
+      checks: { db: 'ok' },
+    });
+  });
 
   app.route(
     '/',
@@ -241,6 +297,30 @@ function noopAgentTransport(): AgentTransport {
       };
     },
   };
+}
+
+const HEALTH_DB_TIMEOUT_MS = 1500;
+
+// Lightweight DB liveness check for the readiness probe. Uses the auth
+// pool because no tenant context is available (and isn't appropriate
+// for an operational probe). A hard timeout means a slow or hung
+// Postgres still returns a 503 in time for Fly/BetterStack to act,
+// rather than the probe timing out at the HTTP layer.
+async function pingDatabase(): Promise<boolean> {
+  try {
+    const ping = getAuthPool().query('SELECT 1');
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('db ping timed out')), HEALTH_DB_TIMEOUT_MS),
+    );
+    await Promise.race([ping, timeout]);
+    return true;
+  } catch (err) {
+    logger.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      'health: db ping failed',
+    );
+    return false;
+  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
