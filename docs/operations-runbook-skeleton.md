@@ -34,7 +34,7 @@ Block production go-live until every item below is checked or has a documented N
 - [ ] Per-tenant data export tooling tested.
 
 ### Vendor Accounts
-- [ ] Telnyx production account; Messaging Profile + Voice API config wired to per-tenant `/webhooks/telnyx/<tenantId>/{sms,voice}`. Ed25519 public key downloaded into `TELNYX_PUBLIC_SIGNING_KEY_PEM`.
+- [ ] Telnyx production account; Messaging Profile + Voice API config wired to per-tenant `/webhooks/telnyx/<tenantId>/{sms,voice}`. Ed25519 public key downloaded into `TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM`.
 - [ ] Twilio fallback adapter is stubbed pending reeve.tools post-POC signup (per project memory). Real fallback wiring lands when the reeve.tools email can register.
 - [ ] Anthropic API key set and Tier 2 access requested.
 - [ ] Stripe Connect platform account in live mode; webhook endpoint registered at `/webhooks/stripe`.
@@ -199,14 +199,14 @@ DR plan:
 
 | Secret | Rotation cadence | Procedure |
 |---|---|---|
-| Telnyx API key | Annually or on suspected compromise | Rotate in Telnyx dashboard → Auth → API Keys; `fly secrets set TELNYX_API_KEY=... -a reeve`; deploy |
-| Telnyx Ed25519 signing key | When Telnyx rolls the platform key (rare, announced) | Re-download PEM from Messaging Profile; `fly secrets set TELNYX_PUBLIC_SIGNING_KEY_PEM="$(cat key.pem)" -a reeve`; deploy |
+| Telnyx API key | Annually or on suspected compromise | Rotate in Telnyx dashboard → Auth → API Keys; `fly secrets set TELNYX_REEVE_API_KEY=... -a reeve`; deploy |
+| Telnyx Ed25519 signing key | When Telnyx rolls the platform key (rare, announced) | Re-download PEM from Messaging Profile; `fly secrets set TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM="$(cat key.pem)" -a reeve`; deploy |
 | Stripe Connect platform key | Annually | Rotate in Stripe dashboard → Developers → API Keys; `fly secrets set STRIPE_REEVE_RESTRICTED_KEY=...`; deploy |
 | Stripe webhook signing secret | When endpoint changes or compromise | Re-roll in Stripe → Webhooks; `fly secrets set STRIPE_REEVE_WEBHOOK_SECRET=...`; deploy |
 | Google OAuth client secret | Annually | Rotate in Google Cloud Console → Credentials; `fly secrets set GCP_REEVE_OAUTH_CLIENT_SECRET=...`; deploy |
 | Anthropic API key | Quarterly | Rotate in Anthropic console; `fly secrets set ANTHROPIC_API_KEY=...`; deploy |
 | Postgres connection string | When Neon roles change or compromise | Update role password in Neon → Roles; `fly secrets set DATABASE_URL=... AUTH_DATABASE_URL=...`; deploy |
-| Resend API key | Annually | Rotate in Resend dashboard; `fly secrets set RESEND_API_KEY=...`; deploy |
+| Resend API key | Annually | Rotate in Resend dashboard; `fly secrets set RESEND_REEVE_API_KEY=...`; deploy |
 | Per-tenant Telnyx credentials | When tenant churns or compromise | Delete from signet vault via tenant cleanup script; revoke at Telnyx if a sub-account |
 | SIGNET_STUB_ENCRYPTION_KEY | Annually or on compromise | Generate fresh 48+ char value; **must run a re-encryption migration first** to rewrite `signet_vault_stub` rows under the new key (procedure documented separately when v0.1 swaps to real Signet); `fly secrets set` last |
 | ADMIN_INJECT_TOKEN | After every pager rehearsal | `fly secrets unset ADMIN_INJECT_TOKEN -a reeve`; routes vanish on next deploy |

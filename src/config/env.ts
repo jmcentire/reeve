@@ -13,8 +13,7 @@ const envSchema = z.object({
 
   ANTHROPIC_API_KEY: z.string().optional(),
   // Resend transactional email key. Profile convention is
-  // <VENDOR>_REEVE_<ROLE>; legacy RESEND_API_KEY accepted only as a
-  // fallback for local dev, never in prod (env-validator enforces).
+  // <VENDOR>_REEVE_<ROLE>.
   RESEND_REEVE_API_KEY: z.string().optional(),
   REEVE_BASE_URL: z.string().url().default('http://localhost:8080'),
   REEVE_MAGIC_LINK_FROM: z.string().default('Reeve <hello@reeve.tools>'),
@@ -26,8 +25,8 @@ const envSchema = z.object({
   // Telnyx is the v0 primary telephony vendor (per the project decision).
   // The signing key is a PEM-encoded Ed25519 SubjectPublicKeyInfo from
   // the Messaging Profile dashboard.
-  TELNYX_API_KEY: z.string().optional(),
-  TELNYX_PUBLIC_SIGNING_KEY_PEM: z.string().optional(),
+  TELNYX_REEVE_API_KEY: z.string().optional(),
+  TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM: z.string().optional(),
 
   // <VENDOR>_REEVE_<ROLE> naming convention. Restricted key is optional —
   // sandbox dev uses the secret key directly; production wants restricted.
@@ -73,6 +72,8 @@ const envSchema = z.object({
   // application runtime.
   CF_REEVE_ACCOUNT_ID: z.string().optional(),
   CF_REEVE_API_TOKEN: z.string().optional(),
+  CF_R2_ACCOUNT_ID: z.string().optional(),
+  CF_R2_AWS_S3_API: z.string().url().optional(),
 
   // Neon control-plane API key. Used by ops scripts to manage the
   // Neon project (branches, restore points, etc.). The runtime

@@ -108,14 +108,15 @@ Resend requires SPF + DKIM + DMARC on `reeve.tools` for outbound email to land. 
   - `NODE_ENV=production`
   - `DATABASE_URL`, `AUTH_DATABASE_URL`
   - `ANTHROPIC_API_KEY`
-  - `RESEND_API_KEY`, `REEVE_BASE_URL=https://app.reeve.tools`, `REEVE_MAGIC_LINK_FROM`
-  - `TELNYX_API_KEY`, `TELNYX_PUBLIC_SIGNING_KEY_PEM`
+  - `RESEND_REEVE_API_KEY`, `REEVE_BASE_URL=https://app.reeve.tools`, `REEVE_MAGIC_LINK_FROM`
+  - `TELNYX_REEVE_API_KEY`, `TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM`
   - `STRIPE_REEVE_SECRET_KEY`, `STRIPE_REEVE_RESTRICTED_KEY` (preferred), `STRIPE_REEVE_PUBLISHABLE_KEY`, `STRIPE_REEVE_WEBHOOK_SECRET`
   - `GCP_REEVE_OAUTH_CLIENT_ID`, `GCP_REEVE_OAUTH_CLIENT_SECRET`
   - `INTUIT_REEVE_CLIENT_ID`, `INTUIT_REEVE_CLIENT_SECRET`, `QBO_ENV=production` (or `sandbox` if deferring)
   - `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT`
   - `SIGNET_STUB_ENCRYPTION_KEY` (16+ random bytes; rotate after the first 90 days)
-  - `SENTRY_DSN`
+  - `SENTRY_REEVE_DSN`
+  - `ADMIN_INJECT_TOKEN` MUST NOT be set in production (rehearsal happens against staging only; check-prod-env.ts fails when this is set in prod)
 - [ ] **R2 bucket**: create `reeve-recordings-prod`. Per-tenant prefix is the customer-keyed path; see `src/storage/r2.ts`.
 - [ ] **Paging channel**: pick one and confirm it pages your phone reliably.
   - PagerDuty: ~$19/mo, integrates with BetterStack and Sentry directly.

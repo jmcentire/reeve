@@ -100,11 +100,3 @@ function resolveTenantId(c: Context): string | undefined {
   if (param) return param;
   return undefined;
 }
-
-// Convenience for handlers that want to extend their per-request log
-// with a child logger pre-bound to the correlation id. Returns the
-// base logger when called outside a request.
-export function correlationLogger(c: Context): ReturnType<typeof logger.child> {
-  const cid = c.get('correlationId');
-  return cid ? logger.child({ correlation_id: cid }) : logger.child({});
-}

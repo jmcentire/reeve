@@ -71,8 +71,8 @@ function looksProdBaseUrl(baseUrl: string): boolean {
 
 async function main(): Promise<void> {
   const env = loadEnv();
-  if (!env.TELNYX_API_KEY) {
-    throw new Error('TELNYX_API_KEY is not set');
+  if (!env.TELNYX_REEVE_API_KEY) {
+    throw new Error('TELNYX_REEVE_API_KEY is not set');
   }
   const { tenantId, areaCode, confirmProd } = parseArgs(process.argv);
 
@@ -83,7 +83,7 @@ async function main(): Promise<void> {
     );
   }
 
-  const client = new RestTelnyxProvisioningClient({ apiKey: env.TELNYX_API_KEY });
+  const client = new RestTelnyxProvisioningClient({ apiKey: env.TELNYX_REEVE_API_KEY });
   const result = await provisionTenantNumber({
     tenantId: toTenantId(tenantId),
     baseUrl: env.REEVE_BASE_URL,

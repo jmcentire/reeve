@@ -8,8 +8,8 @@ shipper. Run before flipping a tenant from staging to production.
 
 ## Prereqs
 
-- A Telnyx account with an API key. Set `TELNYX_API_KEY` and
-  `TELNYX_PUBLIC_SIGNING_KEY_PEM` in the shell.
+- A Telnyx account with an API key. Set `TELNYX_REEVE_API_KEY` and
+  `TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM` in the shell.
 - A Cloudflare R2 bucket + access keys. Set `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT` (full URL,
   e.g., `https://<account>.r2.cloudflarestorage.com`).

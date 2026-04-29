@@ -210,10 +210,10 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // the route would otherwise reject every signature.
   const telephony =
     options.telephony ??
-    (env.TELNYX_API_KEY
+    (env.TELNYX_REEVE_API_KEY
       ? new TelnyxAdapter({
-          apiKey: env.TELNYX_API_KEY,
-          publicSigningKeyPem: env.TELNYX_PUBLIC_SIGNING_KEY_PEM ?? null,
+          apiKey: env.TELNYX_REEVE_API_KEY,
+          publicSigningKeyPem: env.TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM ?? null,
           signet,
         })
       : undefined);

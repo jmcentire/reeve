@@ -46,8 +46,8 @@ function runChecks(env: NodeJS.ProcessEnv): readonly CheckResult[] {
     'RESEND_REEVE_API_KEY',
     'REEVE_BASE_URL',
     'SIGNET_STUB_ENCRYPTION_KEY',
-    'TELNYX_API_KEY',
-    'TELNYX_PUBLIC_SIGNING_KEY_PEM',
+    'TELNYX_REEVE_API_KEY',
+    'TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM',
   ]) {
     checks.push(
       env[key] ? { name: key, status: 'pass' } : { name: key, status: 'fail', detail: 'unset' },
