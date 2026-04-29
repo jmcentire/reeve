@@ -259,6 +259,59 @@ describe('actions persistence', () => {
     });
   });
 
+  it('markActionFailed refuses to overwrite terminal states (rejected, failed) or pre-decision pending', async () => {
+    const tenant = await createTestTenant();
+    const operator = await createOperator(tenant.id, {
+      email: 'op-fail-guard@example.com',
+      displayName: 'OpFG',
+    });
+
+    // pending → fail should throw
+    const pending = await createAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.8,
+      payload: { body: 'pending' },
+    });
+    await expect(markActionFailed(tenant.id, pending.id, 'nope')).rejects.toThrow(
+      /not in a failable state/,
+    );
+
+    // rejected → fail should throw (operator's reject is a terminal decision)
+    const rejected = await createAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.8,
+      payload: { body: 'rejected' },
+    });
+    await decideAction(tenant.id, rejected.id, {
+      disposition: 'rejected',
+      operatorId: operator.id,
+    });
+    await expect(markActionFailed(tenant.id, rejected.id, 'too late')).rejects.toThrow(
+      /not in a failable state/,
+    );
+
+    // already-failed → second fail should throw (no duplicate audit row)
+    const willFail = await createAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.8,
+      payload: { body: 'will-fail' },
+    });
+    await decideAction(tenant.id, willFail.id, {
+      disposition: 'approved',
+      operatorId: operator.id,
+    });
+    await markActionFailed(tenant.id, willFail.id, 'first failure');
+    await expect(markActionFailed(tenant.id, willFail.id, 'second failure')).rejects.toThrow(
+      /not in a failable state/,
+    );
+  });
+
   it('isolates actions across tenants (RLS)', async () => {
     const tenantA = await createTestTenant('A');
     const tenantB = await createTestTenant('B');
