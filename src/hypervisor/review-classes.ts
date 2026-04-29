@@ -51,6 +51,11 @@ export type ActionType =
 // (e.g., a large quote → sensitive) layer on top in classifier.ts.
 export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
   send_email_reply: 'standard',
+  // Inbound SMS reply class. Same default class as email — SMS is a
+  // higher-cost channel for bad replies (one ill-considered text feels
+  // more invasive than an ill-considered email) but Phase 1 queues
+  // every action regardless, so 'standard' is a defensible v0 floor.
+  // Phase 3 will tighten via per-payload classification.
   send_sms_reply: 'standard',
   send_appointment_confirmation: 'routine',
   send_faq_reply: 'routine',
