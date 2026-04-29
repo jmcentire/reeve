@@ -10,10 +10,14 @@
 # tracing). The env-validator script lets sandbox-shaped settings
 # through when NODE_ENV=staging.
 #
-# Health checks: /health/ready is wired as [[http_service.checks]]
-# (Proxy-level, routing only — does not restart). /health/live is
-# defined but not probed; staging is for rehearsal, not customer
-# traffic, so liveness auto-restart is not in scope.
+# Health checks: /health/live is wired as [[http_service.checks]].
+# Fly's check affects machine lifecycle (auto-stop + restart) so the
+# probe must be the no-I/O liveness endpoint, not /health/ready.
+# Pointing at /health/ready broke the first pager rehearsal:
+# admin-inject 503s caused Fly to cycle the machine, clearing the
+# inject flag before BetterStack's confirmation_period elapsed.
+# See kindex watches 3a5e74356890, 9633614796e2 and the matching
+# block in fly.production.toml.
 
 app = 'reeve-staging'
 primary_region = 'sjc'
@@ -40,7 +44,7 @@ primary_region = 'sjc'
     interval = '15s'
     method = 'GET'
     timeout = '5s'
-    path = '/health/ready'
+    path = '/health/live'
     type = 'http'
 
 [[vm]]
