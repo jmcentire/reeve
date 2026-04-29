@@ -104,7 +104,18 @@ psql: docker-up
 	docker compose exec postgres psql -U reeve -d reeve
 
 deploy-staging:
-	flyctl deploy --config ops/fly.staging.toml --remote-only
+	flyctl deploy --config fly.staging.toml --remote-only
+
+# Production deploy. Refuses to run unless `make check-prod-env` has
+# already verified the live secrets (which #37 delivers). Confirm
+# explicitly with CONFIRM=yes to guard against fat-finger deploys.
+deploy-prod:
+	@if [ "$(CONFIRM)" != "yes" ]; then \
+		echo "refusing prod deploy without CONFIRM=yes"; \
+		echo "usage: make deploy-prod CONFIRM=yes"; \
+		exit 1; \
+	fi
+	flyctl deploy --config fly.production.toml --remote-only
 
 clean:
 	rm -rf dist node_modules .vitest-cache

@@ -1,0 +1,47 @@
+# Staging Fly app for reeve.tools.
+#
+# Mirrors fly.production.toml but uses sandbox/test credentials and
+# points at a smaller Neon DB (Free tier is sufficient for staging).
+# This is the target for alert-injection (#38) and pre-launch
+# verification — never the design partner's traffic.
+#
+# Secrets: same set as prod but with sandbox/test variants
+# (test_ Stripe keys, sandbox QBO, sandbox Telnyx, lower Sentry
+# tracing). The env-validator script lets sandbox-shaped settings
+# through when NODE_ENV=staging.
+
+app = 'reeve-staging'
+primary_region = 'sjc'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  NODE_ENV = 'staging'
+  PORT = '8080'
+  LOG_LEVEL = 'debug'
+  REEVE_BASE_URL = 'https://staging.reeve.tools'
+  QBO_ENV = 'sandbox'
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = true  # staging can sleep; no operator depends on it
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = '30s'
+    interval = '15s'
+    method = 'GET'
+    timeout = '5s'
+    path = '/health/ready'
+    type = 'http'
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '512mb'
+
+[[restart]]
+  policy = 'on-failure'
+  retries = 3

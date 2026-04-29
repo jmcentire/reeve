@@ -1,0 +1,52 @@
+# Production Fly app for reeve.tools.
+#
+# Region: pinned to the design partner's region. Change this BEFORE
+# the first prod deploy if the design partner is not in sjc; moving
+# regions later requires a maintenance window because Neon Postgres
+# is region-bound and cross-region latency is the dominant cost.
+#
+# Secrets: every credential listed in docs/launch-checklist.md Phase D
+# must be set via `fly secrets set` against this app. The env-validator
+# script (#37) refuses to boot prod with sandbox-shaped settings.
+#
+# Health checks:
+#   /health/live   — liveness probe; restart on persistent failure
+#   /health/ready  — readiness probe; route traffic away while DB is
+#                     unreachable but DON'T restart (the runtime is fine,
+#                     the dependency isn't)
+
+app = 'reeve'
+primary_region = 'sjc'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[env]
+  NODE_ENV = 'production'
+  PORT = '8080'
+  LOG_LEVEL = 'info'
+  REEVE_BASE_URL = 'https://app.reeve.tools'
+  QBO_ENV = 'sandbox'  # flip to 'production' once Intuit app approval lands
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false  # the operator's phone routes here; never stop
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = '30s'
+    interval = '15s'
+    method = 'GET'
+    timeout = '5s'
+    path = '/health/ready'
+    type = 'http'
+
+[[vm]]
+  size = 'shared-cpu-2x'
+  memory = '1gb'
+
+[[restart]]
+  policy = 'on-failure'
+  retries = 5
