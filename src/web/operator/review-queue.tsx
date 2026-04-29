@@ -18,6 +18,7 @@ import {
   listPendingActions,
   actionId as toActionId,
 } from '../../persistence/actions.js';
+import { activatePricingModelFromAction } from '../../persistence/pricing-models.js';
 import { requireAuth } from '../auth/middleware.js';
 
 export function reviewQueueRoutes(): Hono {
@@ -49,6 +50,10 @@ export function reviewQueueRoutes(): Hono {
   });
 
   // HTMX: approve. Returns the resolved-state card to swap in.
+  // For action types that activate downstream state (currently:
+  // propose_pricing_model → pricing_models table), the post-decision
+  // hook fires here. The hook is idempotent — safe to invoke even if
+  // the action is not one of those types.
   app.post('/operator/actions/:id/approve', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
@@ -58,6 +63,7 @@ export function reviewQueueRoutes(): Hono {
         disposition: 'approved',
         operatorId: auth.operator.id,
       });
+      await activatePricingModelFromAction(auth.tenantId, updated.id);
       return c.html(<ResolvedCard action={updated} />);
     } catch (err) {
       return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
@@ -82,21 +88,48 @@ export function reviewQueueRoutes(): Hono {
 
   // HTMX: edit. Form-encoded body fields land here; we package them as
   // payload_final and ship as 'edited'.
+  //
+  // Two payload shapes are supported. Most action types (send_email_reply
+  // and friends) have a flat shape — the form fields map 1:1 to payload
+  // keys. For nested shapes (notably propose_pricing_model with an
+  // `entries` array), the form may submit a single `_payload_json` field
+  // carrying the entire structured payload as a JSON string; if present,
+  // it replaces the field-by-field reconstruction. v0 limit: we don't
+  // yet ship a structured editor for nested payloads — design-partner
+  // operators paste JSON. A bespoke editor is a later UI sprint.
   app.post('/operator/actions/:id/edit', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     const id = toActionId(c.req.param('id'));
     const form = await c.req.formData();
-    const payloadFinal: Record<string, unknown> = {};
-    form.forEach((value, key) => {
-      if (typeof value === 'string') payloadFinal[key] = value;
-    });
+    let payloadFinal: Record<string, unknown> = {};
+    const jsonPayload = form.get('_payload_json');
+    if (typeof jsonPayload === 'string' && jsonPayload.trim().length > 0) {
+      try {
+        const parsed: unknown = JSON.parse(jsonPayload);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          payloadFinal = parsed as Record<string, unknown>;
+        } else {
+          return c.html(<ErrorFragment message="_payload_json must be a JSON object" />, 400);
+        }
+      } catch (err) {
+        return c.html(
+          <ErrorFragment message={`invalid JSON in _payload_json: ${errorMessage(err)}`} />,
+          400,
+        );
+      }
+    } else {
+      form.forEach((value, key) => {
+        if (typeof value === 'string') payloadFinal[key] = value;
+      });
+    }
     try {
       const updated = await decideAction(auth.tenantId, id, {
         disposition: 'edited',
         operatorId: auth.operator.id,
         payloadFinal,
       });
+      await activatePricingModelFromAction(auth.tenantId, updated.id);
       return c.html(<ResolvedCard action={updated} />);
     } catch (err) {
       return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
