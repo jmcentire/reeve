@@ -145,9 +145,13 @@ export interface UpsertInvoiceResult {
 
 // Upsert the invoice header and version its lines additively.
 //
-// The header is a normal upsert (operator-edited fields like doc_number
-// can change in place — the header row's history is captured by re-
-// importing into raw + vendor_updated_at).
+// The header itself mutates in place — external_invoices carries the
+// current state — but every material change snapshots the prior state
+// to external_invoice_header_versions BEFORE the update. The mutable-
+// current + audit-history split is cleaner here than in-table
+// bitemporal versioning because invoice lines FK on
+// external_invoices.id; a true bitemporal header would require
+// decoupling lines from the header's UUID identity.
 //
 // Lines are versioned: any currently-valid line that doesn't match the
 // incoming line by (line_number) is closed (valid_until=now()), and
@@ -166,6 +170,63 @@ export async function upsertExternalInvoice(
   return withTenant(tenantId, async (client) => {
     await client.query('BEGIN');
     try {
+      // Read the prior header (if any) so we can:
+      //   1. Decide whether the incoming change is materially different
+      //      and worth snapshotting to header_versions.
+      //   2. Use the right valid_from for the snapshot — chained from
+      //      the last version's valid_until (or created_at if this is
+      //      the first version closing).
+      const priorResult = await client.query<InvoiceRow & { current_valid_from: Date }>(
+        `SELECT ei.id, ei.tenant_id, ei.external_vendor, ei.external_id,
+                ei.doc_number, ei.customer_id, ei.external_customer_id,
+                ei.txn_date::text AS txn_date, ei.due_date::text AS due_date,
+                ei.total_cents::text AS total_cents,
+                ei.balance_cents::text AS balance_cents,
+                ei.status, ei.vendor_updated_at, ei.raw,
+                COALESCE(
+                  (SELECT MAX(valid_until)
+                     FROM external_invoice_header_versions
+                    WHERE invoice_id = ei.id),
+                  ei.created_at
+                ) AS current_valid_from
+           FROM external_invoices ei
+          WHERE ei.external_vendor = $1 AND ei.external_id = $2`,
+        [args.externalVendor, args.externalId],
+      );
+      const prior = priorResult.rows[0];
+
+      if (prior && headerMaterialDiff(prior, args)) {
+        // Snapshot the prior state into header_versions before we
+        // overwrite it. valid_from chains from the last version's
+        // valid_until (or created_at on the first close); valid_until
+        // is now().
+        await client.query(
+          `INSERT INTO external_invoice_header_versions (
+              invoice_id, tenant_id,
+              doc_number, customer_id, external_customer_id,
+              txn_date, due_date, total_cents, balance_cents,
+              status, vendor_updated_at, raw,
+              valid_from, valid_until
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())`,
+          [
+            prior.id,
+            tenantId,
+            prior.doc_number,
+            prior.customer_id,
+            prior.external_customer_id,
+            prior.txn_date,
+            prior.due_date,
+            Number.parseInt(prior.total_cents, 10),
+            Number.parseInt(prior.balance_cents, 10),
+            prior.status,
+            prior.vendor_updated_at,
+            (prior as unknown as { raw: unknown }).raw,
+            prior.current_valid_from,
+          ],
+        );
+      }
+
       const result = await client.query<InvoiceRow & { xmax: string }>(
         `INSERT INTO external_invoices (
             tenant_id, external_vendor, external_id, doc_number,
@@ -226,6 +287,29 @@ export async function upsertExternalInvoice(
       throw err;
     }
   });
+}
+
+// Returns true if any vendor-sourced field has changed materially.
+// customer_id is excluded because it's reeve's local interpretation
+// (filled in via the import-records ledger and back-fillable later).
+function headerMaterialDiff(
+  prior: InvoiceRow & { raw?: unknown },
+  incoming: UpsertInvoiceArgs,
+): boolean {
+  if (prior.doc_number !== incoming.docNumber) return true;
+  if (prior.external_customer_id !== incoming.externalCustomerId) return true;
+  if (prior.txn_date !== incoming.txnDate) return true;
+  if (prior.due_date !== incoming.dueDate) return true;
+  if (Number.parseInt(prior.total_cents, 10) !== incoming.totalCents) return true;
+  if (Number.parseInt(prior.balance_cents, 10) !== incoming.balanceCents) return true;
+  if (prior.status !== incoming.status) return true;
+  if (
+    (prior.vendor_updated_at?.getTime() ?? null) !== (incoming.vendorUpdatedAt?.getTime() ?? null)
+  ) {
+    return true;
+  }
+  if (JSON.stringify(prior.raw ?? null) !== JSON.stringify(incoming.raw)) return true;
+  return false;
 }
 
 export async function getExternalInvoiceByExternalId(
@@ -447,4 +531,82 @@ export interface ListLinesOptions {
   // 'all' returns every version including closed ones; useful for
   // history views and audits.
   readonly version?: 'current' | 'all';
+}
+
+export interface ExternalInvoiceHeaderVersion {
+  readonly id: string;
+  readonly invoiceId: ExternalInvoiceId;
+  readonly tenantId: TenantId;
+  readonly docNumber: string | null;
+  readonly customerId: CustomerId | null;
+  readonly externalCustomerId: string | null;
+  readonly txnDate: string | null;
+  readonly dueDate: string | null;
+  readonly totalCents: number;
+  readonly balanceCents: number;
+  readonly status: InvoiceStatus;
+  readonly vendorUpdatedAt: Date | null;
+  readonly validFrom: Date;
+  readonly validUntil: Date;
+}
+
+interface HeaderVersionRow {
+  readonly id: string;
+  readonly invoice_id: string;
+  readonly tenant_id: string;
+  readonly doc_number: string | null;
+  readonly customer_id: string | null;
+  readonly external_customer_id: string | null;
+  readonly txn_date: string | null;
+  readonly due_date: string | null;
+  readonly total_cents: string;
+  readonly balance_cents: string;
+  readonly status: InvoiceStatus;
+  readonly vendor_updated_at: Date | null;
+  readonly valid_from: Date;
+  readonly valid_until: Date;
+}
+
+function rowToHeaderVersion(row: HeaderVersionRow): ExternalInvoiceHeaderVersion {
+  return {
+    id: row.id,
+    invoiceId: externalInvoiceId(row.invoice_id),
+    tenantId: row.tenant_id as TenantId,
+    docNumber: row.doc_number,
+    customerId: row.customer_id ? (row.customer_id as CustomerId) : null,
+    externalCustomerId: row.external_customer_id,
+    txnDate: row.txn_date,
+    dueDate: row.due_date,
+    totalCents: Number.parseInt(row.total_cents, 10),
+    balanceCents: Number.parseInt(row.balance_cents, 10),
+    status: row.status,
+    vendorUpdatedAt: row.vendor_updated_at,
+    validFrom: row.valid_from,
+    validUntil: row.valid_until,
+  };
+}
+
+// Returns the audit history of an invoice's header — every closed
+// snapshot in chronological order. The current state lives on
+// external_invoices itself; this function returns the prior versions
+// that have been superseded.
+export async function listInvoiceHeaderVersions(
+  tenantId: TenantId,
+  invoiceId: ExternalInvoiceId,
+): Promise<readonly ExternalInvoiceHeaderVersion[]> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<HeaderVersionRow>(
+      `SELECT id, invoice_id, tenant_id,
+              doc_number, customer_id, external_customer_id,
+              txn_date::text AS txn_date, due_date::text AS due_date,
+              total_cents::text AS total_cents,
+              balance_cents::text AS balance_cents,
+              status, vendor_updated_at, valid_from, valid_until
+         FROM external_invoice_header_versions
+        WHERE invoice_id = $1
+        ORDER BY valid_from ASC`,
+      [invoiceId],
+    );
+    return result.rows.map(rowToHeaderVersion);
+  });
 }
