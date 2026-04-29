@@ -103,6 +103,9 @@ migrate-rollback:
 psql: docker-up
 	docker compose exec postgres psql -U reeve -d reeve
 
+check-prod-env:
+	@npx tsx ops/scripts/check-prod-env.ts
+
 deploy-staging:
 	flyctl deploy --config fly.staging.toml --remote-only
 
