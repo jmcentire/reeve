@@ -38,11 +38,17 @@ export interface ObjectStorage {
   getRecording(args: GetRecordingArgs): Promise<Uint8Array>;
   // Compliance: enumerate every recording belonging to a customer
   // (returns object keys; the caller decides whether to delete or
-  // signed-URL them).
+  // signed-URL them). Implementations MUST paginate; a customer with
+  // >1000 recordings is rare but the failure mode (silent data loss)
+  // is unacceptable for a compliance flow.
   listRecordingsForCustomer(args: ListForCustomerArgs): Promise<readonly string[]>;
   // Compliance: delete a single recording. Idempotent — deleting a
   // missing key is a no-op.
-  deleteObject(args: { key: string }): Promise<void>;
+  deleteObject(args: DeleteObjectArgs): Promise<void>;
+}
+
+export interface DeleteObjectArgs {
+  readonly key: string;
 }
 
 export interface PutRecordingArgs {
@@ -147,13 +153,29 @@ export class R2Storage implements ObjectStorage {
 
   async listRecordingsForCustomer(args: ListForCustomerArgs): Promise<readonly string[]> {
     const prefix = customerPrefix(args.tenantId, args.customerId);
-    const result = await this.client.send(
-      new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix }),
-    );
-    return (result.Contents ?? []).map((o) => o.Key ?? '').filter((k) => k.length > 0);
+    const out: string[] = [];
+    // ListObjectsV2 returns at most 1000 keys per page. We must follow
+    // NextContinuationToken or a customer with >1000 recordings drops
+    // its tail silently — which is exactly the bug a compliance gateway
+    // can least afford.
+    let continuationToken: string | undefined;
+    do {
+      const result = await this.client.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          Prefix: prefix,
+          ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+        }),
+      );
+      for (const obj of result.Contents ?? []) {
+        if (obj.Key) out.push(obj.Key);
+      }
+      continuationToken = result.IsTruncated ? result.NextContinuationToken : undefined;
+    } while (continuationToken);
+    return out;
   }
 
-  async deleteObject(args: { key: string }): Promise<void> {
+  async deleteObject(args: DeleteObjectArgs): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: args.key }));
   }
 }
@@ -206,7 +228,7 @@ export class MemoryObjectStorage implements ObjectStorage {
     return Array.from(this.objects.keys()).filter((k) => k.startsWith(prefix));
   }
 
-  async deleteObject(args: { key: string }): Promise<void> {
+  async deleteObject(args: DeleteObjectArgs): Promise<void> {
     this.objects.delete(args.key);
   }
 }

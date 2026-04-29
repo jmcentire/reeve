@@ -13,13 +13,15 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
-import type { CustomerId } from '../../domain/types.js';
+import type { CustomerId, TenantId } from '../../domain/types.js';
 import { customerId as toCustomerId } from '../../domain/types.js';
 import { logger } from '../../observability/logger.js';
 import { deleteCustomerData, exportCustomerData } from '../../persistence/customer-compliance.js';
 import { withTenant } from '../../persistence/tenant-context.js';
 import type { ObjectStorage } from '../../storage/r2.js';
 import { requireAuth } from '../auth/middleware.js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface CustomerRoutesArgs {
   readonly storage: ObjectStorage;
@@ -31,7 +33,9 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
   app.get('/operator/customers/:id', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
-    const id = toCustomerId(c.req.param('id'));
+    const raw = c.req.param('id');
+    if (!UUID_RE.test(raw)) return c.html(<NotFoundPage />, 404);
+    const id = toCustomerId(raw);
     const summary = await loadCustomerSummary(auth.tenantId, id);
     if (!summary) return c.html(<NotFoundPage />, 404);
     return c.html(
@@ -42,7 +46,9 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
   app.get('/operator/customers/:id/export', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
-    const id = toCustomerId(c.req.param('id'));
+    const raw = c.req.param('id');
+    if (!UUID_RE.test(raw)) return c.json({ error: 'customer not found' }, 404);
+    const id = toCustomerId(raw);
     const dump = await exportCustomerData({
       tenantId: auth.tenantId,
       customerId: id,
@@ -57,12 +63,15 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
   app.post('/operator/customers/:id/delete', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
-    const id = toCustomerId(c.req.param('id'));
+    const raw = c.req.param('id');
+    if (!UUID_RE.test(raw)) return c.html(<ErrorFragment message="Customer not found." />, 404);
+    const id = toCustomerId(raw);
     try {
       const result = await deleteCustomerData({
         tenantId: auth.tenantId,
         customerId: id,
         storage: args.storage,
+        operatorId: auth.operator.id,
       });
       logger.warn(
         {
@@ -70,6 +79,7 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
           operatorId: auth.operator.id,
           customerIds: result.customerIdsDeleted,
           recordingsDeleted: result.recordingsDeleted.length,
+          recordingDeleteErrors: result.recordingDeleteErrors.length,
         },
         'compliance gateway: customer data deleted',
       );
@@ -80,7 +90,9 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
         { tenantId: auth.tenantId, customerId: id, err: msg },
         'compliance gateway: delete failed',
       );
-      return c.html(<ErrorFragment message={msg} />, 500);
+      // Generic message back to the operator — the underlying error
+      // can leak schema or constraint names, which we keep in logs only.
+      return c.html(<ErrorFragment message="Delete failed. See server logs for details." />, 500);
     }
   });
 
@@ -99,14 +111,10 @@ interface CustomerSummary {
 }
 
 async function loadCustomerSummary(
-  tenantId: ReturnType<typeof requireAuth> extends infer R
-    ? R extends { tenantId: infer T }
-      ? T
-      : never
-    : never,
+  tenantId: TenantId,
   customerId: CustomerId,
 ): Promise<CustomerSummary | null> {
-  return withTenant(tenantId as never, async (client) => {
+  return withTenant(tenantId, async (client) => {
     const cust = await client.query<{
       id: string;
       display_name: string | null;
@@ -228,15 +236,34 @@ const CustomerProfilePage: FC<{
 );
 
 const DeletedConfirmationCard: FC<{
-  result: { customerIdsDeleted: readonly CustomerId[]; recordingsDeleted: readonly string[] };
-}> = ({ result }) => (
-  <div class="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">
-    Deleted {result.customerIdsDeleted.length} customer record
-    {result.customerIdsDeleted.length === 1 ? '' : 's'} (canonical + aliases) and{' '}
-    {result.recordingsDeleted.length} recording
-    {result.recordingsDeleted.length === 1 ? '' : 's'}.
-  </div>
-);
+  result: {
+    customerIdsDeleted: readonly CustomerId[];
+    recordingsDeleted: readonly string[];
+    recordingDeleteErrors: readonly { key: string; error: string }[];
+  };
+}> = ({ result }) => {
+  const failed = result.recordingDeleteErrors.length;
+  return (
+    <div
+      class={`rounded-md border p-3 text-sm ${
+        failed === 0
+          ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+          : 'border-amber-300 bg-amber-50 text-amber-900'
+      }`}
+    >
+      Deleted {result.customerIdsDeleted.length} customer record
+      {result.customerIdsDeleted.length === 1 ? '' : 's'} (canonical + aliases) and{' '}
+      {result.recordingsDeleted.length} recording
+      {result.recordingsDeleted.length === 1 ? '' : 's'}.
+      {failed > 0 ? (
+        <div class="mt-1">
+          {failed} recording{failed === 1 ? '' : 's'} could not be removed from storage; the keys
+          are preserved on the audit event for re-sweep.
+        </div>
+      ) : null}
+    </div>
+  );
+};
 
 const NotFoundPage: FC = () => (
   <html lang="en">
