@@ -27,6 +27,7 @@
 import { Hono } from 'hono';
 import type { Telephony } from '../../adapters/telephony/interface.js';
 import { tenantId as toTenantId } from '../../domain/types.js';
+import { isUuid } from '../../domain/uuid.js';
 import { ingestInboundSms } from '../../jobs/inbound-sms.js';
 import {
   type VoicemailGreetingProvider,
@@ -199,12 +200,6 @@ export function telnyxWebhookRoutes(args: TelnyxWebhookRoutesArgs): Hono {
   });
 
   return app;
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function isUuid(value: string | undefined): value is string {
-  return typeof value === 'string' && UUID_RE.test(value);
 }
 
 async function tenantExistsById(id: string): Promise<boolean> {

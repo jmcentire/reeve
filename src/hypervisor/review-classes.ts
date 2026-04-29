@@ -45,7 +45,10 @@ export type ActionType =
   // Restricted
   | 'close_account'
   | 'export_data'
-  | 'grant_capability';
+  | 'grant_capability'
+  // Synthetic action emitted by any role when it cannot draft a useful
+  // proposal. Always sensitive — by definition it needs a human.
+  | 'flag_for_human_review';
 
 // Default review class for each known action type. Per-payload upgrades
 // (e.g., a large quote → sensitive) layer on top in classifier.ts.
@@ -77,6 +80,7 @@ export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
   close_account: 'restricted',
   export_data: 'restricted',
   grant_capability: 'restricted',
+  flag_for_human_review: 'sensitive',
 };
 
 // Fallback for unrecognized action types. Fail-safe: if the agent

@@ -4,7 +4,7 @@
 // these tests pin down that parsing.
 
 import { describe, expect, it } from 'vitest';
-import { AnthropicTransport } from '../../src/agents/runtime.js';
+import { AnthropicTransport } from '../../src/adapters/llm/anthropic.js';
 
 function fakeAnthropicFetch(body: object): typeof fetch {
   return async () =>

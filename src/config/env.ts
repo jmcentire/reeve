@@ -34,6 +34,12 @@ const envSchema = z.object({
 
   INTUIT_REEVE_CLIENT_ID: z.string().optional(),
   INTUIT_REEVE_CLIENT_SECRET: z.string().optional(),
+  // Which QBO API host the importer hits. 'sandbox' is the safe
+  // default — production wiring must opt in explicitly. The importer
+  // (src/adapters/imports/qbo.ts) accepts a per-instance override;
+  // ops/scripts and operator-triggered imports should pass this env
+  // value through.
+  QBO_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
 
   R2_ACCESS_KEY_ID: z.string().optional(),
   R2_SECRET_ACCESS_KEY: z.string().optional(),
