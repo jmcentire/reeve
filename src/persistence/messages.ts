@@ -115,6 +115,52 @@ export async function insertInboundEmail(
   });
 }
 
+export interface InsertInboundSmsArgs {
+  readonly conversationId: ConversationId;
+  readonly customerId: CustomerId;
+  readonly externalId: string;
+  readonly externalVendor: string;
+  readonly bodyText: string;
+  readonly receivedAt: Date;
+}
+
+// Inserts a new inbound SMS message. Returns null if a message with the
+// same (tenant, vendor, external_id) already exists — duplicate ingest
+// from a webhook retry. The body of an SMS is plain text (no HTML, no
+// subject), so the email-shaped fields are nulled out.
+export async function insertInboundSms(
+  tenantId: TenantId,
+  args: InsertInboundSmsArgs,
+): Promise<Message | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `INSERT INTO messages
+          (tenant_id, conversation_id, customer_id, direction, channel,
+           body, body_html, subject, external_id, external_vendor,
+           in_reply_to_external_id, received_at)
+       VALUES ($1, $2, $3, 'inbound', 'sms',
+               $4, NULL, NULL, $5, $6,
+               NULL, $7)
+       ON CONFLICT (tenant_id, external_vendor, external_id)
+         WHERE external_id IS NOT NULL DO NOTHING
+       RETURNING id, tenant_id, conversation_id, customer_id, direction, channel,
+                 body, body_html, subject, external_id, external_vendor,
+                 in_reply_to_external_id, received_at, created_at`,
+      [
+        tenantId,
+        args.conversationId,
+        args.customerId,
+        args.bodyText,
+        args.externalId,
+        args.externalVendor,
+        args.receivedAt,
+      ],
+    );
+    const row = result.rows[0];
+    return row ? rowToMessage(row) : null;
+  });
+}
+
 // Set the action_id pointer on a message — used by the orchestrator to
 // record "this message has been drafted, here's the action it produced."
 // Idempotent on a given (message, action) pair; the unique-via-PK message

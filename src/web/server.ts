@@ -7,6 +7,8 @@ import type { OauthProvider } from '../adapters/oauth/interface.js';
 import { IntuitOauthProvider } from '../adapters/oauth/intuit.js';
 import type { PaymentsConnect } from '../adapters/payments/interface.js';
 import { StripeConnectAdapter } from '../adapters/payments/stripe-connect.js';
+import type { Telephony } from '../adapters/telephony/interface.js';
+import { TelnyxAdapter } from '../adapters/telephony/telnyx.js';
 import { AnthropicTransport } from '../agents/runtime.js';
 import type { AgentTransport } from '../agents/runtime.js';
 import { loadEnv } from '../config/env.js';
@@ -20,6 +22,7 @@ import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
+import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
 const env = loadEnv();
 
@@ -32,6 +35,7 @@ export interface BuildAppOptions {
   readonly signet?: SignetClient;
   readonly oauthProviders?: readonly OauthProvider[];
   readonly agentTransport?: AgentTransport;
+  readonly telephony?: Telephony;
 }
 
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -103,6 +107,21 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   }
 
   app.route('/', reviewQueueRoutes());
+
+  // Webhooks. Wired only when a telephony adapter is configured —
+  // the route would otherwise reject every signature.
+  const telephony =
+    options.telephony ??
+    (env.TELNYX_API_KEY
+      ? new TelnyxAdapter({
+          apiKey: env.TELNYX_API_KEY,
+          publicSigningKeyPem: env.TELNYX_PUBLIC_SIGNING_KEY_PEM ?? null,
+          signet,
+        })
+      : undefined);
+  if (telephony) {
+    app.route('/', telnyxWebhookRoutes({ adapter: telephony }));
+  }
 
   const agentTransport =
     options.agentTransport ??

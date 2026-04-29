@@ -16,6 +16,11 @@ const envSchema = z.object({
   PLIVO_AUTH_TOKEN: z.string().optional(),
   TWILIO_ACCOUNT_SID: z.string().optional(),
   TWILIO_AUTH_TOKEN: z.string().optional(),
+  // Telnyx is the v0 primary telephony vendor (per the project decision).
+  // The signing key is a PEM-encoded Ed25519 SubjectPublicKeyInfo from
+  // the Messaging Profile dashboard.
+  TELNYX_API_KEY: z.string().optional(),
+  TELNYX_PUBLIC_SIGNING_KEY_PEM: z.string().optional(),
 
   // <VENDOR>_REEVE_<ROLE> naming convention. Restricted key is optional —
   // sandbox dev uses the secret key directly; production wants restricted.
