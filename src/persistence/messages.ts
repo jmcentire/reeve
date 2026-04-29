@@ -183,11 +183,17 @@ export interface InboundMessageNeedingDraft {
   readonly tenantId: TenantId;
   readonly conversationId: ConversationId;
   readonly customerId: CustomerId;
+  // Channel of the inbound message. Drives which orchestrator handles
+  // the draft. v0 covers email + sms; voice + web land in 3c+.
+  readonly channel: 'email' | 'sms';
   readonly subject: string | null;
   readonly body: string | null;
   readonly externalId: string | null;
   readonly externalVendor: string | null;
+  // Email channel: customer's first-known email. Null on SMS rows.
   readonly customerEmail: string | null;
+  // SMS channel: customer's first-known phone in E.164. Null on email rows.
+  readonly customerPhone: string | null;
   readonly customerDisplayName: string | null;
   readonly tenantName: string;
 }
@@ -197,31 +203,38 @@ interface NeedDraftRow {
   readonly tenant_id: string;
   readonly conversation_id: string;
   readonly customer_id: string;
+  readonly channel: 'email' | 'sms';
   readonly subject: string | null;
   readonly body: string | null;
   readonly external_id: string | null;
   readonly external_vendor: string | null;
   readonly customer_email: string | null;
+  readonly customer_phone: string | null;
   readonly customer_display_name: string | null;
   readonly tenant_name: string;
 }
 
-// Privileged cross-tenant query. Returns inbound messages that have not
-// yet been drafted (action_id IS NULL) — the queue for the agent
-// orchestrator's draft cycle. Bypasses RLS for the same reason
-// listShippableActions does: cross-tenant cycle handler.
+// Privileged cross-tenant query. Returns inbound email and SMS messages
+// that have not yet been drafted (action_id IS NULL) — the queue for
+// the agent orchestrator's draft cycle. Bypasses RLS for the same
+// reason listShippableActions does: cross-tenant cycle handler.
 //
 // Joins customer + tenant lookups so the orchestrator has everything it
 // needs to address the reply and personalize the prompt without a
-// follow-up round trip.
+// follow-up round trip. Both first-known email and first-known phone
+// are pulled (one will be null per channel; the consumer dispatches).
 export async function listInboundMessagesNeedingDraft(
   limit = 100,
 ): Promise<readonly InboundMessageNeedingDraft[]> {
   const result = await getAuthPool().query<NeedDraftRow>(
-    `SELECT m.id, m.tenant_id, m.conversation_id, m.customer_id, m.subject, m.body,
+    `SELECT m.id, m.tenant_id, m.conversation_id, m.customer_id, m.channel,
+            m.subject, m.body,
             m.external_id, m.external_vendor,
             c.display_name AS customer_display_name,
             t.name AS tenant_name,
+            (SELECT phone_e164 FROM customer_phones cp
+              WHERE cp.customer_id = m.customer_id
+              ORDER BY cp.created_at ASC LIMIT 1) AS customer_phone,
             (SELECT email::text FROM customer_emails ce
               WHERE ce.customer_id = m.customer_id
               ORDER BY ce.created_at ASC LIMIT 1) AS customer_email
@@ -229,7 +242,7 @@ export async function listInboundMessagesNeedingDraft(
        JOIN customers c ON c.id = m.customer_id
        JOIN tenants t ON t.id = m.tenant_id
       WHERE m.direction = 'inbound'
-        AND m.channel = 'email'
+        AND m.channel IN ('email', 'sms')
         AND m.action_id IS NULL
       ORDER BY m.created_at ASC
       LIMIT $1`,
@@ -240,11 +253,13 @@ export async function listInboundMessagesNeedingDraft(
     tenantId: row.tenant_id as TenantId,
     conversationId: row.conversation_id as ConversationId,
     customerId: row.customer_id as CustomerId,
+    channel: row.channel,
     subject: row.subject,
     body: row.body,
     externalId: row.external_id,
     externalVendor: row.external_vendor,
     customerEmail: row.customer_email,
+    customerPhone: row.customer_phone,
     customerDisplayName: row.customer_display_name,
     tenantName: row.tenant_name,
   }));

@@ -15,6 +15,7 @@
 // tests can run it directly with stub adapters.
 
 import type { TenantEmailSender } from '../adapters/email/tenant-sender-interface.js';
+import type { Telephony } from '../adapters/telephony/interface.js';
 import type { TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
 import {
@@ -29,6 +30,10 @@ import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 
 export interface ShipOutboundArgs {
   readonly emailSender: TenantEmailSender;
+  // Optional — actions of type 'send_sms_reply' are skipped as
+  // unsupported when no telephony adapter is provided. Lets the
+  // shipper run in environments that haven't wired Telnyx yet.
+  readonly telephony?: Telephony;
   // Soft cap on actions per cycle so a backlog doesn't monopolize the run.
   readonly limit?: number;
 }
@@ -50,7 +55,10 @@ export async function shipOutboundActions(args: ShipOutboundArgs): Promise<ShipO
 
   for (const action of actions) {
     try {
-      const outcome = await shipOne(action, { emailSender: args.emailSender });
+      const outcome = await shipOne(action, {
+        emailSender: args.emailSender,
+        ...(args.telephony ? { telephony: args.telephony } : {}),
+      });
       if (outcome.kind === 'shipped') shipped += 1;
       else if (outcome.kind === 'unsupported') skippedUnsupported += 1;
     } catch (err) {
@@ -87,11 +95,21 @@ interface ShipOneOutcome {
 
 async function shipOne(
   action: Action,
-  deps: { emailSender: TenantEmailSender },
+  deps: { emailSender: TenantEmailSender; telephony?: Telephony },
 ): Promise<ShipOneOutcome> {
   switch (action.actionType) {
     case 'send_email_reply':
       await shipEmailReply(action, deps.emailSender);
+      return { kind: 'shipped' };
+    case 'send_sms_reply':
+      if (!deps.telephony) {
+        logger.warn(
+          { actionId: action.id },
+          'outbound shipper: send_sms_reply skipped (no telephony adapter configured)',
+        );
+        return { kind: 'unsupported' };
+      }
+      await shipSmsReply(action, deps.telephony);
       return { kind: 'shipped' };
     case 'set_tenant_policy':
       await shipTenantPolicy(action);
@@ -108,6 +126,28 @@ async function shipOne(
       );
       return { kind: 'unsupported' };
   }
+}
+
+async function shipSmsReply(action: Action, telephony: Telephony): Promise<void> {
+  // payload_final wins when present (operator edited the draft); else
+  // we ship the original payload.
+  const payload = (action.payloadFinal ?? action.payload) as {
+    to?: string;
+    body?: string;
+  };
+  const to = readString(payload.to);
+  const body = readString(payload.body);
+  if (!to || !body) {
+    throw new Error(
+      `send_sms_reply payload missing required fields (to, body) for action ${action.id}`,
+    );
+  }
+  const result = await telephony.sendSms({
+    tenantId: action.tenantId as TenantId,
+    to,
+    body,
+  });
+  await markActionShipped(action.tenantId, action.id, result.externalId);
 }
 
 async function shipTenantPolicy(action: Action): Promise<void> {
