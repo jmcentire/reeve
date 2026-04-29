@@ -13,7 +13,7 @@ const minimalProdEnv = {
   DATABASE_URL: 'postgres://reeve:pw@db.neon.example/reeve?sslmode=require',
   AUTH_DATABASE_URL: 'postgres://reeve_auth:pw@db.neon.example/reeve?sslmode=require',
   ANTHROPIC_API_KEY: 'sk-ant-api03-xxxxxxxxxxxxxxxxxxxxx',
-  RESEND_API_KEY: 're_live_xxxxxxx',
+  RESEND_REEVE_API_KEY: 're_live_xxxxxxx',
   REEVE_BASE_URL: 'https://app.reeve.tools',
   SIGNET_STUB_ENCRYPTION_KEY: 'a'.repeat(48),
   TELNYX_API_KEY: 'KEY01...',
@@ -22,7 +22,7 @@ const minimalProdEnv = {
   STRIPE_REEVE_PUBLISHABLE_KEY: 'pk_live_xxxxxxxxxxxxxxxxxxxxxxxx',
   STRIPE_REEVE_WEBHOOK_SECRET: 'whsec_xxxxxxxxxxxxxxxxxxxxxxxx',
   QBO_ENV: 'production',
-  SENTRY_DSN: 'https://abc@o0.ingest.sentry.io/123',
+  SENTRY_REEVE_DSN: 'https://abc@o0.ingest.sentry.io/123',
   R2_ACCESS_KEY_ID: 'aws-key',
   R2_SECRET_ACCESS_KEY: 'aws-secret',
   R2_BUCKET: 'reeve-recordings-prod',
@@ -92,9 +92,9 @@ describe('runChecks', () => {
 
   it('warns (not fails) when Sentry DSN is missing in prod', () => {
     const env = { ...minimalProdEnv };
-    (env as Record<string, string | undefined>).SENTRY_DSN = undefined;
+    (env as Record<string, string | undefined>).SENTRY_REEVE_DSN = undefined;
     const checks = runChecks(env as NodeJS.ProcessEnv);
-    expect(checks.find((c) => c.name === 'SENTRY_DSN')?.status).toBe('warn');
+    expect(checks.find((c) => c.name === 'SENTRY_REEVE_DSN')?.status).toBe('warn');
   });
 
   it('warns (not fails) on a short SIGNET_STUB_ENCRYPTION_KEY', () => {

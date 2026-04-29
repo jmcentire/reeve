@@ -73,14 +73,14 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const calendarFetcher = new GoogleCalendarFetcher({ signet, googleOauthProvider: oauthProvider });
   const gmailSender = new GmailTenantSender({ signet, googleOauthProvider: oauthProvider });
   const agentTransport = new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY });
-  const morningEmailSender: EmailSender = env.RESEND_API_KEY
+  const morningEmailSender: EmailSender = env.RESEND_REEVE_API_KEY
     ? new ResendEmailSender({
-        apiKey: env.RESEND_API_KEY,
+        apiKey: env.RESEND_REEVE_API_KEY,
         defaultFrom: env.REEVE_MAGIC_LINK_FROM,
       })
     : {
         async send() {
-          /* noop in dev when RESEND_API_KEY is unset */
+          /* noop in dev when RESEND_REEVE_API_KEY is unset */
         },
       };
 

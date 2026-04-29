@@ -39,10 +39,10 @@ let initialized = false;
 
 export function initSentry(env: Env): void {
   if (initialized) return;
-  if (!env.SENTRY_DSN) return; // Sentry is opt-in; absent DSN means no-op.
+  if (!env.SENTRY_REEVE_DSN) return; // Sentry is opt-in; absent DSN means no-op.
 
   Sentry.init({
-    dsn: env.SENTRY_DSN,
+    dsn: env.SENTRY_REEVE_DSN,
     environment: env.NODE_ENV,
     release: process.env.npm_package_version,
     tracesSampleRate: 0,

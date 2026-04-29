@@ -43,7 +43,7 @@ function runChecks(env: NodeJS.ProcessEnv): readonly CheckResult[] {
     'DATABASE_URL',
     'AUTH_DATABASE_URL',
     'ANTHROPIC_API_KEY',
-    'RESEND_API_KEY',
+    'RESEND_REEVE_API_KEY',
     'REEVE_BASE_URL',
     'SIGNET_STUB_ENCRYPTION_KEY',
     'TELNYX_API_KEY',
@@ -169,10 +169,10 @@ function runChecks(env: NodeJS.ProcessEnv): readonly CheckResult[] {
   // are honest reasons to delay wiring it in the first 48h).
   if (isProd) {
     checks.push(
-      env.SENTRY_DSN
-        ? { name: 'SENTRY_DSN', status: 'pass' }
+      env.SENTRY_REEVE_DSN
+        ? { name: 'SENTRY_REEVE_DSN', status: 'pass' }
         : {
-            name: 'SENTRY_DSN',
+            name: 'SENTRY_REEVE_DSN',
             status: 'warn',
             detail: 'Sentry not wired in prod — only structured logs capture errors',
           },

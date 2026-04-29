@@ -36,7 +36,7 @@ import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 const env = loadEnv();
 
 // Sentry has to initialize before the first error can be captured.
-// initSentry is idempotent and a no-op when SENTRY_DSN is unset, so
+// initSentry is idempotent and a no-op when SENTRY_REEVE_DSN is unset, so
 // dev/test environments stay quiet.
 initSentry(env);
 
@@ -77,9 +77,9 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
 
   const emailSender =
     options.emailSender ??
-    (env.RESEND_API_KEY
+    (env.RESEND_REEVE_API_KEY
       ? new ResendEmailSender({
-          apiKey: env.RESEND_API_KEY,
+          apiKey: env.RESEND_REEVE_API_KEY,
           defaultFrom: env.REEVE_MAGIC_LINK_FROM,
         })
       : noopEmailSender());
@@ -325,7 +325,7 @@ function noopEmailSender(): EmailSender {
     async send(msg) {
       logger.warn(
         { to: msg.to, subject: msg.subject },
-        'no email sender configured (set RESEND_API_KEY); message dropped',
+        'no email sender configured (set RESEND_REEVE_API_KEY); message dropped',
       );
     },
   };

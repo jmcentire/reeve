@@ -8,7 +8,10 @@ const envSchema = z.object({
   DATABASE_URL: z.string().url(),
 
   ANTHROPIC_API_KEY: z.string().optional(),
-  RESEND_API_KEY: z.string().optional(),
+  // Resend transactional email key. Profile convention is
+  // <VENDOR>_REEVE_<ROLE>; legacy RESEND_API_KEY accepted only as a
+  // fallback for local dev, never in prod (env-validator enforces).
+  RESEND_REEVE_API_KEY: z.string().optional(),
   REEVE_BASE_URL: z.string().url().default('http://localhost:8080'),
   REEVE_MAGIC_LINK_FROM: z.string().default('Reeve <hello@reeve.tools>'),
 
@@ -49,8 +52,28 @@ const envSchema = z.object({
   SIGNET_STUB_ENCRYPTION_KEY: z.string().min(16),
 
   // Sentry. Optional — absent DSN means observability falls back to
-  // structured logs only. Production deploys should set this.
-  SENTRY_DSN: z.string().url().optional(),
+  // structured logs only. Production deploys should set this. The
+  // SENTRY_REEVE_TOKEN and SENTRY_REEVE_API_KEY values in ~/.profile
+  // are auth tokens for source-map uploads via the Sentry CLI; they
+  // are NOT the DSN and the runtime SDK does not consume them.
+  SENTRY_REEVE_DSN: z.string().url().optional(),
+
+  // BetterStack uptime monitoring. The runtime does not call into
+  // BetterStack — BetterStack pings /health/ready externally. The
+  // key is captured here so ops scripts (programmatic monitor
+  // creation, status-page wiring) can use it.
+  BETTERSTACK_REEVE_API_KEY: z.string().optional(),
+
+  // Cloudflare account + API token. Used by ops scripts that
+  // provision R2 buckets, manage zones, etc. Not consumed by the
+  // application runtime.
+  CF_REEVE_ACCOUNT_ID: z.string().optional(),
+  CF_REEVE_API_TOKEN: z.string().optional(),
+
+  // Neon control-plane API key. Used by ops scripts to manage the
+  // Neon project (branches, restore points, etc.). The runtime
+  // connects to Postgres via DATABASE_URL only.
+  NEON_API_KEY: z.string().optional(),
 
   // Bearer token that gates the /admin/inject/* test-harness routes.
   // Absent = the routes don't register at all (preferred for dev and
