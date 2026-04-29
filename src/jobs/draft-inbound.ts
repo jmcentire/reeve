@@ -12,7 +12,7 @@
 // The cycle handler is decoupled from pg-boss; tests run it directly
 // with stub transports.
 
-import { orchestrateInboundEmail } from '../agents/orchestrator.js';
+import { orchestrateInboundEmail, orchestrateInboundSms } from '../agents/orchestrator.js';
 import type { AgentTransport } from '../agents/runtime.js';
 import { logger } from '../observability/logger.js';
 import { type MessageId, listInboundMessagesNeedingDraft } from '../persistence/messages.js';
@@ -46,18 +46,32 @@ export async function draftPendingMessages(
       continue;
     }
     try {
-      await orchestrateInboundEmail({
-        transport: args.transport,
-        tenantId: msg.tenantId,
-        tenantName: msg.tenantName,
-        messageId: msg.id,
-        customerId: msg.customerId,
-        conversationId: msg.conversationId,
-        customerEmail: msg.customerEmail,
-        customerDisplayName: msg.customerDisplayName,
-        inboundSubject: msg.subject ?? '',
-        inboundBody: msg.body,
-      });
+      if (msg.channel === 'sms') {
+        await orchestrateInboundSms({
+          transport: args.transport,
+          tenantId: msg.tenantId,
+          tenantName: msg.tenantName,
+          messageId: msg.id,
+          customerId: msg.customerId,
+          conversationId: msg.conversationId,
+          customerPhone: msg.customerPhone,
+          customerDisplayName: msg.customerDisplayName,
+          inboundBody: msg.body,
+        });
+      } else {
+        await orchestrateInboundEmail({
+          transport: args.transport,
+          tenantId: msg.tenantId,
+          tenantName: msg.tenantName,
+          messageId: msg.id,
+          customerId: msg.customerId,
+          conversationId: msg.conversationId,
+          customerEmail: msg.customerEmail,
+          customerDisplayName: msg.customerDisplayName,
+          inboundSubject: msg.subject ?? '',
+          inboundBody: msg.body,
+        });
+      }
       drafted += 1;
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);

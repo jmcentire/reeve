@@ -47,9 +47,57 @@ export async function orchestrateInboundEmail(
       customerId: args.customerId,
       conversationId: args.conversationId,
       correlationId: args.messageId,
+      channel: 'email',
       inboundFrom,
       inboundFromAddress: fromAddress,
       inboundSubject: args.inboundSubject,
+      inboundBody: args.inboundBody,
+    },
+  });
+
+  await linkMessageToAction(args.tenantId, args.messageId, result.action.id);
+  return result;
+}
+
+export interface OrchestrateInboundSmsArgs {
+  readonly transport: AgentTransport;
+  readonly tenantId: TenantId;
+  readonly tenantName: string;
+  readonly messageId: MessageId;
+  readonly customerId: CustomerId;
+  readonly conversationId: ConversationId;
+  readonly customerPhone: string | null;
+  readonly customerDisplayName: string | null;
+  readonly inboundBody: string;
+}
+
+export type OrchestrateInboundSmsResult = ReceptionistRunResult;
+
+// Routes an inbound SMS to the receptionist. SMS doesn't have a subject;
+// the inboundFrom is just the phone number (with the customer's display
+// name prepended when known).
+export async function orchestrateInboundSms(
+  args: OrchestrateInboundSmsArgs,
+): Promise<OrchestrateInboundSmsResult> {
+  const fromPhone = args.customerPhone ?? '';
+  const fromDisplay = args.customerDisplayName ?? fromPhone;
+  const inboundFrom =
+    fromDisplay && fromPhone && fromDisplay !== fromPhone
+      ? `${fromDisplay} <${fromPhone}>`
+      : fromPhone;
+
+  const result = await runReceptionist({
+    transport: args.transport,
+    input: {
+      tenantId: args.tenantId,
+      operatorBusinessName: args.tenantName,
+      customerId: args.customerId,
+      conversationId: args.conversationId,
+      correlationId: args.messageId,
+      channel: 'sms',
+      inboundFrom,
+      inboundFromAddress: fromPhone,
+      inboundSubject: '',
       inboundBody: args.inboundBody,
     },
   });

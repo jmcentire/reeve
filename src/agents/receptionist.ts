@@ -42,6 +42,27 @@ const PROPOSE_EMAIL_REPLY_TOOL: AgentTool = {
   },
 };
 
+// SMS analog of propose_email_reply. No subject — texts don't have one.
+// Body should be a short text-message reply (one or two sentences).
+const PROPOSE_SMS_REPLY_TOOL: AgentTool = {
+  name: 'propose_sms_reply',
+  description:
+    'Propose a draft text-message (SMS) reply to the inbound message. The operator will review the draft before it is sent. Keep it short — one or two sentences is right; texts longer than ~160 characters get split into multiple segments and feel ungainly.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      to: { type: 'string', description: 'Recipient phone number in E.164, e.g. +15555550199.' },
+      body: { type: 'string', description: 'The text-message body.' },
+      reasoning: {
+        type: 'string',
+        description:
+          'One or two sentences for the operator: what you understood the customer to be asking, and why you drafted this reply.',
+      },
+    },
+    required: ['to', 'body', 'reasoning'],
+  },
+};
+
 const FLAG_FOR_REVIEW_TOOL: AgentTool = {
   name: 'flag_for_human_review',
   description:
@@ -55,7 +76,8 @@ const FLAG_FOR_REVIEW_TOOL: AgentTool = {
   },
 };
 
-const RECEPTIONIST_TOOLS: readonly AgentTool[] = [PROPOSE_EMAIL_REPLY_TOOL, FLAG_FOR_REVIEW_TOOL];
+const EMAIL_TOOLS: readonly AgentTool[] = [PROPOSE_EMAIL_REPLY_TOOL, FLAG_FOR_REVIEW_TOOL];
+const SMS_TOOLS: readonly AgentTool[] = [PROPOSE_SMS_REPLY_TOOL, FLAG_FOR_REVIEW_TOOL];
 
 let cachedPrompt: string | undefined;
 
@@ -72,8 +94,12 @@ export interface ReceptionistInput {
   readonly customerId: CustomerId | null;
   readonly conversationId: ConversationId | null;
   readonly correlationId: string | null;
-  readonly inboundFrom: string; // RFC 5322 address
-  readonly inboundFromAddress: string; // bare email
+  // Channel of the inbound message. Drives which propose_* tool is
+  // exposed to the agent and how the user-context block is rendered.
+  // Defaults to 'email' for callers that pre-date the SMS path.
+  readonly channel?: 'email' | 'sms';
+  readonly inboundFrom: string; // RFC 5322 address (email) or display+phone (sms)
+  readonly inboundFromAddress: string; // bare email or E.164 phone
   readonly inboundSubject: string;
   readonly inboundBody: string;
   readonly recentTimeline?: readonly TimelineItem[];
@@ -91,18 +117,20 @@ export interface ReceptionistRunResult {
 
 export async function runReceptionist(args: ReceptionistRunArgs): Promise<ReceptionistRunResult> {
   const { transport, input } = args;
+  const channel = input.channel ?? 'email';
 
   const prompt = (await loadReceptionistPrompt()).replace(
     '{{operator_name}}',
     input.operatorBusinessName,
   );
 
-  const userText = buildUserContext(input);
+  const userText = buildUserContext(input, channel);
+  const tools = channel === 'sms' ? SMS_TOOLS : EMAIL_TOOLS;
 
   const turn = await transport.run({
     systemPrompt: prompt,
     userText,
-    tools: RECEPTIONIST_TOOLS,
+    tools,
   });
 
   const toolUse = turn.toolUses[0];
@@ -115,21 +143,33 @@ export async function runReceptionist(args: ReceptionistRunArgs): Promise<Recept
     return persistFlagged(input, reason, turn.text);
   }
 
-  if (toolUse.toolName === 'propose_email_reply') {
-    return persistProposal(input, toolUse.input, turn);
+  if (toolUse.toolName === 'propose_email_reply' && channel === 'email') {
+    return persistEmailProposal(input, toolUse.input, turn);
   }
 
-  // Unknown tool. Treat as a flag so the operator sees what happened.
+  if (toolUse.toolName === 'propose_sms_reply' && channel === 'sms') {
+    return persistSmsProposal(input, toolUse.input, turn);
+  }
+
+  // Unknown tool, or right tool for the wrong channel. Treat as a flag
+  // so the operator sees what happened.
   return persistFlagged(input, `agent called unknown tool: ${toolUse.toolName}`, turn.text);
 }
 
-function buildUserContext(input: ReceptionistInput): string {
+function buildUserContext(input: ReceptionistInput, channel: 'email' | 'sms'): string {
   const parts: string[] = [];
-  parts.push('## Inbound message');
-  parts.push(`From: ${input.inboundFrom}`);
-  parts.push(`Subject: ${input.inboundSubject || '(no subject)'}`);
-  parts.push('');
-  parts.push(input.inboundBody);
+  if (channel === 'sms') {
+    parts.push('## Inbound text message (SMS)');
+    parts.push(`From: ${input.inboundFrom}`);
+    parts.push('');
+    parts.push(input.inboundBody);
+  } else {
+    parts.push('## Inbound email');
+    parts.push(`From: ${input.inboundFrom}`);
+    parts.push(`Subject: ${input.inboundSubject || '(no subject)'}`);
+    parts.push('');
+    parts.push(input.inboundBody);
+  }
 
   if (input.recentTimeline && input.recentTimeline.length > 0) {
     parts.push('');
@@ -157,7 +197,7 @@ function buildUserContext(input: ReceptionistInput): string {
   return parts.join('\n');
 }
 
-async function persistProposal(
+async function persistEmailProposal(
   input: ReceptionistInput,
   toolInput: Readonly<Record<string, unknown>>,
   turn: { text: string | null; usage: { inputTokens: number; outputTokens: number } },
@@ -184,6 +224,52 @@ async function persistProposal(
   const action = await createAction(input.tenantId, {
     proposedBy: 'receptionist',
     actionType: 'send_email_reply',
+    reviewClass,
+    confidence: 0.7,
+    payload,
+    rationale: {
+      hypervisor_decision: decision.kind,
+      hypervisor_reason: decision.reason,
+      agent_reasoning: reasoning,
+      agent_text: turn.text,
+      tokens_in: turn.usage.inputTokens,
+      tokens_out: turn.usage.outputTokens,
+    },
+    disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
+    customerId: input.customerId,
+    conversationId: input.conversationId,
+    correlationId: input.correlationId,
+  });
+
+  return { action, decision };
+}
+
+async function persistSmsProposal(
+  input: ReceptionistInput,
+  toolInput: Readonly<Record<string, unknown>>,
+  turn: { text: string | null; usage: { inputTokens: number; outputTokens: number } },
+): Promise<ReceptionistRunResult> {
+  const to = readString(toolInput.to) ?? input.inboundFromAddress;
+  const body = readString(toolInput.body) ?? '';
+  const reasoning = readString(toolInput.reasoning) ?? '';
+
+  const payload = { to, body };
+  const reviewClass: ReviewClass = classifyAction({
+    actionType: 'send_sms_reply',
+    payload,
+  });
+  const phase = await getCurrentPhase(input.tenantId, 'send_sms_reply');
+  const decision = decide({
+    actionType: 'send_sms_reply',
+    reviewClass,
+    confidence: 0.7,
+    phase,
+    signetPreflight: { allowed: true },
+  });
+
+  const action = await createAction(input.tenantId, {
+    proposedBy: 'receptionist',
+    actionType: 'send_sms_reply',
     reviewClass,
     confidence: 0.7,
     payload,
