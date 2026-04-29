@@ -22,28 +22,46 @@
 
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { customerId as toCustomerId } from '../domain/types.js';
+import type { OperatorId } from '../domain/types.js';
 import type { ObjectStorage } from '../storage/r2.js';
+import { emitEventIn } from './events.js';
 import { withTenant } from './tenant-context.js';
 
 // ---------- Cascade resolution ----------
 
+export interface CustomerCascade {
+  readonly canonicalId: CustomerId;
+  // canonicalId, followed by alias ids in stable order. Always non-empty
+  // when this struct is returned (vs the function returning null).
+  readonly allIds: readonly CustomerId[];
+}
+
 // Resolve every customer id that is "the same person" as the input:
-// the canonical (root, status != 'merged') and every alias whose
-// merged_into_id chain ends at the canonical. Returns null if the
-// input id doesn't exist (RLS-isolated lookup).
+// the canonical (root, merged_into_id IS NULL) followed by every alias
+// whose merged_into_id chain ends at the canonical. The canonical is
+// always returned first; aliases follow in id-asc order.
+//
+// Returns null if the input id doesn't exist (RLS-isolated lookup), or
+// if the input is an alias whose chain leads nowhere (orphaned alias —
+// the cascade has no root to anchor on).
+//
+// Both CTEs use `UNION` (deduplicating) rather than `UNION ALL` so a
+// cycle in merged_into_id (A→B→A — pathological but possible from
+// concurrent merges or a botched manual UPDATE) terminates instead of
+// looping until statement_timeout. Without dedup the recursion would
+// hold a pool client indefinitely; that's a real DoS surface for a
+// compliance flow.
 export async function findCustomerCascade(
   tenantId: TenantId,
   startId: CustomerId,
-): Promise<readonly CustomerId[] | null> {
+): Promise<CustomerCascade | null> {
   return withTenant(tenantId, async (client) => {
-    // Walk merged_into_id up to the canonical row. v0 keeps the chain
-    // short by convention (operators merge aliases, not chains of
-    // aliases) — but a recursive CTE is cheap insurance.
+    // Walk merged_into_id up to the canonical row.
     const canonicalResult = await client.query<{ id: string }>(
       `WITH RECURSIVE walk AS (
          SELECT id, merged_into_id
            FROM customers WHERE id = $1
-         UNION ALL
+         UNION
          SELECT c.id, c.merged_into_id
            FROM customers c
            JOIN walk w ON w.merged_into_id = c.id
@@ -51,21 +69,27 @@ export async function findCustomerCascade(
        SELECT id FROM walk WHERE merged_into_id IS NULL LIMIT 1`,
       [startId],
     );
-    const canonicalId = canonicalResult.rows[0]?.id;
-    if (!canonicalId) return null;
+    const canonicalRaw = canonicalResult.rows[0]?.id;
+    if (!canonicalRaw) return null;
+    const canonicalId = toCustomerId(canonicalRaw);
 
-    // Now find every customer that points at the canonical, transitively.
+    // Find every customer that points at the canonical, transitively.
+    // ORDER BY (merged_into_id IS NULL) DESC puts the canonical first;
+    // ties (impossible by uniqueness, but keeps the order deterministic)
+    // break by id.
     const aliasResult = await client.query<{ id: string }>(
       `WITH RECURSIVE descend AS (
-         SELECT id FROM customers WHERE id = $1
-         UNION ALL
-         SELECT c.id FROM customers c
+         SELECT id, merged_into_id FROM customers WHERE id = $1
+         UNION
+         SELECT c.id, c.merged_into_id FROM customers c
            JOIN descend d ON c.merged_into_id = d.id
        )
-       SELECT id FROM descend`,
-      [canonicalId],
+       SELECT id FROM descend
+        ORDER BY (merged_into_id IS NULL) DESC, id ASC`,
+      [canonicalRaw],
     );
-    return aliasResult.rows.map((r) => toCustomerId(r.id));
+    const allIds = aliasResult.rows.map((r) => toCustomerId(r.id));
+    return { canonicalId, allIds };
   });
 }
 
@@ -89,6 +113,11 @@ export interface CustomerExport {
   readonly externalPayments: readonly Record<string, unknown>[];
   readonly voiceCalls: readonly Record<string, unknown>[];
   readonly recordings: readonly RecordingExport[];
+  // Per-customer-id storage failures encountered while enumerating
+  // recordings. The export still returns successfully when this is
+  // non-empty; the SAR receiver knows which slice of recordings is
+  // missing and can re-request.
+  readonly recordingErrors: readonly { readonly customerId: CustomerId; readonly error: string }[];
   readonly actions: readonly Record<string, unknown>[];
 }
 
@@ -105,8 +134,9 @@ export interface ExportCustomerArgs {
 }
 
 export async function exportCustomerData(args: ExportCustomerArgs): Promise<CustomerExport | null> {
-  const ids = await findCustomerCascade(args.tenantId, args.customerId);
-  if (!ids || ids.length === 0) return null;
+  const cascade = await findCustomerCascade(args.tenantId, args.customerId);
+  if (!cascade) return null;
+  const ids = cascade.allIds;
 
   const dump = await withTenant(args.tenantId, async (client) => {
     const select = async (sql: string) =>
@@ -132,41 +162,48 @@ export async function exportCustomerData(args: ExportCustomerArgs): Promise<Cust
 
   // Recordings: enumerate per customer prefix and produce a signed URL
   // per object so the SAR response can hand the customer a list they
-  // can play back.
+  // can play back. A storage failure on any one customer is captured
+  // as a per-id error rather than aborting the whole export — the
+  // SAR is still useful with partial recording metadata.
   const recordings: RecordingExport[] = [];
+  const recordingErrors: { customerId: CustomerId; error: string }[] = [];
   for (const id of ids) {
-    const keys = await args.storage.listRecordingsForCustomer({
-      tenantId: args.tenantId,
-      customerId: id,
-    });
-    for (const key of keys) {
-      const callId = parseCallIdFromKey(key);
-      const ext = parseExtensionFromKey(key);
-      if (!callId || !ext) continue;
-      const url = await args.storage.getRecordingSignedUrl({
+    try {
+      const keys = await args.storage.listRecordingsForCustomer({
         tenantId: args.tenantId,
         customerId: id,
-        callId,
-        extension: ext,
-        ...(args.signedUrlTtlSeconds !== undefined ? { ttlSeconds: args.signedUrlTtlSeconds } : {}),
       });
-      recordings.push({ objectKey: key, signedUrl: url });
+      for (const key of keys) {
+        const callId = parseCallIdFromKey(key);
+        const ext = parseExtensionFromKey(key);
+        if (!callId || !ext) continue;
+        const url = await args.storage.getRecordingSignedUrl({
+          tenantId: args.tenantId,
+          customerId: id,
+          callId,
+          extension: ext,
+          ...(args.signedUrlTtlSeconds !== undefined
+            ? { ttlSeconds: args.signedUrlTtlSeconds }
+            : {}),
+        });
+        recordings.push({ objectKey: key, signedUrl: url });
+      }
+    } catch (err) {
+      recordingErrors.push({
+        customerId: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
-  // Canonical id is the one whose merged_into_id is null among the
-  // returned set. By construction findCustomerCascade picks ids
-  // including the canonical first.
-  const canonical = (dump.customers.find((c) => c.merged_into_id == null)?.id ??
-    ids[0]) as CustomerId;
-
   return {
     tenantId: args.tenantId,
-    canonicalCustomerId: canonical,
-    aliasCustomerIds: ids.filter((i) => i !== canonical),
+    canonicalCustomerId: cascade.canonicalId,
+    aliasCustomerIds: ids.filter((i) => i !== cascade.canonicalId),
     exportedAt: new Date().toISOString(),
     ...dump,
     recordings,
+    recordingErrors,
   };
 }
 
@@ -176,23 +213,39 @@ export interface DeleteCustomerArgs {
   readonly tenantId: TenantId;
   readonly customerId: CustomerId;
   readonly storage: ObjectStorage;
+  // Operator who initiated the deletion. Recorded on the audit event
+  // emitted inside the same transaction as the cascade delete.
+  readonly operatorId: OperatorId;
 }
 
 export interface DeleteCustomerResult {
   readonly customerIdsDeleted: readonly CustomerId[];
   readonly recordingsDeleted: readonly string[];
+  // Per-key R2 delete failures. The DB delete commits regardless;
+  // these are orphan recordings the operator (or a future sweep job)
+  // needs to clean up. The audit event records the count too.
+  readonly recordingDeleteErrors: readonly { readonly key: string; readonly error: string }[];
 }
 
 // Delete every database row and R2 object that belongs to a customer
 // cascade. Idempotent: deleting an already-deleted customer returns
-// {customerIdsDeleted: [], recordingsDeleted: []}. Throws when the
-// FK guard on a child row fails — this should not happen if the
-// schema is up to date.
+// the empty result. Emits a `customer.data_deleted` audit event in
+// the same transaction as the cascade delete so the destructive op
+// appears in the append-only log.
+//
+// R2 delete failures are caught per key and recorded in
+// recordingDeleteErrors rather than aborting the function — once the
+// DB commits, the customer's PII is gone from reeve's authoritative
+// stores; surviving recordings are operationally annoying but no
+// longer reachable through the app, and the operator can re-run with
+// a working storage handle to sweep them. (The keys are also in the
+// audit event payload so they're recoverable from the events table.)
 export async function deleteCustomerData(args: DeleteCustomerArgs): Promise<DeleteCustomerResult> {
-  const ids = await findCustomerCascade(args.tenantId, args.customerId);
-  if (!ids || ids.length === 0) {
-    return { customerIdsDeleted: [], recordingsDeleted: [] };
+  const cascade = await findCustomerCascade(args.tenantId, args.customerId);
+  if (!cascade) {
+    return { customerIdsDeleted: [], recordingsDeleted: [], recordingDeleteErrors: [] };
   }
+  const ids = cascade.allIds;
 
   // Enumerate R2 keys before the DB delete so we don't lose the join
   // back to customer_id once the rows are gone.
@@ -230,21 +283,41 @@ export async function deleteCustomerData(args: DeleteCustomerArgs): Promise<Dele
     // before the root.
     await client.query('DELETE FROM customers WHERE merged_into_id = ANY($1)', [ids]);
     await client.query('DELETE FROM customers WHERE id = ANY($1)', [ids]);
+
+    // Audit event: lands in the same transaction as the deletes so
+    // the destructive op is unambiguous in the append-only log.
+    // recording_keys is in the payload so even a failed R2 sweep
+    // leaves the keys recoverable from the events table.
+    await emitEventIn(client, args.tenantId, {
+      eventType: 'customer.data_deleted',
+      actor: `operator:${args.operatorId}`,
+      payload: {
+        canonical_customer_id: cascade.canonicalId,
+        customer_ids: ids,
+        recording_keys: recordingKeys,
+        recording_count: recordingKeys.length,
+      },
+    });
   });
 
-  // R2 deletes happen outside the DB transaction — if R2 fails after
-  // the DB commit, we have orphan objects we can later sweep via
-  // listRecordingsForCustomer (the prefix is now empty of valid
-  // owner). Acceptable v0 trade-off.
+  // R2 deletes happen outside the DB transaction. Per-key try/catch:
+  // we don't want one failed object to leave the rest orphaned and
+  // unreported.
   const deleted: string[] = [];
+  const errors: { key: string; error: string }[] = [];
   for (const key of recordingKeys) {
-    await args.storage.deleteObject({ key });
-    deleted.push(key);
+    try {
+      await args.storage.deleteObject({ key });
+      deleted.push(key);
+    } catch (err) {
+      errors.push({ key, error: err instanceof Error ? err.message : String(err) });
+    }
   }
 
   return {
     customerIdsDeleted: ids,
     recordingsDeleted: deleted,
+    recordingDeleteErrors: errors,
   };
 }
 
