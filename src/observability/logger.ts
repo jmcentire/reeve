@@ -16,6 +16,17 @@ const baseLogger = pino({
       '*.api_key',
       '*.apiKey',
       '*.secret',
+      // Customer PII surfaces. The codebase generally avoids logging
+      // these (we log ids and counts), but redaction is the second
+      // line of defense if a careless log call sneaks through.
+      '*.email',
+      '*.phone',
+      '*.phoneE164',
+      '*.fromNumber',
+      '*.toNumber',
+      '*.phoneNumber',
+      '*.recordingUrl',
+      '*.transcript',
     ],
     censor: '[REDACTED]',
   },

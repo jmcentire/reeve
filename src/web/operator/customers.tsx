@@ -15,13 +15,12 @@ import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
 import type { CustomerId, TenantId } from '../../domain/types.js';
 import { customerId as toCustomerId } from '../../domain/types.js';
+import { isUuid } from '../../domain/uuid.js';
 import { logger } from '../../observability/logger.js';
 import { deleteCustomerData, exportCustomerData } from '../../persistence/customer-compliance.js';
 import { withTenant } from '../../persistence/tenant-context.js';
 import type { ObjectStorage } from '../../storage/r2.js';
 import { requireAuth } from '../auth/middleware.js';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface CustomerRoutesArgs {
   readonly storage: ObjectStorage;
@@ -34,7 +33,7 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     const raw = c.req.param('id');
-    if (!UUID_RE.test(raw)) return c.html(<NotFoundPage />, 404);
+    if (!isUuid(raw)) return c.html(<NotFoundPage />, 404);
     const id = toCustomerId(raw);
     const summary = await loadCustomerSummary(auth.tenantId, id);
     if (!summary) return c.html(<NotFoundPage />, 404);
@@ -47,7 +46,7 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     const raw = c.req.param('id');
-    if (!UUID_RE.test(raw)) return c.json({ error: 'customer not found' }, 404);
+    if (!isUuid(raw)) return c.json({ error: 'customer not found' }, 404);
     const id = toCustomerId(raw);
     const dump = await exportCustomerData({
       tenantId: auth.tenantId,
@@ -64,7 +63,7 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     const raw = c.req.param('id');
-    if (!UUID_RE.test(raw)) return c.html(<ErrorFragment message="Customer not found." />, 404);
+    if (!isUuid(raw)) return c.html(<ErrorFragment message="Customer not found." />, 404);
     const id = toCustomerId(raw);
     try {
       const result = await deleteCustomerData({
