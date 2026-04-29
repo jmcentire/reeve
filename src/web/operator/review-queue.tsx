@@ -274,6 +274,8 @@ export const EditFormCard: FC<{ action: Action }> = ({ action }) => {
         </label>
         <label class="flex flex-col gap-1 text-sm">
           <span class="text-stone-600">Body</span>
+          {/* Inline children — JSX-on-newline inside a textarea preserves
+              the indentation as part of the rendered value. */}
           <textarea
             class="min-h-[8rem] rounded border border-stone-300 px-2 py-1 text-sm"
             name="body"

@@ -218,11 +218,19 @@ async function persistEmailProposal(
   turn: { text: string | null; usage: { inputTokens: number; outputTokens: number } },
 ): Promise<ReceptionistRunResult> {
   const to = readString(toolInput.to) ?? input.inboundFromAddress;
-  const subject = readString(toolInput.subject) ?? '';
-  const body = readString(toolInput.body) ?? '';
+  const subject = readString(toolInput.subject);
+  const body = readString(toolInput.body);
   const reasoning = readString(toolInput.reasoning) ?? '';
 
-  const payload = { to, subject, body };
+  // The LLM occasionally returns a tool_use with the structure right
+  // but a required field empty. Don't persist a blank draft as
+  // pending — the operator would see an empty card. Treat as a flag
+  // so the missing piece is surfaced explicitly.
+  if (!body || body.length === 0) {
+    return persistFlagged(input, 'agent proposed an email reply with an empty body', turn.text);
+  }
+
+  const payload = { to, subject: subject ?? '', body };
   const reviewClass: ReviewClass = classifyAction({
     actionType: 'send_email_reply',
     payload,
@@ -265,8 +273,12 @@ async function persistSmsProposal(
   turn: { text: string | null; usage: { inputTokens: number; outputTokens: number } },
 ): Promise<ReceptionistRunResult> {
   const to = readString(toolInput.to) ?? input.inboundFromAddress;
-  const body = readString(toolInput.body) ?? '';
+  const body = readString(toolInput.body);
   const reasoning = readString(toolInput.reasoning) ?? '';
+
+  if (!body || body.length === 0) {
+    return persistFlagged(input, 'agent proposed an SMS reply with an empty body', turn.text);
+  }
 
   const payload = { to, body };
   const reviewClass: ReviewClass = classifyAction({
