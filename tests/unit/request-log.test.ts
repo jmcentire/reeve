@@ -54,4 +54,29 @@ describe('requestLogMiddleware', () => {
     // Empty header → middleware generates fresh UUID.
     expect(cid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/);
   });
+
+  it('rejects oversized inbound correlation id (replaces with fresh UUID)', async () => {
+    const app = buildHarness();
+    const oversized = 'a'.repeat(200);
+    const res = await app.request('/echo', {
+      headers: { 'x-correlation-id': oversized },
+    });
+    const cid = res.headers.get('x-correlation-id');
+    expect(cid).not.toBe(oversized);
+    expect(cid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+
+  it('rejects inbound correlation id with unsafe characters', async () => {
+    const app = buildHarness();
+    // Spaces, slashes, and CRLF are not in [A-Za-z0-9._-]. The middleware
+    // replaces with a fresh UUID rather than echoing the user-supplied
+    // value into log lines and response headers.
+    const dirty = 'evil/value with spaces';
+    const res = await app.request('/echo', {
+      headers: { 'x-correlation-id': dirty },
+    });
+    const cid = res.headers.get('x-correlation-id');
+    expect(cid).not.toBe(dirty);
+    expect(cid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
 });

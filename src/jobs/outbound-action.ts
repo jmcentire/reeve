@@ -47,14 +47,36 @@ export interface ShipOutboundResult {
   readonly errors: ReadonlyArray<{ actionId: ActionId; error: string }>;
 }
 
+// Per-action backoff for the case where markActionFailed itself throws
+// (DB partial failure: reads work, writes don't). Without this, the
+// shipper picks the same action up every cycle, runs the full policy
+// check + vendor dispatch, throws, fails to mark, and retries. Each
+// retry burns DB reads and (if it gets that far) vendor calls. The
+// backoff entry has the retry-after timestamp; checked at the top of
+// each cycle. In-memory only — process restart clears, which matches
+// the recovery model.
+const RETRY_BACKOFF_MS = 60_000;
+const retryAfter = new Map<ActionId, number>();
+
 export async function shipOutboundActions(args: ShipOutboundArgs): Promise<ShipOutboundResult> {
   const actions = await listShippableActions(args.limit ?? 200);
   let shipped = 0;
   let failed = 0;
   let skippedUnsupported = 0;
+  let skippedBackoff = 0;
   const errors: Array<{ actionId: ActionId; error: string }> = [];
 
+  const now = Date.now();
   for (const action of actions) {
+    const skipUntil = retryAfter.get(action.id);
+    if (skipUntil !== undefined) {
+      if (now < skipUntil) {
+        skippedBackoff += 1;
+        continue;
+      }
+      // Backoff window has elapsed; clear and try again.
+      retryAfter.delete(action.id);
+    }
     try {
       const outcome = await shipOne(action, {
         emailSender: args.emailSender,
@@ -80,12 +102,21 @@ export async function shipOutboundActions(args: ShipOutboundArgs): Promise<ShipO
       } catch (failErr) {
         logger.error(
           { actionId: action.id, err: failErr instanceof Error ? failErr.message : failErr },
-          'outbound shipper: failed to mark action as failed',
+          'outbound shipper: failed to mark action as failed; backing off',
         );
+        // markActionFailed itself failed — likely a DB blip. Back off
+        // so we don't burn cycles re-running the policy check + vendor
+        // dispatch every tick. The action stays disposition='approved'
+        // and will be re-considered after the backoff window.
+        retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
       }
       failed += 1;
       errors.push({ actionId: action.id, error: msg });
     }
+  }
+
+  if (skippedBackoff > 0) {
+    logger.info({ skippedBackoff }, 'outbound shipper: actions skipped due to per-action backoff');
   }
 
   return {

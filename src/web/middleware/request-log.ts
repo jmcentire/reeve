@@ -18,16 +18,33 @@ import { logger } from '../../observability/logger.js';
 
 const CORRELATION_HEADER = 'x-correlation-id';
 
+// Inbound correlation-id values are echoed in our response header and
+// logged on every request. Cap length and restrict charset so a hostile
+// client can't (a) bloat every log line with megabyte values, (b)
+// inject control characters that break log parsers (Node's HTTP layer
+// would reject \r\n in setHeader, but defense-in-depth), or (c) burn
+// log-shipping budget. Anything that doesn't match is replaced with a
+// fresh UUID.
+const MAX_CORRELATION_ID_LENGTH = 128;
+const SAFE_CORRELATION_ID = /^[A-Za-z0-9._-]+$/;
+
 declare module 'hono' {
   interface ContextVariableMap {
     correlationId?: string;
   }
 }
 
+function acceptableCorrelationId(value: string | undefined): string | null {
+  if (!value) return null;
+  if (value.length === 0 || value.length > MAX_CORRELATION_ID_LENGTH) return null;
+  if (!SAFE_CORRELATION_ID.test(value)) return null;
+  return value;
+}
+
 export async function requestLogMiddleware(c: Context, next: Next): Promise<void> {
   const startNs = process.hrtime.bigint();
   const inbound = c.req.header(CORRELATION_HEADER);
-  const correlationId = inbound && inbound.length > 0 ? inbound : randomUUID();
+  const correlationId = acceptableCorrelationId(inbound) ?? randomUUID();
   c.set('correlationId', correlationId);
   c.header(CORRELATION_HEADER, correlationId);
 
