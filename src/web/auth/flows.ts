@@ -335,10 +335,11 @@ async function finishLoginForOperator(args: {
     name: string;
     status: 'pending' | 'active' | 'suspended' | 'archived';
     timezone: string;
+    voice_mode: 'voicemail' | 'live';
     created_at: Date;
     updated_at: Date;
   }>(
-    `SELECT id, name, status, timezone, created_at, updated_at
+    `SELECT id, name, status, timezone, voice_mode, created_at, updated_at
        FROM tenants WHERE id = $1`,
     [args.operator.tenantId],
   );
@@ -352,6 +353,7 @@ async function finishLoginForOperator(args: {
     name: t.name,
     status: t.status,
     timezone: t.timezone,
+    voiceMode: t.voice_mode,
     createdAt: t.created_at,
     updatedAt: t.updated_at,
   };
