@@ -98,6 +98,37 @@ describe('operator chat persistence', () => {
     expect(fetched.payload).toEqual({ toolCallsMade: 2, customerIds: ['c1', 'c2'] });
   });
 
+  it('rejects UPDATE / DELETE / TRUNCATE — append-only enforced by triggers', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'opp-imm@example.com',
+      displayName: 'Op',
+    });
+    const turn = await appendChatTurn(tenant.id, {
+      operatorId: op.id,
+      role: 'operator',
+      content: 'will not mutate',
+    });
+
+    const { withTenant } = await import('../../../src/persistence/tenant-context.js');
+
+    await expect(
+      withTenant(tenant.id, async (client) =>
+        client.query(`UPDATE operator_chat_turns SET content = 'mutated' WHERE id = $1`, [turn.id]),
+      ),
+    ).rejects.toThrow(/append-only/);
+
+    await expect(
+      withTenant(tenant.id, async (client) =>
+        client.query('DELETE FROM operator_chat_turns WHERE id = $1', [turn.id]),
+      ),
+    ).rejects.toThrow(/append-only/);
+
+    await expect(
+      withTenant(tenant.id, async (client) => client.query('TRUNCATE TABLE operator_chat_turns')),
+    ).rejects.toThrow(/append-only/);
+  });
+
   it('limit returns the most recent N turns when the thread is long', async () => {
     const tenant = await createTestTenant();
     const op = await createOperator(tenant.id, {
