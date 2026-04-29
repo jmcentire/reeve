@@ -12,9 +12,13 @@ import { TelnyxAdapter } from '../adapters/telephony/telnyx.js';
 import { AnthropicTransport } from '../agents/runtime.js';
 import type { AgentTransport } from '../agents/runtime.js';
 import { loadEnv } from '../config/env.js';
+import { DefaultGreetingProvider, type VoicemailGreetingProvider } from '../jobs/inbound-voice.js';
 import { logger } from '../observability/logger.js';
+import { getTenantById } from '../persistence/tenants.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
+import { R2Storage } from '../storage/r2.js';
+import type { ObjectStorage } from '../storage/r2.js';
 import { type AuthFlows, createAuthFlows } from './auth/flows.js';
 import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
@@ -36,6 +40,7 @@ export interface BuildAppOptions {
   readonly oauthProviders?: readonly OauthProvider[];
   readonly agentTransport?: AgentTransport;
   readonly telephony?: Telephony;
+  readonly greetingProvider?: VoicemailGreetingProvider;
 }
 
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -120,7 +125,29 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
         })
       : undefined);
   if (telephony) {
-    app.route('/', telnyxWebhookRoutes({ adapter: telephony }));
+    // Voice path requires storage (R2) + a greeting provider that
+    // resolves a tenant id to its voice_mode + business name. Both
+    // are conditional on the env being wired; the webhook returns
+    // 503 for voice events when either is missing.
+    let storage: ObjectStorage | undefined;
+    if (env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET && env.R2_ENDPOINT) {
+      storage = new R2Storage({
+        accountId: '',
+        accessKeyId: env.R2_ACCESS_KEY_ID,
+        secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+        bucket: env.R2_BUCKET,
+        endpoint: env.R2_ENDPOINT,
+      });
+    }
+    const greetingProvider = options.greetingProvider ?? defaultGreetingProvider();
+    app.route(
+      '/',
+      telnyxWebhookRoutes({
+        adapter: telephony,
+        ...(storage ? { storage } : {}),
+        greetingProvider,
+      }),
+    );
   }
 
   const agentTransport =
@@ -160,6 +187,19 @@ function defaultOauthProviders(env: ReturnType<typeof loadEnv>): readonly OauthP
     );
   }
   return providers;
+}
+
+function defaultGreetingProvider(): VoicemailGreetingProvider {
+  return new DefaultGreetingProvider(async (tenantId) => {
+    const t = await getTenantById(tenantId);
+    if (!t) {
+      // Fall back to a neutral greeting if the tenant lookup fails;
+      // the webhook would have rejected an unknown tenant earlier
+      // so this should not be reachable in production.
+      return { name: 'this business', voiceMode: 'voicemail' };
+    }
+    return { name: t.name, voiceMode: t.voiceMode };
+  });
 }
 
 function noopEmailSender(): EmailSender {
