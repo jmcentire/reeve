@@ -182,10 +182,23 @@ export class RestTelnyxProvisioningClient implements TelnyxProvisioningClient {
   async findOrCreateMessagingProfile(args: { name: string; webhookUrl: string }): Promise<string> {
     const existing = await this.findResourceByName('/v2/messaging_profiles', args.name);
     if (existing) return existing;
+    // Per-tenant Messaging Profile defaults. The dashboard's outbound
+    // settings are not load-bearing on profiles created via API; we
+    // intentionally set the two that matter for v0:
+    //   smart_encoding — auto-rewrite Unicode lookalikes (smart quotes,
+    //     em-dashes from Anthropic-generated text) into GSM-7 so a
+    //     single message doesn't silently fan out to multi-segment.
+    //   daily_spend_limit / daily_spend_limit_enabled — $5/day per
+    //     number (~150 long-code messages). Cheap insurance against a
+    //     runaway loop or a customer who floods replies. Operators can
+    //     raise this once steady-state usage is observed.
     const created = await this.postJson<{ data: { id: string } }>('/v2/messaging_profiles', {
       name: args.name,
       webhook_url: args.webhookUrl,
       enabled: true,
+      smart_encoding: true,
+      daily_spend_limit_enabled: true,
+      daily_spend_limit: '5',
     });
     return created.data.id;
   }
@@ -200,10 +213,27 @@ export class RestTelnyxProvisioningClient implements TelnyxProvisioningClient {
       'application_name',
     );
     if (existing) return existing;
+    // Per-tenant Call Control Application defaults:
+    //   anchorsite_override 'Latency' — Telnyx routes voice through
+    //     the lowest-latency anchor site for the caller. Slightly more
+    //     expensive but better quality, and required for v0.5+ live
+    //     receptionist mode where roundtrip latency drives perceived
+    //     quality.
+    //   inbound.channel_limit 5 — concurrent inbound call cap. One
+    //     design partner with low call volume; cheap guard rail
+    //     against runaway concurrency.
+    //   inbound.shaken_stir_enabled true — caller-ID authentication;
+    //     surfaces the verstat result on the inbound webhook so we
+    //     can log/score spoofed-caller signals.
     const created = await this.postJson<{ data: { id: string } }>('/v2/call_control_applications', {
       application_name: args.name,
       webhook_event_url: args.webhookUrl,
       active: true,
+      anchorsite_override: 'Latency',
+      inbound: {
+        channel_limit: 5,
+        shaken_stir_enabled: true,
+      },
     });
     return created.data.id;
   }
