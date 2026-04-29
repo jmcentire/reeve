@@ -143,10 +143,22 @@ export interface UpsertInvoiceResult {
   readonly lineCount: number;
 }
 
-// Upsert the invoice header and replace its lines wholesale. The
-// header upsert keys on (tenant, vendor, external_id); lines are
-// DELETEd then INSERTed under the resulting invoice_id. Wrapped in a
-// transaction so a partial failure leaves the prior state intact.
+// Upsert the invoice header and version its lines additively.
+//
+// The header is a normal upsert (operator-edited fields like doc_number
+// can change in place — the header row's history is captured by re-
+// importing into raw + vendor_updated_at).
+//
+// Lines are versioned: any currently-valid line that doesn't match the
+// incoming line by (line_number) is closed (valid_until=now()), and
+// every incoming line that materially differs from the currently-valid
+// one for that line_number is recorded as a new version. Lines that
+// match in every relevant field (item, quantity, price, amount,
+// description) are left alone — re-imports of unchanged invoices add
+// no new versions.
+//
+// Wrapped in a transaction so a partial failure leaves the prior state
+// intact.
 export async function upsertExternalInvoice(
   tenantId: TenantId,
   args: UpsertInvoiceArgs,
@@ -200,32 +212,15 @@ export async function upsertExternalInvoice(
       const invoice = rowToInvoice(headerRow);
       const action: UpsertInvoiceResult['action'] = headerRow.xmax === '0' ? 'inserted' : 'updated';
 
-      // Replace lines wholesale so re-imports stay in sync with QBO.
-      await client.query('DELETE FROM external_invoice_lines WHERE invoice_id = $1', [invoice.id]);
-      for (const line of args.lines) {
-        await client.query(
-          `INSERT INTO external_invoice_lines (
-              tenant_id, invoice_id, line_number,
-              external_item_id, external_item_name, description,
-              quantity, unit_price_cents, amount_cents, service_date
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-          [
-            tenantId,
-            invoice.id,
-            line.lineNumber,
-            line.externalItemId,
-            line.externalItemName,
-            line.description,
-            line.quantity,
-            line.unitPriceCents,
-            line.amountCents,
-            line.serviceDate,
-          ],
-        );
-      }
+      const lineCount = await reconcileLinesAdditively({
+        client,
+        tenantId,
+        invoiceId: invoice.id,
+        incoming: args.lines,
+      });
+
       await client.query('COMMIT');
-      return { invoice, action, lineCount: args.lines.length };
+      return { invoice, action, lineCount };
     } catch (err) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw err;
@@ -257,7 +252,9 @@ export async function getExternalInvoiceByExternalId(
 export async function listInvoiceLines(
   tenantId: TenantId,
   invoiceId: ExternalInvoiceId,
+  options: ListLinesOptions = {},
 ): Promise<readonly ExternalInvoiceLine[]> {
+  const version = options.version ?? 'current';
   return withTenant(tenantId, async (client) => {
     const result = await client.query<LineRow>(
       `SELECT id, tenant_id, invoice_id, line_number,
@@ -268,7 +265,8 @@ export async function listInvoiceLines(
               service_date::text AS service_date
          FROM external_invoice_lines
         WHERE invoice_id = $1
-        ORDER BY line_number ASC`,
+          ${version === 'current' ? 'AND valid_until IS NULL' : ''}
+        ORDER BY line_number ASC, valid_from ASC`,
       [invoiceId],
     );
     return result.rows.map(rowToLine);
@@ -299,4 +297,154 @@ export async function backfillInvoiceCustomerLinks(
     );
     return Number.parseInt(result.rows[0]?.count ?? '0', 10);
   });
+}
+
+// Type alias for a pg client so reconcileLinesAdditively doesn't need
+// to import pg.PoolClient explicitly.
+type PgClient = Parameters<Parameters<typeof withTenant>[1]>[0];
+
+interface ReconcileLinesArgs {
+  readonly client: PgClient;
+  readonly tenantId: TenantId;
+  readonly invoiceId: ExternalInvoiceId;
+  readonly incoming: readonly UpsertInvoiceLineArgs[];
+}
+
+interface CurrentLineRow {
+  readonly id: string;
+  readonly line_number: number;
+  readonly external_item_id: string | null;
+  readonly external_item_name: string | null;
+  readonly description: string | null;
+  readonly quantity: string | null;
+  readonly unit_price_cents: string | null;
+  readonly amount_cents: string;
+  readonly service_date: string | null;
+}
+
+// Additive reconciliation. For each line_number in the incoming set:
+//   - If no current row exists → INSERT the new line.
+//   - If a current row exists and matches every relevant field → leave
+//     it alone (idempotent re-import does not churn versions).
+//   - If a current row exists and differs → close the old row
+//     (UPDATE … SET valid_until = now()) and INSERT the new version.
+// For each currently-valid line whose line_number is NOT in the
+// incoming set → close it (UPDATE … SET valid_until = now()). The
+// invoice still tracks the dropped line in history; "current" lines
+// reflect the latest vendor view.
+//
+// Returns the count of currently-valid lines after the reconcile.
+async function reconcileLinesAdditively(args: ReconcileLinesArgs): Promise<number> {
+  const { client, tenantId, invoiceId, incoming } = args;
+  const currentResult = await client.query<CurrentLineRow>(
+    `SELECT id, line_number,
+            external_item_id, external_item_name, description,
+            quantity::text AS quantity,
+            unit_price_cents::text AS unit_price_cents,
+            amount_cents::text AS amount_cents,
+            service_date::text AS service_date
+       FROM external_invoice_lines
+      WHERE invoice_id = $1 AND valid_until IS NULL`,
+    [invoiceId],
+  );
+  const currentByLine = new Map<number, CurrentLineRow>(
+    currentResult.rows.map((r) => [r.line_number, r]),
+  );
+  const incomingByLine = new Map<number, UpsertInvoiceLineArgs>(
+    incoming.map((l) => [l.lineNumber, l]),
+  );
+
+  // Close lines that disappeared from the vendor.
+  for (const [lineNumber, row] of currentByLine) {
+    if (!incomingByLine.has(lineNumber)) {
+      await closeLineRow(client, row.id);
+    }
+  }
+
+  // Insert / version-bump the incoming set.
+  for (const incomingLine of incoming) {
+    const existing = currentByLine.get(incomingLine.lineNumber);
+    if (existing && rowMatchesIncoming(existing, incomingLine)) {
+      // No change; skip the version bump (idempotent on identical re-imports).
+      continue;
+    }
+    if (existing) {
+      await closeLineRow(client, existing.id);
+    }
+    await insertLineRow(client, tenantId, invoiceId, incomingLine);
+  }
+
+  const after = await client.query<{ c: string }>(
+    `SELECT count(*)::text AS c
+       FROM external_invoice_lines
+      WHERE invoice_id = $1 AND valid_until IS NULL`,
+    [invoiceId],
+  );
+  return Number.parseInt(after.rows[0]?.c ?? '0', 10);
+}
+
+async function closeLineRow(client: PgClient, lineRowId: string): Promise<void> {
+  await client.query(
+    'UPDATE external_invoice_lines SET valid_until = now() WHERE id = $1 AND valid_until IS NULL',
+    [lineRowId],
+  );
+}
+
+async function insertLineRow(
+  client: PgClient,
+  tenantId: TenantId,
+  invoiceId: ExternalInvoiceId,
+  line: UpsertInvoiceLineArgs,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO external_invoice_lines (
+        tenant_id, invoice_id, line_number,
+        external_item_id, external_item_name, description,
+        quantity, unit_price_cents, amount_cents, service_date
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [
+      tenantId,
+      invoiceId,
+      line.lineNumber,
+      line.externalItemId,
+      line.externalItemName,
+      line.description,
+      line.quantity,
+      line.unitPriceCents,
+      line.amountCents,
+      line.serviceDate,
+    ],
+  );
+}
+
+function rowMatchesIncoming(row: CurrentLineRow, incoming: UpsertInvoiceLineArgs): boolean {
+  return (
+    row.external_item_id === incoming.externalItemId &&
+    row.external_item_name === incoming.externalItemName &&
+    row.description === incoming.description &&
+    parseQuantity(row.quantity) === incoming.quantity &&
+    parseInt2(row.unit_price_cents) === incoming.unitPriceCents &&
+    parseInt2(row.amount_cents) === incoming.amountCents &&
+    row.service_date === incoming.serviceDate
+  );
+}
+
+function parseQuantity(s: string | null): number | null {
+  if (s === null) return null;
+  const n = Number.parseFloat(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseInt2(s: string | null): number | null {
+  if (s === null) return null;
+  const n = Number.parseInt(s, 10);
+  return Number.isFinite(n) ? n : null;
+}
+
+export interface ListLinesOptions {
+  // 'current' (default) returns only the active version of each line.
+  // 'all' returns every version including closed ones; useful for
+  // history views and audits.
+  readonly version?: 'current' | 'all';
 }
