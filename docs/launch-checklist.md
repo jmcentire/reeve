@@ -4,17 +4,53 @@ The split: this file lists every item that requires a human in a vendor console 
 
 Work this list roughly top-to-bottom; long-lead items (Stripe Connect, Google OAuth verification) start the day Sprint 8 opens, not the week before launch.
 
+## Already done (provisioned 2026-04-29)
+
+- Fly app `reeve` exists under `personal` org (j.andrew.mcentire@gmail.com).
+- Fly app `reeve-staging` exists under `personal` org.
+- Fly TLS certs requested: `app.reeve.tools` (cert id `eml9yl1`) and `staging.reeve.tools` (cert id `ono0ro9`). Awaiting DNS validation.
+- Neon project `lucky-breeze-92808941` created in `aws-us-west-2` (closest to Fly `sjc`). Default branch `main` + branch `staging`. Free tier.
+- Eight Fly secrets staged on each app (not yet active — take effect on first deploy):
+  `ANTHROPIC_API_KEY`, `BETTERSTACK_REEVE_API_KEY`, `CF_REEVE_ACCOUNT_ID`, `CF_REEVE_API_TOKEN`, `NEON_API_KEY`, `RESEND_REEVE_API_KEY`, `SENTRY_REEVE_DSN`, `SIGNET_STUB_ENCRYPTION_KEY` (different random values per app).
+- Sentry project exists; DSN captured.
+
+## DNS records to add (to whichever DNS UI controls reeve.tools)
+
+Note: `reeve.tools` nameservers currently point to Google Cloud DNS (`ns-cloud-a*.googledomains.com`). Squarespace's domain product uses Google's DNS infrastructure under the hood, so the Squarespace UI is most likely the place to manage these. If Squarespace doesn't show the right zone, look for the records in Google Cloud DNS instead.
+
+### Production (`app.reeve.tools`)
+
+| Type  | Host                          | Value                                     |
+|-------|-------------------------------|-------------------------------------------|
+| CNAME | `app`                         | `eml9yl1.reeve.fly.dev`                   |
+| TXT   | `_fly-ownership.app`          | `app-eml9yl1`                             |
+
+### Staging (`staging.reeve.tools`)
+
+| Type  | Host                          | Value                                     |
+|-------|-------------------------------|-------------------------------------------|
+| CNAME | `staging`                     | `ono0ro9.reeve-staging.fly.dev`           |
+| TXT   | `_fly-ownership.staging`      | `app-ono0ro9`                             |
+
+After adding, verify with `fly certs check app.reeve.tools --app reeve` and `fly certs check staging.reeve.tools --app reeve-staging`. TLS provisioning takes 1-5 minutes once DNS resolves.
+
+The apex (`reeve.tools`) is not configured here — keep it pointed at whatever marketing surface you choose (Squarespace site, Cloudflare Pages, etc.).
+
+## Resend domain verification
+
+Resend requires SPF + DKIM + DMARC on `reeve.tools` for outbound email to land. The Resend dashboard shows the exact records to add. Do this during the same DNS session as the Fly records above.
+
 ## Phase A — Cheap signups (do anytime)
 
-- [ ] **Sentry**: free tier; create a Node project; copy the DSN. Set `SENTRY_DSN` Fly secret later. (Wired by code in #34.)
-- [ ] **BetterStack**: free tier; create monitor at `https://app.reeve.tools/health/ready` on a 1-minute interval, alert on 2 consecutive failures. P1 severity.
-- [ ] **Cloudflare**: account for DNS (apex `reeve.tools`, subdomain `app.reeve.tools`) and R2 bucket.
-- [ ] **Resend**: account for transactional email (magic links). Free covers 100/day. Set `RESEND_API_KEY` Fly secret. Verify sending domain `reeve.tools`.
+- [x] **Sentry**: project exists, DSN captured into `SENTRY_REEVE_DSN` Fly secret. Add `export SENTRY_REEVE_DSN=...` to `~/.profile` if you want it locally too.
+- [ ] **BetterStack**: account exists (API key in `~/.profile`); create monitor at `https://app.reeve.tools/health/ready` on a 1-minute interval, alert on 2 consecutive failures. P1 severity.
+- [x] **Cloudflare**: account exists; tokens captured. **R2 must be enabled in the dashboard** (one-time ToS click) before buckets can be created via API.
+- [x] **Resend**: account exists, API key captured. **Verify sending domain `reeve.tools`** in the Resend dashboard — it'll give you SPF + DKIM + DMARC records to add to DNS.
 
 ## Phase B — Recurring spend decisions
 
-- [ ] **Fly.io**: account + card verified. Plan: 1× shared-cpu-2x in design partner's region (~$15/mo). Pin the region — that's a future migration if it changes.
-- [ ] **Neon Postgres**: Launch tier (~$25/mo) once you're certain you're going live; start on Free if you want a dry run. **Daily backups on. Test one restore before any real data lands.**
+- [x] **Fly.io**: account exists; apps `reeve` and `reeve-staging` provisioned under `personal` org. **Card verification still needed before any deploy that runs machines** — Fly will block the first deploy until billing is set up.
+- [x] **Neon Postgres**: project `lucky-breeze-92808941` created on Free tier. Daily backups are part of the Launch tier ($19/mo). Decide whether to upgrade before live data; if yes, do `fly secrets set DATABASE_URL=...` from the Neon connection string.
 - [ ] **Anthropic console**: request Tier 2. No cost, just a rate-limit raise. Lead time is hours-to-days.
 
 ## Phase C — Long-lead verifications (start day 1 of Sprint 8)
