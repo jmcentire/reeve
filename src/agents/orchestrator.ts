@@ -73,6 +73,56 @@ export interface OrchestrateInboundSmsArgs {
 
 export type OrchestrateInboundSmsResult = ReceptionistRunResult;
 
+export interface OrchestrateInboundVoiceArgs {
+  readonly transport: AgentTransport;
+  readonly tenantId: TenantId;
+  readonly tenantName: string;
+  readonly messageId: MessageId;
+  readonly customerId: CustomerId;
+  readonly conversationId: ConversationId;
+  readonly customerPhone: string | null;
+  readonly customerDisplayName: string | null;
+  // The transcript. The operator-visible artifact is in messages.body;
+  // the actual recording bytes live in R2 and are linked via voice_calls.
+  readonly transcript: string;
+}
+
+export type OrchestrateInboundVoiceResult = ReceptionistRunResult;
+
+// Routes a transcribed voicemail to the receptionist. The agent sees
+// channel='voice' (which exposes the SMS reply tool — voicemails are
+// replied to by SMS in v0) and a user-context block labeled
+// "Inbound voicemail (transcribed)".
+export async function orchestrateInboundVoice(
+  args: OrchestrateInboundVoiceArgs,
+): Promise<OrchestrateInboundVoiceResult> {
+  const fromPhone = args.customerPhone ?? '';
+  const fromDisplay = args.customerDisplayName ?? fromPhone;
+  const inboundFrom =
+    fromDisplay && fromPhone && fromDisplay !== fromPhone
+      ? `${fromDisplay} <${fromPhone}>`
+      : fromPhone;
+
+  const result = await runReceptionist({
+    transport: args.transport,
+    input: {
+      tenantId: args.tenantId,
+      operatorBusinessName: args.tenantName,
+      customerId: args.customerId,
+      conversationId: args.conversationId,
+      correlationId: args.messageId,
+      channel: 'voice',
+      inboundFrom,
+      inboundFromAddress: fromPhone,
+      inboundSubject: '',
+      inboundBody: args.transcript,
+    },
+  });
+
+  await linkMessageToAction(args.tenantId, args.messageId, result.action.id);
+  return result;
+}
+
 // Routes an inbound SMS to the receptionist. SMS doesn't have a subject;
 // the inboundFrom is just the phone number (with the customer's display
 // name prepended when known).

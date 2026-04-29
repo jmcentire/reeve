@@ -69,11 +69,74 @@ export type ParseInboundSmsResult =
   | { readonly kind: 'unsupported_event'; readonly event: string }
   | { readonly kind: 'malformed' };
 
-// The whole telephony adapter for the v0 SMS path. Voice is deferred.
-// Implementations also expose a `vendor` string for logging and for the
-// adapter-selection layer to identify which adapter handled a request.
+// Voice event types we care about in 3c (voicemail flow).
+//   - call_initiated: a customer dialed the tenant's number. Adapter
+//     should answer + play a greeting + record + hangup. (Sprint 3c.)
+//   - recording_saved: Telnyx finished writing a recording. Includes a
+//     URL we fetch to upload to R2.
+//   - transcription_saved: Telnyx finished transcribing. Includes the
+//     transcript text and a link to the transcribed call.
+// Live conversation lands in 3f and adds more event variants.
+export interface InboundVoiceCallInitiated {
+  readonly kind: 'call_initiated';
+  readonly callId: string;
+  readonly callControlId: string; // opaque handle for control API
+  readonly fromNumber: string;
+  readonly toNumber: string;
+  readonly initiatedAt: Date;
+  readonly raw: Record<string, unknown>;
+}
+
+export interface InboundVoiceRecordingSaved {
+  readonly kind: 'recording_saved';
+  readonly callId: string;
+  readonly recordingId: string;
+  readonly recordingUrl: string;
+  readonly format: string; // 'mp3' | 'wav'
+  readonly durationSeconds: number;
+  readonly raw: Record<string, unknown>;
+}
+
+export interface InboundVoiceTranscriptionSaved {
+  readonly kind: 'transcription_saved';
+  readonly callId: string;
+  readonly transcriptionId: string;
+  readonly transcript: string;
+  readonly language: string | null;
+  readonly raw: Record<string, unknown>;
+}
+
+export type InboundVoiceEvent =
+  | InboundVoiceCallInitiated
+  | InboundVoiceRecordingSaved
+  | InboundVoiceTranscriptionSaved;
+
+export type ParseInboundVoiceResult =
+  | { readonly kind: 'event'; readonly event: InboundVoiceEvent }
+  | { readonly kind: 'invalid_signature' }
+  | { readonly kind: 'unsupported_event'; readonly event: string }
+  | { readonly kind: 'malformed' };
+
+// Voicemail-mode call control. The adapter implements one composite
+// operation (answer + greeting + record + hangup) so callers don't need
+// to issue four sequential vendor calls or model the partial-failure
+// states themselves. Live conversation control (Sprint 3f) gets its own
+// finer-grained surface.
+export interface AnswerWithVoicemailArgs {
+  readonly callControlId: string;
+  // Greeting played to the caller before recording begins. Plain text;
+  // adapter wraps with TTS. Keep it short — operators usually want
+  // "Hi, this is {operator_name}, please leave a message."
+  readonly greeting: string;
+  readonly maxLengthSeconds?: number; // default 120
+}
+
 export interface Telephony {
   readonly vendor: string;
   sendSms(args: SendSmsArgs): Promise<SendSmsResult>;
   parseInboundSms(req: InboundSmsRequest): Promise<ParseInboundSmsResult>;
+
+  // Voice surface (Sprint 3c voicemail flow):
+  parseInboundVoice(req: InboundSmsRequest): Promise<ParseInboundVoiceResult>;
+  answerWithVoicemail(args: AnswerWithVoicemailArgs): Promise<void>;
 }

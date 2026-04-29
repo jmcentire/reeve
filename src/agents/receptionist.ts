@@ -96,9 +96,12 @@ export interface ReceptionistInput {
   readonly correlationId: string | null;
   // Channel of the inbound message. Drives which propose_* tool is
   // exposed to the agent and how the user-context block is rendered.
-  // Defaults to 'email' for callers that pre-date the SMS path.
-  readonly channel?: 'email' | 'sms';
-  readonly inboundFrom: string; // RFC 5322 address (email) or display+phone (sms)
+  // Defaults to 'email' for callers that pre-date the SMS path. Voice
+  // (transcribed voicemail) reuses the SMS reply tool — the operator
+  // typically responds to a voicemail with a text or a callback, not
+  // a recorded audio reply.
+  readonly channel?: 'email' | 'sms' | 'voice';
+  readonly inboundFrom: string; // RFC 5322 address (email) or display+phone (sms/voice)
   readonly inboundFromAddress: string; // bare email or E.164 phone
   readonly inboundSubject: string;
   readonly inboundBody: string;
@@ -125,7 +128,10 @@ export async function runReceptionist(args: ReceptionistRunArgs): Promise<Recept
   );
 
   const userText = buildUserContext(input, channel);
-  const tools = channel === 'sms' ? SMS_TOOLS : EMAIL_TOOLS;
+  // Voice + SMS share the SMS reply tool — operator's reply to a
+  // voicemail is typically a text message or a personal callback,
+  // never a vendor-rendered audio response in v0.
+  const tools = channel === 'sms' || channel === 'voice' ? SMS_TOOLS : EMAIL_TOOLS;
 
   const turn = await transport.run({
     systemPrompt: prompt,
@@ -147,7 +153,7 @@ export async function runReceptionist(args: ReceptionistRunArgs): Promise<Recept
     return persistEmailProposal(input, toolUse.input, turn);
   }
 
-  if (toolUse.toolName === 'propose_sms_reply' && channel === 'sms') {
+  if (toolUse.toolName === 'propose_sms_reply' && (channel === 'sms' || channel === 'voice')) {
     return persistSmsProposal(input, toolUse.input, turn);
   }
 
@@ -156,13 +162,22 @@ export async function runReceptionist(args: ReceptionistRunArgs): Promise<Recept
   return persistFlagged(input, `agent called unknown tool: ${toolUse.toolName}`, turn.text);
 }
 
-function buildUserContext(input: ReceptionistInput, channel: 'email' | 'sms'): string {
+function buildUserContext(input: ReceptionistInput, channel: 'email' | 'sms' | 'voice'): string {
   const parts: string[] = [];
   if (channel === 'sms') {
     parts.push('## Inbound text message (SMS)');
     parts.push(`From: ${input.inboundFrom}`);
     parts.push('');
     parts.push(input.inboundBody);
+  } else if (channel === 'voice') {
+    parts.push('## Inbound voicemail (transcribed)');
+    parts.push(`From: ${input.inboundFrom}`);
+    parts.push('');
+    parts.push(input.inboundBody);
+    parts.push('');
+    parts.push(
+      'Reply by SMS unless the message clearly needs a phone callback. The operator can call the customer personally if a text would be inappropriate.',
+    );
   } else {
     parts.push('## Inbound email');
     parts.push(`From: ${input.inboundFrom}`);

@@ -12,7 +12,11 @@
 // The cycle handler is decoupled from pg-boss; tests run it directly
 // with stub transports.
 
-import { orchestrateInboundEmail, orchestrateInboundSms } from '../agents/orchestrator.js';
+import {
+  orchestrateInboundEmail,
+  orchestrateInboundSms,
+  orchestrateInboundVoice,
+} from '../agents/orchestrator.js';
 import type { AgentTransport } from '../agents/runtime.js';
 import { logger } from '../observability/logger.js';
 import { type MessageId, listInboundMessagesNeedingDraft } from '../persistence/messages.js';
@@ -57,6 +61,18 @@ export async function draftPendingMessages(
           customerPhone: msg.customerPhone,
           customerDisplayName: msg.customerDisplayName,
           inboundBody: msg.body,
+        });
+      } else if (msg.channel === 'voice') {
+        await orchestrateInboundVoice({
+          transport: args.transport,
+          tenantId: msg.tenantId,
+          tenantName: msg.tenantName,
+          messageId: msg.id,
+          customerId: msg.customerId,
+          conversationId: msg.conversationId,
+          customerPhone: msg.customerPhone,
+          customerDisplayName: msg.customerDisplayName,
+          transcript: msg.body,
         });
       } else {
         await orchestrateInboundEmail({

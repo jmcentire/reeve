@@ -6,9 +6,12 @@
 
 import type { TenantId } from '../../domain/types.js';
 import type {
+  AnswerWithVoicemailArgs,
   InboundSmsMessage,
   InboundSmsRequest,
+  InboundVoiceEvent,
   ParseInboundSmsResult,
+  ParseInboundVoiceResult,
   SendSmsArgs,
   SendSmsResult,
   Telephony,
@@ -66,8 +69,38 @@ export class MemoryTelephony implements Telephony {
     };
   }
 
+  // Voice surface — the in-memory adapter ignores signature verification
+  // entirely and parses the body as a structured InboundVoiceEvent. Tests
+  // that need to exercise the production verification path use the real
+  // TelnyxAdapter with an injected keypair instead.
+  async parseInboundVoice(req: InboundSmsRequest): Promise<ParseInboundVoiceResult> {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(req.body);
+    } catch {
+      return { kind: 'malformed' };
+    }
+    if (!parsed || typeof parsed !== 'object') return { kind: 'malformed' };
+    const obj = parsed as { kind?: unknown };
+    if (
+      obj.kind === 'call_initiated' ||
+      obj.kind === 'recording_saved' ||
+      obj.kind === 'transcription_saved'
+    ) {
+      return { kind: 'event', event: parsed as InboundVoiceEvent };
+    }
+    return { kind: 'malformed' };
+  }
+
+  readonly answerCalls: AnswerWithVoicemailArgs[] = [];
+
+  async answerWithVoicemail(args: AnswerWithVoicemailArgs): Promise<void> {
+    this.answerCalls.push(args);
+  }
+
   reset(): void {
     this.sends.length = 0;
+    this.answerCalls.length = 0;
     this.nextId = 1;
   }
 }
