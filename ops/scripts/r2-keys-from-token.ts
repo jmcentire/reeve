@@ -21,6 +21,12 @@
 //   CF_R2_AWS_S3_API    — R2 endpoint URL
 //
 // Prints JSON to stdout with the derived credentials.
+//
+// SECURITY: the JSON contains the S3 secret access key in plaintext.
+// Same handling discipline as setup-neon-roles.ts:
+//   1. `umask 077; tsx ... > /tmp/r2-keys.$$.json` (mode 600 from start)
+//   2. Pipe to `fly secrets set` directly when possible.
+//   3. `shred -u /tmp/r2-keys.$$.json` after Fly accepts the secrets.
 
 import { createHash } from 'node:crypto';
 

@@ -20,6 +20,15 @@
 //   tsx ops/scripts/setup-neon-roles.ts --owner-uri <neondb_owner uri>
 //
 // Output: JSON with the two connection URIs to deposit as Fly secrets.
+//
+// SECURITY: the JSON contains plaintext role passwords. Treat the
+// output as a one-shot value:
+//   1. `umask 077; tsx ... > /tmp/roles.$$.json` (mode 600 from the start)
+//   2. Pipe directly into `fly secrets set` rather than redirect when
+//      possible.
+//   3. `shred -u /tmp/roles.$$.json` once Fly has accepted the secrets.
+// Avoid redirecting via tee, less, or anything that touches the
+// terminal scrollback / shell history.
 
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
