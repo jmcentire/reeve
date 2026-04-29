@@ -7,6 +7,7 @@ import type { CustomerId, OperatorId, TenantId } from '../domain/types.js';
 import type { ReviewClass } from '../hypervisor/index.js';
 import { getAuthPool } from './auth-pool.js';
 import type { ConversationId } from './conversations.js';
+import { emitEventIn } from './events.js';
 import { withTenant } from './tenant-context.js';
 
 declare const actionBrand: unique symbol;
@@ -110,6 +111,10 @@ export interface CreateActionArgs {
   readonly correlationId?: string | null;
 }
 
+// withTenant already opens BEGIN/COMMIT around its callback (see
+// tenant-context.ts), so the action INSERT and the emitEventIn call land
+// in the same transaction without us touching transaction boundaries
+// here. If emitEventIn throws, withTenant's catch ROLLBACKs both.
 export async function createAction(tenantId: TenantId, args: CreateActionArgs): Promise<Action> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<Row>(
@@ -139,7 +144,22 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
     );
     const row = result.rows[0];
     if (!row) throw new Error('insert action returned no row');
-    return rowToAction(row);
+    const action = rowToAction(row);
+    await emitEventIn(client, tenantId, {
+      eventType: 'action_proposed',
+      actor: `agent:${action.proposedBy}`,
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        review_class: action.reviewClass,
+        confidence: action.confidence,
+        disposition: action.disposition,
+        customer_id: action.customerId,
+        conversation_id: action.conversationId,
+      },
+    });
+    return action;
   });
 }
 
@@ -230,7 +250,19 @@ export async function decideAction(
     if (!row) {
       throw new Error(`decideAction: action ${id} not pending or not found in tenant ${tenantId}`);
     }
-    return rowToAction(row);
+    const action = rowToAction(row);
+    await emitEventIn(client, tenantId, {
+      eventType: 'action_decided',
+      actor: `operator:${args.operatorId}`,
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        disposition: action.disposition,
+        edited: args.payloadFinal != null,
+      },
+    });
+    return action;
   });
 }
 
@@ -254,7 +286,18 @@ export async function markAutoShipped(tenantId: TenantId, id: ActionId): Promise
     if (!row) {
       throw new Error(`markAutoShipped: action ${id} not pending or not found`);
     }
-    return rowToAction(row);
+    const action = rowToAction(row);
+    await emitEventIn(client, tenantId, {
+      eventType: 'action_shipped_auto',
+      actor: 'system',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        review_class: action.reviewClass,
+      },
+    });
+    return action;
   });
 }
 
@@ -284,12 +327,29 @@ export async function markActionShipped(
     if (!row) {
       throw new Error(`markActionShipped: action ${id} not approved/edited or already shipped`);
     }
-    return rowToAction(row);
+    const action = rowToAction(row);
+    await emitEventIn(client, tenantId, {
+      eventType: 'action_shipped',
+      actor: 'system',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        external_send_id: externalSendId,
+      },
+    });
+    return action;
   });
 }
 
 // Mark a shipped action as 'failed' if the underlying side effect (SMS
-// send, etc.) errored after the operator approved it.
+// send, etc.) errored after the operator approved it. Guarded to the
+// states the outbound shipper cycle can produce: approved/edited
+// (operator-decided) and shipped_auto (Phase 3 path, present in v0
+// solely so the future caller doesn't get a silent failure). Calling
+// this on rejected/failed/pending throws — those are terminal or
+// pre-decision states and should not be silently overwritten with a
+// 'failed' row plus a fresh action_failed event.
 export async function markActionFailed(
   tenantId: TenantId,
   id: ActionId,
@@ -302,6 +362,7 @@ export async function markActionFailed(
               rationale = COALESCE(rationale, '{}'::jsonb) || $2::jsonb,
               decided_at = COALESCE(decided_at, now())
         WHERE id = $1
+          AND disposition IN ('approved', 'edited', 'shipped_auto')
         RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
                   payload, rationale, disposition, payload_final,
                   operator_id, decided_at, customer_id, conversation_id, correlation_id,
@@ -309,8 +370,23 @@ export async function markActionFailed(
       [id, JSON.stringify({ failure_reason: reason, failed_at: new Date().toISOString() })],
     );
     const row = result.rows[0];
-    if (!row) throw new Error(`markActionFailed: action ${id} not found`);
-    return rowToAction(row);
+    if (!row) {
+      throw new Error(
+        `markActionFailed: action ${id} not in a failable state (must be approved/edited/shipped_auto)`,
+      );
+    }
+    const action = rowToAction(row);
+    await emitEventIn(client, tenantId, {
+      eventType: 'action_failed',
+      actor: 'system',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        reason,
+      },
+    });
+    return action;
   });
 }
 
