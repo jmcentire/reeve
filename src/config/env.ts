@@ -6,6 +6,10 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
 
   DATABASE_URL: z.string().url(),
+  // Privileged auth-flow connection. Required in production/staging
+  // (auth-pool.ts throws when unset and NODE_ENV !== 'development').
+  // Unset in dev defaults to a Mac-superuser fallback (see auth-pool.ts).
+  AUTH_DATABASE_URL: z.string().url().optional(),
 
   ANTHROPIC_API_KEY: z.string().optional(),
   // Resend transactional email key. Profile convention is

@@ -9,8 +9,11 @@
 // narrowly-scoped GRANTs (SELECT on operators, full DML on the auth tables,
 // nothing else).
 //
-// Local dev: defaults to the Mac superuser (jmcentire) which has BYPASSRLS
-// implicitly. Override with AUTH_DATABASE_URL.
+// Local dev: defaults to the Mac superuser (the OS user) which has
+// BYPASSRLS implicitly. Production/staging MUST set AUTH_DATABASE_URL
+// explicitly — we throw rather than fall back to a $USER@host string
+// that, on Fly's container, would resolve to `root@host` and silently
+// fail every health check.
 
 import pg from 'pg';
 import { logger } from '../observability/logger.js';
@@ -19,10 +22,15 @@ let authPool: pg.Pool | undefined;
 
 function defaultAuthConnectionString(): string {
   if (process.env.AUTH_DATABASE_URL) return process.env.AUTH_DATABASE_URL;
-  // Derive a superuser connection from DATABASE_URL by replacing the user
-  // and removing the password. On macOS dev the local superuser is
-  // typically the OS user. This default is for dev convenience only;
-  // production MUST set AUTH_DATABASE_URL explicitly.
+  const nodeEnv = process.env.NODE_ENV;
+  if (nodeEnv && nodeEnv !== 'development' && nodeEnv !== 'test') {
+    throw new Error(
+      `AUTH_DATABASE_URL is required when NODE_ENV=${nodeEnv}. The Mac-superuser fallback is dev-only.`,
+    );
+  }
+  // Dev/test only: derive a superuser connection from DATABASE_URL by
+  // replacing the user and removing the password. On macOS the local
+  // superuser is typically the OS user.
   const dbUrl = process.env.DATABASE_URL ?? '';
   const url = new URL(dbUrl);
   const user = process.env.USER ?? 'postgres';

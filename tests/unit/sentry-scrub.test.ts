@@ -1,12 +1,11 @@
-// Sentry init flow is environment-driven (DSN-bound) and is exercised
-// in production smoke tests, not unit tests. The piece worth pinning
-// down here is the PII scrubber: it runs over every event before
-// transmission, so a bug here leaks customer data out of the process.
+// PII scrubber. The piece worth pinning down here is correctness:
+// every transmitted Sentry event flows through this code, so a bug
+// leaks customer data out of the process. Tests cover key matching,
+// nested objects, primitives, cycle protection, and case-insensitive
+// header keys.
 
 import { describe, expect, it } from 'vitest';
-// Re-export the scrub helpers via a test-only path so we don't widen
-// sentry.ts's public surface. See note in sentry.ts.
-import { __test_scrubObject as scrubObject } from '../../src/observability/sentry.js';
+import { scrubObject } from '../../src/observability/pii-scrub.js';
 
 describe('sentry PII scrub', () => {
   it('redacts top-level PII keys', () => {
@@ -32,9 +31,28 @@ describe('sentry PII scrub', () => {
     });
     expect(out).toEqual({
       tenantId: 't-1',
-      message: { fromNumber: '[REDACTED]', body: 'hi' },
+      message: { fromNumber: '[REDACTED]', body: '[REDACTED]' },
       list: [{ email: '[REDACTED]' }],
     });
+  });
+
+  it('redacts message-content fields (the load-bearing privacy case)', () => {
+    // body, bodyText, text, subject, displayName, notes, address, to:
+    // these are the field names that hold customer-authored content
+    // across telephony, email, and operator-chat surfaces.
+    const out = scrubObject({
+      body: 'Hi, my account number is 1234',
+      bodyText: 'same as above for email',
+      text: 'Telnyx-style SMS payload',
+      subject: 'Re: please refund',
+      displayName: 'Jane Doe',
+      notes: 'Customer called 3x; verbal complaint about pricing',
+      address: '123 Main St, Anytown, OR 97201',
+      to: 'jane@example.org',
+    }) as Record<string, string>;
+    for (const k of Object.keys(out)) {
+      expect(out[k]).toBe('[REDACTED]');
+    }
   });
 
   it('handles primitives and nulls without modification', () => {
@@ -45,7 +63,6 @@ describe('sentry PII scrub', () => {
   });
 
   it('redacts every variant we use across the codebase', () => {
-    // Mirrors the redact list in logger.ts so the two stay in sync.
     const sample = {
       password: 'p',
       token: 't',
@@ -72,5 +89,41 @@ describe('sentry PII scrub', () => {
   it('preserves keys not on the redaction list', () => {
     const out = scrubObject({ tenantId: 't-1', actionType: 'send_quote', amountCents: 15000 });
     expect(out).toEqual({ tenantId: 't-1', actionType: 'send_quote', amountCents: 15000 });
+  });
+
+  it('case-insensitively matches header-style keys', () => {
+    // Hono lowercases inbound headers, but Node ServerResponse and
+    // some Sentry integrations preserve source casing. The scrubber
+    // must catch both.
+    const out = scrubObject({
+      Authorization: 'Bearer xyz',
+      Cookie: 'session=abc',
+      AUTHORIZATION: 'Bearer xyz',
+      authorization: 'Bearer xyz',
+    }) as Record<string, string>;
+    for (const k of Object.keys(out)) {
+      expect(out[k]).toBe('[REDACTED]');
+    }
+  });
+
+  it('breaks cycles instead of stack-overflowing', () => {
+    const a: Record<string, unknown> = { tenantId: 't-1' };
+    const b: Record<string, unknown> = { other: a };
+    a.back = b;
+    // Without cycle protection this would recurse forever.
+    const out = scrubObject(a) as Record<string, unknown>;
+    expect(out.tenantId).toBe('t-1');
+    // The cycle is replaced with a sentinel; we don't care about the
+    // exact shape, only that recursion terminated.
+    expect(JSON.stringify(out)).toContain('[CYCLE]');
+  });
+
+  it('handles self-referential errors (Error.cause = self)', () => {
+    const err: { name: string; message: string; cause?: unknown } = {
+      name: 'Error',
+      message: 'boom',
+    };
+    err.cause = err;
+    expect(() => scrubObject(err)).not.toThrow();
   });
 });

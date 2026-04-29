@@ -1,5 +1,5 @@
 import { serve } from '@hono/node-server';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import type { EmailSender } from '../adapters/email/interface.js';
 import { ResendEmailSender } from '../adapters/email/resend.js';
 import { AnthropicTransport } from '../adapters/llm/anthropic.js';
@@ -119,58 +119,14 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   //
   // The admin inject harness can flip 'health.db_unreachable' to
   // simulate a DB outage without touching the real database — used
-  // pre-launch to verify pager wiring.
-  app.get('/health/ready', async (c) => {
-    const injected = isInjectedFailure('health.db_unreachable');
-    const dbOk = injected ? false : await pingDatabase();
-    if (!dbOk) {
-      if (injected) {
-        logger.warn('health: readiness probe injected-degraded (admin inject)');
-      } else {
-        logger.warn('health: readiness probe failed — DB unreachable');
-      }
-      return c.json(
-        {
-          status: 'degraded',
-          version: process.env.npm_package_version ?? '0.0.0',
-          env: env.NODE_ENV,
-          checks: { db: injected ? 'injected_unreachable' : 'unreachable' },
-        },
-        503,
-      );
-    }
-    return c.json({
-      status: 'ok',
-      version: process.env.npm_package_version ?? '0.0.0',
-      env: env.NODE_ENV,
-      checks: { db: 'ok' },
-    });
-  });
+  // pre-launch to verify pager wiring. The injected/real distinction
+  // appears in the LOG line only; the public 503 body is identical
+  // either way so an external scanner can't fingerprint a rehearsal.
+  app.get('/health/ready', readinessHandler);
 
-  // Backwards-compatible alias for /health/ready. Existing monitors and
-  // anything that pings /health continue to work; new monitors should
-  // target /health/live or /health/ready explicitly.
-  app.get('/health', async (c) => {
-    const injected = isInjectedFailure('health.db_unreachable');
-    const dbOk = injected ? false : await pingDatabase();
-    if (!dbOk) {
-      return c.json(
-        {
-          status: 'degraded',
-          version: process.env.npm_package_version ?? '0.0.0',
-          env: env.NODE_ENV,
-          checks: { db: injected ? 'injected_unreachable' : 'unreachable' },
-        },
-        503,
-      );
-    }
-    return c.json({
-      status: 'ok',
-      version: process.env.npm_package_version ?? '0.0.0',
-      env: env.NODE_ENV,
-      checks: { db: 'ok' },
-    });
-  });
+  // Backwards-compatible alias for /health/ready. KEEP IN SYNC — the
+  // alias is the same handler, not a copy.
+  app.get('/health', readinessHandler);
 
   // Admin inject routes — only registered when ADMIN_INJECT_TOKEN is
   // set. Used pre-launch to deliberately trip alert conditions; clear
@@ -352,12 +308,17 @@ const HEALTH_DB_TIMEOUT_MS = 1500;
 // for an operational probe). A hard timeout means a slow or hung
 // Postgres still returns a 503 in time for Fly/BetterStack to act,
 // rather than the probe timing out at the HTTP layer.
+//
+// We clearTimeout the timer when the ping wins the race; otherwise the
+// rejected timeout becomes an unhandledRejection at HEALTH_DB_TIMEOUT_MS,
+// which Sentry would capture as noise on every slow probe.
 async function pingDatabase(): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
   try {
     const ping = getAuthPool().query('SELECT 1');
-    const timeout = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('db ping timed out')), HEALTH_DB_TIMEOUT_MS),
-    );
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('db ping timed out')), HEALTH_DB_TIMEOUT_MS);
+    });
     await Promise.race([ping, timeout]);
     return true;
   } catch (err) {
@@ -366,7 +327,32 @@ async function pingDatabase(): Promise<boolean> {
       'health: db ping failed',
     );
     return false;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
+}
+
+// Single readiness handler used by both /health/ready and /health.
+// Public response body is identical for real-DB-down vs injected-down
+// (logs distinguish them). Returns 503 when either is true.
+async function readinessHandler(c: Context) {
+  const injected = isInjectedFailure('health.db_unreachable');
+  const dbOk = injected ? false : await pingDatabase();
+  const body = {
+    status: dbOk ? 'ok' : 'degraded',
+    version: process.env.npm_package_version ?? '0.0.0',
+    env: env.NODE_ENV,
+    checks: { db: dbOk ? 'ok' : 'unreachable' },
+  } as const;
+  if (!dbOk) {
+    if (injected) {
+      logger.warn('health: readiness probe injected-degraded (admin inject)');
+    } else {
+      logger.warn('health: readiness probe failed — DB unreachable');
+    }
+    return c.json(body, 503);
+  }
+  return c.json(body);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

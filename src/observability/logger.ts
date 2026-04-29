@@ -1,5 +1,6 @@
 import pino from 'pino';
 import { loadEnv } from '../config/env.js';
+import { PINO_REDACT_PATHS } from './pii-fields.js';
 
 const env = loadEnv();
 
@@ -7,27 +8,13 @@ const baseLogger = pino({
   level: env.LOG_LEVEL,
   base: { service: 'reeve', env: env.NODE_ENV },
   timestamp: pino.stdTimeFunctions.isoTime,
+  // Redact paths come from a shared list (pii-fields.ts) so logger
+  // and Sentry's scrubber stay in sync. Customer PII and message
+  // content are the load-bearing fields here — secrets are
+  // belt-and-braces (we shouldn't be logging them, but if a careless
+  // call sneaks through, the redact list catches it).
   redact: {
-    paths: [
-      'req.headers.authorization',
-      'req.headers.cookie',
-      '*.password',
-      '*.token',
-      '*.api_key',
-      '*.apiKey',
-      '*.secret',
-      // Customer PII surfaces. The codebase generally avoids logging
-      // these (we log ids and counts), but redaction is the second
-      // line of defense if a careless log call sneaks through.
-      '*.email',
-      '*.phone',
-      '*.phoneE164',
-      '*.fromNumber',
-      '*.toNumber',
-      '*.phoneNumber',
-      '*.recordingUrl',
-      '*.transcript',
-    ],
+    paths: [...PINO_REDACT_PATHS],
     censor: '[REDACTED]',
   },
   ...(env.NODE_ENV === 'development'
