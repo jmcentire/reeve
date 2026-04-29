@@ -208,6 +208,24 @@ function runChecks(env: NodeJS.ProcessEnv): readonly CheckResult[] {
     );
   }
 
+  // 11. ADMIN_INJECT_TOKEN must be unset in production. The inject
+  // harness is for staging rehearsal only; if a token is present in a
+  // prod deploy, server.ts refuses to register the routes — but we
+  // want the operator to know loudly so the secret gets unset rather
+  // than left in place as a time bomb.
+  if (isProd) {
+    checks.push(
+      env.ADMIN_INJECT_TOKEN
+        ? {
+            name: 'ADMIN_INJECT_TOKEN',
+            status: 'fail',
+            detail:
+              'set in a prod deploy; unset via `fly secrets unset ADMIN_INJECT_TOKEN -a reeve`',
+          }
+        : { name: 'ADMIN_INJECT_TOKEN', status: 'pass', detail: 'unset (correct for prod)' },
+    );
+  }
+
   return checks;
 }
 

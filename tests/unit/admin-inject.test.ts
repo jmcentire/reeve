@@ -39,12 +39,29 @@ describe('adminInjectRoutes auth gate', () => {
     expect(res.status).toBe(401);
   });
 
+  it('rejects same-length tokens that differ by one byte (timing-safe path)', async () => {
+    // crypto.timingSafeEqual won't short-circuit on first mismatch.
+    // The behavioral test is just "still 401 for any wrong token of
+    // matching length"; correctness of the byte-wise compare is an
+    // SDK guarantee.
+    const wrong = `${'a'.repeat(31)}b`; // same length as TOKEN, last byte differs
+    const app = mountRoutes();
+    const res = await app.request('/admin/inject/status', {
+      headers: authHeader(wrong),
+    });
+    expect(res.status).toBe(401);
+  });
+
   it('accepts requests with the matching token', async () => {
     const app = mountRoutes();
     const res = await app.request('/admin/inject/status', {
       headers: authHeader(),
     });
     expect(res.status).toBe(200);
+  });
+
+  it('throws on construction when token is shorter than the minimum', () => {
+    expect(() => adminInjectRoutes({ token: 'too-short' })).toThrow(/at least 16/);
   });
 });
 

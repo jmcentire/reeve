@@ -129,12 +129,19 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.get('/health', readinessHandler);
 
   // Admin inject routes — only registered when ADMIN_INJECT_TOKEN is
-  // set. Used pre-launch to deliberately trip alert conditions; clear
-  // the token after rehearsal to remove the routes entirely.
-  if (env.ADMIN_INJECT_TOKEN) {
+  // set AND NODE_ENV !== 'production'. Rehearsal happens against
+  // staging; production can never have the harness exposed even if a
+  // token were set by mistake. The env validator also fails on this
+  // condition so the deploy never reaches a running machine.
+  if (env.ADMIN_INJECT_TOKEN && env.NODE_ENV !== 'production') {
     app.route('/', adminInjectRoutes({ token: env.ADMIN_INJECT_TOKEN }));
     logger.warn(
-      'admin inject routes ARE REGISTERED — ADMIN_INJECT_TOKEN is set; clear it after rehearsal',
+      { env: env.NODE_ENV },
+      'admin inject routes registered — ADMIN_INJECT_TOKEN is set; unset after rehearsal',
+    );
+  } else if (env.ADMIN_INJECT_TOKEN && env.NODE_ENV === 'production') {
+    logger.error(
+      'admin inject routes REFUSED to register in production despite ADMIN_INJECT_TOKEN being set; unset the secret immediately',
     );
   }
 
