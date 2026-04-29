@@ -51,9 +51,28 @@ Note: `reeve.tools` nameservers currently point to Google Cloud DNS (`ns-cloud-a
 | CNAME | `staging`                     | `ono0ro9.reeve-staging.fly.dev`           |
 | TXT   | `_fly-ownership.staging`      | `app-ono0ro9`                             |
 
-After adding, verify with `fly certs check app.reeve.tools --app reeve` and `fly certs check staging.reeve.tools --app reeve-staging`. TLS provisioning takes 1-5 minutes once DNS resolves.
+### Marketing (`reeve.tools` apex + `www.reeve.tools`)
 
-The apex (`reeve.tools`) is not configured here — keep it pointed at whatever marketing surface you choose (Squarespace site, Cloudflare Pages, etc.).
+Apex domains can't use CNAMEs, so these are A/AAAA records pointing at the `reeve-www` Fly app's allocated IPs.
+
+| Type  | Host  | Value                       |
+|-------|-------|-----------------------------|
+| A     | `@`   | `66.241.124.229`            |
+| AAAA  | `@`   | `2a09:8280:1::10d:b085:0`   |
+| A     | `www` | `66.241.124.229`            |
+| AAAA  | `www` | `2a09:8280:1::10d:b085:0`   |
+
+(`@` means the apex; some DNS UIs use a blank Host or the literal domain name instead.)
+
+After adding, verify with:
+```sh
+fly certs check app.reeve.tools --app reeve
+fly certs check staging.reeve.tools --app reeve-staging
+fly certs check reeve.tools --app reeve-www
+fly certs check www.reeve.tools --app reeve-www
+```
+
+TLS provisioning takes 1–5 minutes once DNS resolves. The marketing app has no content deployed yet; Fly will serve a default page until the `reeve-tools` repo (`~/Code/reeve-tools`) lands its first deploy.
 
 ## Resend domain verification
 
