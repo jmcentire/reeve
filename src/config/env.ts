@@ -51,6 +51,12 @@ const envSchema = z.object({
   // Sentry. Optional — absent DSN means observability falls back to
   // structured logs only. Production deploys should set this.
   SENTRY_DSN: z.string().url().optional(),
+
+  // Bearer token that gates the /admin/inject/* test-harness routes.
+  // Absent = the routes don't register at all (preferred for dev and
+  // prod-once-launch-rehearsal-is-done). Present = pre-launch alert
+  // verification can run against staging by passing the token.
+  ADMIN_INJECT_TOKEN: z.string().min(16).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

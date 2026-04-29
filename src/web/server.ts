@@ -21,6 +21,7 @@ import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
 import { R2Storage } from '../storage/r2.js';
 import type { ObjectStorage } from '../storage/r2.js';
+import { adminInjectRoutes, isInjectedFailure } from './admin/inject.js';
 import { type AuthFlows, createAuthFlows } from './auth/flows.js';
 import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
@@ -115,16 +116,25 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // while the runtime stays alive — the right behavior when the DB
   // blips. The DB check uses the auth pool (no tenant context) and a
   // hard timeout so a slow Postgres can't hang the probe.
+  //
+  // The admin inject harness can flip 'health.db_unreachable' to
+  // simulate a DB outage without touching the real database — used
+  // pre-launch to verify pager wiring.
   app.get('/health/ready', async (c) => {
-    const dbOk = await pingDatabase();
+    const injected = isInjectedFailure('health.db_unreachable');
+    const dbOk = injected ? false : await pingDatabase();
     if (!dbOk) {
-      logger.warn('health: readiness probe failed — DB unreachable');
+      if (injected) {
+        logger.warn('health: readiness probe injected-degraded (admin inject)');
+      } else {
+        logger.warn('health: readiness probe failed — DB unreachable');
+      }
       return c.json(
         {
           status: 'degraded',
           version: process.env.npm_package_version ?? '0.0.0',
           env: env.NODE_ENV,
-          checks: { db: 'unreachable' },
+          checks: { db: injected ? 'injected_unreachable' : 'unreachable' },
         },
         503,
       );
@@ -141,14 +151,15 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // anything that pings /health continue to work; new monitors should
   // target /health/live or /health/ready explicitly.
   app.get('/health', async (c) => {
-    const dbOk = await pingDatabase();
+    const injected = isInjectedFailure('health.db_unreachable');
+    const dbOk = injected ? false : await pingDatabase();
     if (!dbOk) {
       return c.json(
         {
           status: 'degraded',
           version: process.env.npm_package_version ?? '0.0.0',
           env: env.NODE_ENV,
-          checks: { db: 'unreachable' },
+          checks: { db: injected ? 'injected_unreachable' : 'unreachable' },
         },
         503,
       );
@@ -160,6 +171,16 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
       checks: { db: 'ok' },
     });
   });
+
+  // Admin inject routes — only registered when ADMIN_INJECT_TOKEN is
+  // set. Used pre-launch to deliberately trip alert conditions; clear
+  // the token after rehearsal to remove the routes entirely.
+  if (env.ADMIN_INJECT_TOKEN) {
+    app.route('/', adminInjectRoutes({ token: env.ADMIN_INJECT_TOKEN }));
+    logger.warn(
+      'admin inject routes ARE REGISTERED — ADMIN_INJECT_TOKEN is set; clear it after rehearsal',
+    );
+  }
 
   app.route(
     '/',
