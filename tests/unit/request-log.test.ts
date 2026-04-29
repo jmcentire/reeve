@@ -1,0 +1,57 @@
+// Request-log middleware is end-to-end testable through the Hono app
+// (the unit-test harness uses `app.request(...)` in-process), but the
+// pure piece worth pinning down is the correlation-id contract:
+// inbound x-correlation-id is preserved on the response; absence
+// generates a fresh UUID.
+
+import { Hono } from 'hono';
+import { describe, expect, it } from 'vitest';
+import { requestLogMiddleware } from '../../src/web/middleware/request-log.js';
+
+function buildHarness(): Hono {
+  const app = new Hono();
+  app.use('*', requestLogMiddleware);
+  app.get('/echo', (c) => c.json({ ok: true }));
+  app.get('/boom', () => {
+    throw new Error('intentional');
+  });
+  app.onError((err, c) => c.json({ error: err.message }, 500));
+  return app;
+}
+
+describe('requestLogMiddleware', () => {
+  it('echoes back an inbound x-correlation-id', async () => {
+    const app = buildHarness();
+    const res = await app.request('/echo', {
+      headers: { 'x-correlation-id': 'cid-from-client' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-correlation-id')).toBe('cid-from-client');
+  });
+
+  it('generates a uuid when no correlation id is supplied', async () => {
+    const app = buildHarness();
+    const res = await app.request('/echo');
+    const cid = res.headers.get('x-correlation-id');
+    expect(cid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+
+  it('still attaches a correlation id when the handler throws', async () => {
+    const app = buildHarness();
+    const res = await app.request('/boom');
+    expect(res.status).toBe(500);
+    // onError ran and produced a response; the correlation id should
+    // be on it because the middleware set it before next().
+    expect(res.headers.get('x-correlation-id')).toBeTruthy();
+  });
+
+  it('does not echo back an empty inbound id (treats it as absent)', async () => {
+    const app = buildHarness();
+    const res = await app.request('/echo', {
+      headers: { 'x-correlation-id': '' },
+    });
+    const cid = res.headers.get('x-correlation-id');
+    // Empty header → middleware generates fresh UUID.
+    expect(cid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+});

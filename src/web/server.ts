@@ -26,6 +26,7 @@ import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
+import { requestLogMiddleware } from './middleware/request-log.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
@@ -90,6 +91,11 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
       magicLinkSenderAddress: env.REEVE_MAGIC_LINK_FROM,
     });
 
+  // Request-log middleware runs first so every request — including
+  // 404s and unauthenticated calls — gets a structured log line.
+  // sessionMiddleware comes after so the request log can pick up
+  // tenant context from auth when present.
+  app.use('*', requestLogMiddleware);
   app.use('*', sessionMiddleware);
 
   // Liveness: process is up. Always 200 unless the runtime is broken
