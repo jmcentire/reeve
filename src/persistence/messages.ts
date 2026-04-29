@@ -124,6 +124,21 @@ export interface InsertInboundSmsArgs {
   readonly receivedAt: Date;
 }
 
+export interface InsertInboundVoiceArgs {
+  readonly conversationId: ConversationId;
+  readonly customerId: CustomerId;
+  // External id is the Telnyx call session id (or transcription id)
+  // — whatever stable per-call identifier the orchestrator picks.
+  // Idempotent on (tenant, vendor, externalId).
+  readonly externalId: string;
+  readonly externalVendor: string;
+  // The transcript. body_text on inbound voice messages is the
+  // transcript. The recording itself lives in R2; the join goes
+  // through voice_calls.message_id.
+  readonly transcript: string;
+  readonly receivedAt: Date;
+}
+
 // Inserts a new inbound SMS message. Returns null if a message with the
 // same (tenant, vendor, external_id) already exists — duplicate ingest
 // from a webhook retry. The body of an SMS is plain text (no HTML, no
@@ -161,6 +176,42 @@ export async function insertInboundSms(
   });
 }
 
+// Inserts a transcribed voicemail as a 'voice' channel message. The
+// transcript lives in body; the recording lives in R2 and the join
+// is captured in voice_calls.message_id.
+export async function insertInboundVoice(
+  tenantId: TenantId,
+  args: InsertInboundVoiceArgs,
+): Promise<Message | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `INSERT INTO messages
+          (tenant_id, conversation_id, customer_id, direction, channel,
+           body, body_html, subject, external_id, external_vendor,
+           in_reply_to_external_id, received_at)
+       VALUES ($1, $2, $3, 'inbound', 'voice',
+               $4, NULL, NULL, $5, $6,
+               NULL, $7)
+       ON CONFLICT (tenant_id, external_vendor, external_id)
+         WHERE external_id IS NOT NULL DO NOTHING
+       RETURNING id, tenant_id, conversation_id, customer_id, direction, channel,
+                 body, body_html, subject, external_id, external_vendor,
+                 in_reply_to_external_id, received_at, created_at`,
+      [
+        tenantId,
+        args.conversationId,
+        args.customerId,
+        args.transcript,
+        args.externalId,
+        args.externalVendor,
+        args.receivedAt,
+      ],
+    );
+    const row = result.rows[0];
+    return row ? rowToMessage(row) : null;
+  });
+}
+
 // Set the action_id pointer on a message — used by the orchestrator to
 // record "this message has been drafted, here's the action it produced."
 // Idempotent on a given (message, action) pair; the unique-via-PK message
@@ -184,8 +235,8 @@ export interface InboundMessageNeedingDraft {
   readonly conversationId: ConversationId;
   readonly customerId: CustomerId;
   // Channel of the inbound message. Drives which orchestrator handles
-  // the draft. v0 covers email + sms; voice + web land in 3c+.
-  readonly channel: 'email' | 'sms';
+  // the draft. v0 covers email, sms, and voice (transcribed voicemail).
+  readonly channel: 'email' | 'sms' | 'voice';
   readonly subject: string | null;
   readonly body: string | null;
   readonly externalId: string | null;
@@ -203,7 +254,7 @@ interface NeedDraftRow {
   readonly tenant_id: string;
   readonly conversation_id: string;
   readonly customer_id: string;
-  readonly channel: 'email' | 'sms';
+  readonly channel: 'email' | 'sms' | 'voice';
   readonly subject: string | null;
   readonly body: string | null;
   readonly external_id: string | null;
@@ -242,7 +293,7 @@ export async function listInboundMessagesNeedingDraft(
        JOIN customers c ON c.id = m.customer_id
        JOIN tenants t ON t.id = m.tenant_id
       WHERE m.direction = 'inbound'
-        AND m.channel IN ('email', 'sms')
+        AND m.channel IN ('email', 'sms', 'voice')
         AND m.action_id IS NULL
       ORDER BY m.created_at ASC
       LIMIT $1`,

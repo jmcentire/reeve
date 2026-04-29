@@ -22,9 +22,12 @@ import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
 import type { TenantId } from '../../domain/types.js';
 import type { SignetClient } from '../../signet/interface.js';
 import type {
+  AnswerWithVoicemailArgs,
   InboundSmsMessage,
   InboundSmsRequest,
+  InboundVoiceEvent,
   ParseInboundSmsResult,
+  ParseInboundVoiceResult,
   SendSmsArgs,
   SendSmsResult,
   Telephony,
@@ -96,6 +99,76 @@ export class TelnyxAdapter implements Telephony {
   }
 
   async parseInboundSms(req: InboundSmsRequest): Promise<ParseInboundSmsResult> {
+    const verified = this.verifyAndParse(req);
+    if (verified.kind !== 'json') return verified;
+    return shapeInboundEvent(verified.parsed);
+  }
+
+  async parseInboundVoice(req: InboundSmsRequest): Promise<ParseInboundVoiceResult> {
+    const verified = this.verifyAndParse(req);
+    if (verified.kind !== 'json') return verified;
+    return shapeInboundVoiceEvent(verified.parsed);
+  }
+
+  async answerWithVoicemail(args: AnswerWithVoicemailArgs): Promise<void> {
+    // Voicemail composite: (a) answer the call, (b) speak the greeting,
+    // (c) start recording, (d) hang up. Telnyx's call-control surface
+    // exposes each as a separate POST to /v2/calls/<id>/actions/<verb>.
+    // We chain them sequentially; if any step fails, the rest are skipped
+    // and the error bubbles. For v0 the greeting is plain TTS using the
+    // default voice (Polly Joanna or whatever the Messaging Profile is
+    // configured for); operator-tunable voice arrives in 3f.
+    const maxLengthSeconds = args.maxLengthSeconds ?? 120;
+    await this.callControl(args.callControlId, 'answer', {});
+    await this.callControl(args.callControlId, 'speak', {
+      payload: args.greeting,
+      voice: 'female',
+      language: 'en-US',
+    });
+    await this.callControl(args.callControlId, 'record_start', {
+      format: 'mp3',
+      channels: 'single',
+      max_length: maxLengthSeconds,
+      // Ask Telnyx to deliver a transcription when the recording is
+      // saved — saves us from issuing a separate transcription request.
+      transcription: true,
+      transcription_language: 'en',
+    });
+    // Telnyx ends the recording and hangs up automatically when the
+    // caller hangs up, so we don't issue a hangup ourselves. If the
+    // caller stays silent past max_length the recording stops; the
+    // recording_saved webhook fires either way.
+  }
+
+  private async callControl(
+    callControlId: string,
+    action: string,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    const url = `${this.apiBase}/v2/calls/${encodeURIComponent(callControlId)}/actions/${action}`;
+    const response = await this.fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${this.config.apiKey}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const err = await safeText(response);
+      throw new Error(
+        `telnyx call control ${action}: HTTP ${response.status} — ${err.slice(0, 500)}`,
+      );
+    }
+  }
+
+  // Shared signature verification + JSON parse. Both SMS and voice
+  // events come in on Telnyx-signed bodies with the same scheme; only
+  // the routed path differs.
+  private verifyAndParse(
+    req: InboundSmsRequest,
+  ): { kind: 'json'; parsed: unknown } | { kind: 'invalid_signature' } | { kind: 'malformed' } {
     if (!this.config.publicSigningKeyPem) return { kind: 'invalid_signature' };
     const sigB64 = req.headers['telnyx-signature-ed25519'];
     const tsHeader = req.headers['telnyx-timestamp'];
@@ -103,7 +176,6 @@ export class TelnyxAdapter implements Telephony {
 
     const ts = Number(tsHeader);
     if (!Number.isFinite(ts)) return { kind: 'invalid_signature' };
-    // Telnyx sends Unix seconds. Convert to ms for tolerance check.
     const tsMs = ts * 1000;
     if (Math.abs(this.nowMs() - tsMs) > SIGNATURE_TOLERANCE_MS) {
       return { kind: 'invalid_signature' };
@@ -114,7 +186,6 @@ export class TelnyxAdapter implements Telephony {
     try {
       const sigBytes = Buffer.from(sigB64, 'base64');
       const publicKey = createPublicKey(this.config.publicSigningKeyPem);
-      // Ed25519: passing null algorithm tells node:crypto to use the key's algorithm.
       valid = cryptoVerify(null, Buffer.from(signedPayload, 'utf8'), publicKey, sigBytes);
     } catch {
       return { kind: 'invalid_signature' };
@@ -127,7 +198,7 @@ export class TelnyxAdapter implements Telephony {
     } catch {
       return { kind: 'malformed' };
     }
-    return shapeInboundEvent(parsed);
+    return { kind: 'json', parsed };
   }
 
   private async senderNumberFor(tenantId: TenantId): Promise<string> {
@@ -184,6 +255,85 @@ function shapeInboundEvent(parsed: unknown): ParseInboundSmsResult {
     raw: payload,
   };
   return { kind: 'message', message };
+}
+
+// Voice event shapes. Telnyx fires these event types we care about:
+//   - call.initiated — a call has reached our number; we should answer.
+//   - call.recording.saved — Telnyx finished writing a recording.
+//   - call.transcription — Telnyx finished transcribing the recording.
+// Other event types (call.answered, call.hangup, call.machine.detection.ended)
+// are fine but ignored by 3c — the voicemail flow doesn't need them.
+function shapeInboundVoiceEvent(parsed: unknown): ParseInboundVoiceResult {
+  if (!parsed || typeof parsed !== 'object') return { kind: 'malformed' };
+  const root = parsed as Record<string, unknown>;
+  const data = root.data as Record<string, unknown> | undefined;
+  if (!data) return { kind: 'malformed' };
+  const eventType = typeof data.event_type === 'string' ? data.event_type : null;
+  const payload = data.payload as Record<string, unknown> | undefined;
+  if (!eventType || !payload) return { kind: 'malformed' };
+
+  if (eventType === 'call.initiated') {
+    const callId = readString(payload.call_session_id) ?? readString(payload.call_leg_id);
+    const callControlId = readString(payload.call_control_id);
+    const fromNumber = readString(payload.from);
+    const toNumber = readString(payload.to);
+    const startTime = readString(payload.start_time);
+    if (!callId || !callControlId || !fromNumber || !toNumber) {
+      return { kind: 'malformed' };
+    }
+    const event: InboundVoiceEvent = {
+      kind: 'call_initiated',
+      callId,
+      callControlId,
+      fromNumber,
+      toNumber,
+      initiatedAt: startTime ? new Date(startTime) : new Date(),
+      raw: payload,
+    };
+    return { kind: 'event', event };
+  }
+
+  if (eventType === 'call.recording.saved') {
+    const callId = readString(payload.call_session_id) ?? readString(payload.call_leg_id);
+    const recordingId = readString(payload.recording_id) ?? readString(payload.id);
+    // Telnyx delivers a recording_urls object: { mp3: '...', wav: '...' }.
+    // We pick mp3 for compactness.
+    const urls = payload.recording_urls as Record<string, unknown> | undefined;
+    const recordingUrl = readString(urls?.mp3) ?? readString(urls?.wav);
+    const format = urls?.mp3 ? 'mp3' : 'wav';
+    const duration = typeof payload.recording_started_at === 'string' ? 0 : 0;
+    if (!callId || !recordingId || !recordingUrl) return { kind: 'malformed' };
+    const event: InboundVoiceEvent = {
+      kind: 'recording_saved',
+      callId,
+      recordingId,
+      recordingUrl,
+      format,
+      durationSeconds: duration,
+      raw: payload,
+    };
+    return { kind: 'event', event };
+  }
+
+  if (eventType === 'call.transcription') {
+    const callId = readString(payload.call_session_id) ?? readString(payload.call_leg_id);
+    const transcriptionId = readString(payload.transcription_id) ?? readString(payload.id);
+    const data2 = payload.transcription_data as Record<string, unknown> | undefined;
+    const transcript = readString(data2?.transcript) ?? readString(payload.transcript);
+    const language = readString(data2?.language) ?? readString(payload.language);
+    if (!callId || !transcriptionId || !transcript) return { kind: 'malformed' };
+    const event: InboundVoiceEvent = {
+      kind: 'transcription_saved',
+      callId,
+      transcriptionId,
+      transcript,
+      language,
+      raw: payload,
+    };
+    return { kind: 'event', event };
+  }
+
+  return { kind: 'unsupported_event', event: eventType };
 }
 
 function readString(value: unknown): string | null {
