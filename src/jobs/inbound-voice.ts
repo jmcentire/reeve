@@ -158,6 +158,7 @@ export async function ingestRecordingSaved(
   const buf = new Uint8Array(await response.arrayBuffer());
   const stored = await args.storage.putRecording({
     tenantId,
+    customerId: existing.customerId,
     callId: event.callId,
     extension: event.format,
     body: buf,

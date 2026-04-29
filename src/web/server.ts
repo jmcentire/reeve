@@ -25,6 +25,7 @@ import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
 import { operatorChatRoutes } from './operator/chat.js';
+import { customerRoutes } from './operator/customers.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
@@ -41,6 +42,7 @@ export interface BuildAppOptions {
   readonly agentTransport?: AgentTransport;
   readonly telephony?: Telephony;
   readonly greetingProvider?: VoicemailGreetingProvider;
+  readonly storage?: ObjectStorage;
 }
 
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -113,6 +115,32 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
 
   app.route('/', reviewQueueRoutes());
 
+  // Object storage. Activated when all four R2_* env vars are set; the
+  // compliance gateway and the voice webhook share it.
+  let storage: ObjectStorage | undefined = options.storage;
+  if (
+    !storage &&
+    env.R2_ACCESS_KEY_ID &&
+    env.R2_SECRET_ACCESS_KEY &&
+    env.R2_BUCKET &&
+    env.R2_ENDPOINT
+  ) {
+    storage = new R2Storage({
+      accountId: '',
+      accessKeyId: env.R2_ACCESS_KEY_ID,
+      secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+      bucket: env.R2_BUCKET,
+      endpoint: env.R2_ENDPOINT,
+    });
+  }
+
+  // Compliance gateway. Wired only when storage is available — the
+  // export and delete flows enumerate R2; without it they'd produce
+  // incomplete results.
+  if (storage) {
+    app.route('/', customerRoutes({ storage }));
+  }
+
   // Webhooks. Wired only when a telephony adapter is configured —
   // the route would otherwise reject every signature.
   const telephony =
@@ -125,20 +153,8 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
         })
       : undefined);
   if (telephony) {
-    // Voice path requires storage (R2) + a greeting provider that
-    // resolves a tenant id to its voice_mode + business name. Both
-    // are conditional on the env being wired; the webhook returns
-    // 503 for voice events when either is missing.
-    let storage: ObjectStorage | undefined;
-    if (env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET && env.R2_ENDPOINT) {
-      storage = new R2Storage({
-        accountId: '',
-        accessKeyId: env.R2_ACCESS_KEY_ID,
-        secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-        bucket: env.R2_BUCKET,
-        endpoint: env.R2_ENDPOINT,
-      });
-    }
+    // Voice path reuses the shared storage handle from the compliance
+    // gateway block above; greeting provider resolves tenant→voice_mode.
     const greetingProvider = options.greetingProvider ?? defaultGreetingProvider();
     app.route(
       '/',
