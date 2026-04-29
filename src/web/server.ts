@@ -14,6 +14,7 @@ import type { AgentTransport } from '../agents/runtime.js';
 import { loadEnv } from '../config/env.js';
 import { DefaultGreetingProvider, type VoicemailGreetingProvider } from '../jobs/inbound-voice.js';
 import { logger } from '../observability/logger.js';
+import { captureException, initSentry } from '../observability/sentry.js';
 import { getAuthPool } from '../persistence/auth-pool.js';
 import { getTenantById } from '../persistence/tenants.js';
 import type { SignetClient } from '../signet/interface.js';
@@ -31,6 +32,11 @@ import { reviewQueueRoutes } from './operator/review-queue.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
 const env = loadEnv();
+
+// Sentry has to initialize before the first error can be captured.
+// initSentry is idempotent and a no-op when SENTRY_DSN is unset, so
+// dev/test environments stay quiet.
+initSentry(env);
 
 export interface BuildAppOptions {
   readonly emailSender?: EmailSender;
@@ -50,6 +56,19 @@ const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 
 export function buildApp(options: BuildAppOptions = {}): Hono {
   const app = new Hono();
+
+  // Unhandled errors get captured to Sentry (no-op when DSN is unset)
+  // and surface as 500 to the caller. Hono's default behavior is to
+  // bubble; we want both: log + Sentry + a clean 500 body.
+  app.onError((err, c) => {
+    const path = c.req.path;
+    logger.error(
+      { err: err instanceof Error ? err.message : String(err), path },
+      'unhandled error in request handler',
+    );
+    captureException(err, { path, method: c.req.method });
+    return c.json({ error: 'internal server error' }, 500);
+  });
 
   const baseUrl = options.baseUrl ?? env.REEVE_BASE_URL;
   const secureCookies = options.secureCookies ?? env.NODE_ENV !== 'development';

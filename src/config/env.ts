@@ -47,6 +47,10 @@ const envSchema = z.object({
   R2_ENDPOINT: z.string().url().optional(),
 
   SIGNET_STUB_ENCRYPTION_KEY: z.string().min(16),
+
+  // Sentry. Optional — absent DSN means observability falls back to
+  // structured logs only. Production deploys should set this.
+  SENTRY_DSN: z.string().url().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
