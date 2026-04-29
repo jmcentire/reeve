@@ -63,10 +63,15 @@ export interface FindOrCreateByEmailResult {
   readonly created: boolean;
 }
 
+// Hints (displayName, notes) are *only* applied when creating a fresh
+// customer. If the customer already exists, hints are ignored — the
+// operator may have curated those fields after the original import,
+// and re-imports must not overwrite that work.
 export async function findOrCreateCustomerByEmail(
   tenantId: TenantId,
   email: string,
   displayNameHint: string | null = null,
+  notesHint: string | null = null,
 ): Promise<FindOrCreateByEmailResult> {
   const existing = await findCustomerByEmail(tenantId, email);
   if (existing) {
@@ -75,6 +80,7 @@ export async function findOrCreateCustomerByEmail(
   }
   const customer = await createCustomer(tenantId, {
     displayName: displayNameHint ?? email.toLowerCase(),
+    notes: notesHint,
   });
   await attachEmailToCustomer(tenantId, customer.id, email);
   return { customerId: customer.id, customer, created: true };
