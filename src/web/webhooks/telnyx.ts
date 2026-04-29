@@ -28,11 +28,23 @@ import { Hono } from 'hono';
 import type { Telephony } from '../../adapters/telephony/interface.js';
 import { tenantId as toTenantId } from '../../domain/types.js';
 import { ingestInboundSms } from '../../jobs/inbound-sms.js';
+import {
+  type VoicemailGreetingProvider,
+  ingestCallInitiated,
+  ingestRecordingSaved,
+  ingestTranscriptionSaved,
+} from '../../jobs/inbound-voice.js';
 import { logger } from '../../observability/logger.js';
 import { getAuthPool } from '../../persistence/auth-pool.js';
+import type { ObjectStorage } from '../../storage/r2.js';
 
 export interface TelnyxWebhookRoutesArgs {
   readonly adapter: Telephony;
+  // Voice surface dependencies. Optional — when missing, the voice route
+  // returns 503 (Telnyx will retry until storage is wired). This lets
+  // environments boot without the R2 credentials in v0 dev.
+  readonly storage?: ObjectStorage;
+  readonly greetingProvider?: VoicemailGreetingProvider;
 }
 
 export function telnyxWebhookRoutes(args: TelnyxWebhookRoutesArgs): Hono {
@@ -105,6 +117,82 @@ export function telnyxWebhookRoutes(args: TelnyxWebhookRoutesArgs): Hono {
       logger.error(
         { tenantId: rawTenantId, err: errorMessage(err) },
         'telnyx webhook: ingest failed',
+      );
+      return c.json({ error: 'ingest failed' }, 503);
+    }
+  });
+
+  // Voice webhook. Telnyx delivers three event types here for the
+  // voicemail flow: call.initiated → call.recording.saved →
+  // call.transcription. The route dispatches each to the matching
+  // ingest function in inbound-voice.ts.
+  app.post('/webhooks/telnyx/:tenantId/voice', async (c) => {
+    const rawTenantId = c.req.param('tenantId');
+    if (!isUuid(rawTenantId)) return c.json({ error: 'invalid tenant id' }, 400);
+    const tenantId = toTenantId(rawTenantId);
+    if (!(await tenantExistsById(rawTenantId))) {
+      return c.json({ error: 'tenant not found' }, 404);
+    }
+
+    if (!args.storage || !args.greetingProvider) {
+      logger.warn(
+        { tenantId: rawTenantId },
+        'telnyx voice webhook: 503 — storage or greetingProvider not configured',
+      );
+      return c.json({ error: 'voice path not configured' }, 503);
+    }
+
+    let body: string;
+    try {
+      body = await c.req.text();
+    } catch (err) {
+      logger.warn({ err: errorMessage(err) }, 'telnyx voice webhook: failed to read body');
+      return c.json({ error: 'bad request' }, 400);
+    }
+    const headers = collectHeaders(c.req.raw.headers);
+
+    const parsed = await args.adapter.parseInboundVoice({ body, headers });
+    if (parsed.kind === 'invalid_signature') return c.json({ error: 'invalid signature' }, 401);
+    if (parsed.kind === 'malformed') return c.json({ error: 'malformed payload' }, 400);
+    if (parsed.kind === 'unsupported_event') {
+      // call.answered, call.hangup, etc. — we don't model them in v0
+      // but ack 200 so Telnyx stops retrying.
+      return c.json({ ok: true, ignored: parsed.event }, 200);
+    }
+
+    try {
+      switch (parsed.event.kind) {
+        case 'call_initiated': {
+          const result = await ingestCallInitiated({
+            tenantId,
+            adapter: args.adapter,
+            greetingProvider: args.greetingProvider,
+            event: parsed.event,
+          });
+          return c.json({ ok: true, kind: result.kind }, 200);
+        }
+        case 'recording_saved': {
+          const result = await ingestRecordingSaved({
+            tenantId,
+            adapter: args.adapter,
+            storage: args.storage,
+            event: parsed.event,
+          });
+          return c.json({ ok: true, kind: result.kind }, 200);
+        }
+        case 'transcription_saved': {
+          const result = await ingestTranscriptionSaved({
+            tenantId,
+            adapter: args.adapter,
+            event: parsed.event,
+          });
+          return c.json({ ok: true, kind: result.kind }, 200);
+        }
+      }
+    } catch (err) {
+      logger.error(
+        { tenantId: rawTenantId, err: errorMessage(err) },
+        'telnyx voice webhook: ingest failed',
       );
       return c.json({ error: 'ingest failed' }, 503);
     }

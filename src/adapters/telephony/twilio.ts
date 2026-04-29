@@ -20,8 +20,10 @@
 // adapter (memory.ts) instead.
 
 import type {
+  AnswerWithVoicemailArgs,
   InboundSmsRequest,
   ParseInboundSmsResult,
+  ParseInboundVoiceResult,
   SendSmsArgs,
   SendSmsResult,
   Telephony,
@@ -46,5 +48,13 @@ export class TwilioAdapter implements Telephony {
 
   async parseInboundSms(_req: InboundSmsRequest): Promise<ParseInboundSmsResult> {
     throw new TwilioNotImplementedError('parseInboundSms');
+  }
+
+  async parseInboundVoice(_req: InboundSmsRequest): Promise<ParseInboundVoiceResult> {
+    throw new TwilioNotImplementedError('parseInboundVoice');
+  }
+
+  async answerWithVoicemail(_args: AnswerWithVoicemailArgs): Promise<void> {
+    throw new TwilioNotImplementedError('answerWithVoicemail');
   }
 }
