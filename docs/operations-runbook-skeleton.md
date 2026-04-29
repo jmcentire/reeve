@@ -21,10 +21,10 @@ Block production go-live until every item below is checked or has a documented N
 
 ### Security
 - [ ] Magic-link expiry verified (15 min, single use).
-- [ ] All webhook handlers verify signatures (Plivo, Stripe, Google).
+- [ ] All webhook handlers verify signatures (Telnyx Ed25519, Stripe HMAC, Google OAuth bearer).
 - [ ] Database row-level security policies active and tested.
 - [ ] No secrets committed to the repo (`gitleaks` or equivalent run in CI).
-- [ ] Production environment variables stored in Fly.io secrets, not in env files.
+- [ ] Production environment variables stored in Fly.io secrets, not in env files. Run `make check-prod-env` against the live secrets before deploy.
 - [ ] Backup encryption verified (Neon backups are encrypted by default; verify the key chain).
 
 ### Tenant Data
@@ -34,10 +34,10 @@ Block production go-live until every item below is checked or has a documented N
 - [ ] Per-tenant data export tooling tested.
 
 ### Vendor Accounts
-- [ ] Plivo master account billing configured; per-tenant subaccount provisioning automated.
-- [ ] Twilio fallback account exists with at least one number, tested via the contract suite.
-- [ ] Anthropic API key rotated and tier-2 access requested.
-- [ ] Stripe Connect platform account in live mode; webhook endpoint registered.
+- [ ] Telnyx production account; Messaging Profile + Voice API config wired to per-tenant `/webhooks/telnyx/<tenantId>/{sms,voice}`. Ed25519 public key downloaded into `TELNYX_PUBLIC_SIGNING_KEY_PEM`.
+- [ ] Twilio fallback adapter is stubbed pending reeve.tools post-POC signup (per project memory). Real fallback wiring lands when the reeve.tools email can register.
+- [ ] Anthropic API key set and Tier 2 access requested.
+- [ ] Stripe Connect platform account in live mode; webhook endpoint registered at `/webhooks/stripe`.
 - [ ] Google Cloud project for Workspace integration; OAuth consent screen verified for production.
 
 ### Communication
@@ -110,7 +110,7 @@ When an alert fires:
 
 1. **Acknowledge** the page within the SLA (P1: 5 min, P2: 1 hour, P3: next business day).
 2. **Open an incident channel** — Slack or messaging channel dedicated to this incident; if solo, a dated note in `ops/incidents/YYYY-MM-DD-short-description.md`.
-3. **Triage**: read the alert details, check the dashboards, check recent deploys, check the vendor status pages (Plivo, Stripe, Google, Anthropic, Fly.io, Neon, Cloudflare).
+3. **Triage**: read the alert details, check the dashboards, check recent deploys, check the vendor status pages (Telnyx, Stripe, Google, Anthropic, Fly.io, Neon, Cloudflare).
 4. **Decide the response posture**:
    - Code bug → revert to last known-good deploy. Investigate after.
    - Vendor outage → switch to fallback if available, document, communicate.
@@ -199,15 +199,17 @@ DR plan:
 
 | Secret | Rotation cadence | Procedure |
 |---|---|---|
-| Plivo master API key | Annually or on suspected compromise | Rotate in Plivo dashboard, update Fly.io secret, deploy |
-| Twilio API key | Annually | Same |
-| Stripe Connect platform key | Annually | Rotate in Stripe dashboard, update Fly.io secret, deploy |
-| Google OAuth client secret | Annually | Rotate in Google Cloud Console |
-| Anthropic API key | Quarterly | Rotate in Anthropic dashboard |
-| Postgres connection string | When Neon roles change or compromise | Update via Neon, update Fly.io secret |
-| Resend API key | Annually | Rotate, update Fly.io secret |
-| Per-tenant Plivo subaccount keys | When tenant churns or compromise | Disable subaccount on Plivo |
-| Encryption keys (Signet stub vault) | Per-tenant; rotation requires re-encrypting tenant credentials | Documented separately when v0.1 swaps to real Signet |
+| Telnyx API key | Annually or on suspected compromise | Rotate in Telnyx dashboard → Auth → API Keys; `fly secrets set TELNYX_API_KEY=... -a reeve`; deploy |
+| Telnyx Ed25519 signing key | When Telnyx rolls the platform key (rare, announced) | Re-download PEM from Messaging Profile; `fly secrets set TELNYX_PUBLIC_SIGNING_KEY_PEM="$(cat key.pem)" -a reeve`; deploy |
+| Stripe Connect platform key | Annually | Rotate in Stripe dashboard → Developers → API Keys; `fly secrets set STRIPE_REEVE_RESTRICTED_KEY=...`; deploy |
+| Stripe webhook signing secret | When endpoint changes or compromise | Re-roll in Stripe → Webhooks; `fly secrets set STRIPE_REEVE_WEBHOOK_SECRET=...`; deploy |
+| Google OAuth client secret | Annually | Rotate in Google Cloud Console → Credentials; `fly secrets set GCP_REEVE_OAUTH_CLIENT_SECRET=...`; deploy |
+| Anthropic API key | Quarterly | Rotate in Anthropic console; `fly secrets set ANTHROPIC_API_KEY=...`; deploy |
+| Postgres connection string | When Neon roles change or compromise | Update role password in Neon → Roles; `fly secrets set DATABASE_URL=... AUTH_DATABASE_URL=...`; deploy |
+| Resend API key | Annually | Rotate in Resend dashboard; `fly secrets set RESEND_API_KEY=...`; deploy |
+| Per-tenant Telnyx credentials | When tenant churns or compromise | Delete from signet vault via tenant cleanup script; revoke at Telnyx if a sub-account |
+| SIGNET_STUB_ENCRYPTION_KEY | Annually or on compromise | Generate fresh 48+ char value; **must run a re-encryption migration first** to rewrite `signet_vault_stub` rows under the new key (procedure documented separately when v0.1 swaps to real Signet); `fly secrets set` last |
+| ADMIN_INJECT_TOKEN | After every pager rehearsal | `fly secrets unset ADMIN_INJECT_TOKEN -a reeve`; routes vanish on next deploy |
 
 Rotation is logged as an event for audit. A documented "rotation completed" checklist confirms everything that depended on the old secret is using the new one.
 
@@ -216,12 +218,70 @@ Rotation is logged as an event for audit. A documented "rotation completed" chec
 When a tenant churns from reeve and wants to keep their reeve-provisioned number:
 
 1. **Verify** the operator's identity and right to the number (their reeve account).
-2. **Initiate** Plivo's number-portability process (LOA — letter of authorization — signed by the operator).
+2. **Initiate** Telnyx's number-portability process via the dashboard (Numbers → Port-Out). LOA — letter of authorization — signed by the operator and uploaded.
 3. **Coordinate** with the operator's destination provider for the actual port-out window (typically 5-10 business days).
 4. **Continue** to receive inbound calls during the port-out window; route the operator's old reeve flows to whatever forwarding the operator wants.
-5. **Confirm** completion with both operator and Plivo. Mark the number released in reeve's tenant record.
+5. **Confirm** completion with both operator and Telnyx. Mark the number released in reeve's tenant record (clear the row from `signet_vault_stub` for `(tenant_id, vendor=telnyx, credential_key=phone_number)`).
 
 If the operator wants to keep using *their existing* number (which they had before reeve), this is a port-in instead. Same shape, opposite direction; documented separately when first encountered (likely v0.1 or later).
+
+## Pre-Launch Pager Rehearsal
+
+Before the design partner goes live, deliberately trip each P1 alert to confirm the pager fires. Run against staging (`https://staging.reeve.tools`); never inject against production unless coordinated with the operator.
+
+Set `ADMIN_INJECT_TOKEN` on the staging Fly app first (`fly secrets set ADMIN_INJECT_TOKEN=$(openssl rand -hex 32) -a reeve-staging`). Read the value back with `fly secrets list -a reeve-staging` for the curl below. **Unset the token after rehearsal** (`fly secrets unset ADMIN_INJECT_TOKEN -a reeve-staging`).
+
+### P1: Health endpoint unreachable
+
+```sh
+TOKEN="<admin-inject-token>"
+curl -X POST https://staging.reeve.tools/admin/inject/health.db_unreachable \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"duration_seconds": 180}'
+```
+
+Wait 2 minutes. BetterStack should fire the P1 alert; the configured paging channel (PagerDuty/Pushover/SMS) should ring. Inject auto-clears at 180s. Force clear early:
+
+```sh
+curl -X DELETE https://staging.reeve.tools/admin/inject/health.db_unreachable \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### P1: Postgres connection errors
+
+Synthetic inject is intentionally not provided — flipping `AUTH_DATABASE_URL` on staging Fly and restarting the machine is the realistic test:
+
+```sh
+fly secrets set AUTH_DATABASE_URL=postgres://wrong:wrong@localhost/wrong -a reeve-staging
+fly machines restart --select -a reeve-staging
+# wait 2 min for the alert to fire, then restore:
+fly secrets set AUTH_DATABASE_URL=<real-value> -a reeve-staging
+fly machines restart --select -a reeve-staging
+```
+
+### P1: Webhook 5xx rate
+
+Send Telnyx-shaped requests with deliberately invalid signatures so the webhook rejects them:
+
+```sh
+for i in $(seq 1 30); do
+  curl -X POST https://staging.reeve.tools/webhooks/telnyx/00000000-0000-0000-0000-000000000000/sms \
+    -H 'telnyx-signature-ed25519: invalid' \
+    -H 'telnyx-timestamp: 1' \
+    -d 'not a real payload'
+done
+```
+
+The webhook should return 401s (invalid signature). The 5xx-rate alert won't fire — but the rejected-webhook count will spike, which is a separate dashboard signal. To exercise true 5xx, drop the staging DB briefly so a downstream `insertInboundSms` fails inside an otherwise-valid signed event. Reserved for the operator's discretion since it requires a real signed body.
+
+### Verification checklist
+
+- [ ] BetterStack received the failure event for each injected condition.
+- [ ] Configured paging channel actually rang within the SLA (P1: 5 min).
+- [ ] Sentry captured no false-positive errors (the inject is not an exception).
+- [ ] After clearing inject, BetterStack reports recovered within 1 polling cycle.
+- [ ] `ADMIN_INJECT_TOKEN` removed from staging secrets.
 
 ## Procedures Deferred to Code-and-Document
 
