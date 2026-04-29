@@ -7,6 +7,7 @@ import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-e
 import {
   backfillInvoiceCustomerLinks,
   getExternalInvoiceByExternalId,
+  listInvoiceHeaderVersions,
   listInvoiceLines,
   upsertExternalInvoice,
 } from '../../../src/persistence/external-invoices.js';
@@ -85,7 +86,7 @@ describe('external_invoices persistence', () => {
     });
   });
 
-  it('upserts on (vendor, external_id) and replaces lines wholesale', async () => {
+  it('a re-import that drops a line closes the old version (current view) but preserves history', async () => {
     const tenant = await createTestTenant();
     await upsertExternalInvoice(tenant.id, {
       externalVendor: 'qbo',
@@ -124,8 +125,9 @@ describe('external_invoices persistence', () => {
       ],
     });
 
-    // Re-upsert with a single line (operator deleted line 2 in QBO);
-    // the second line should be gone, not orphaned.
+    // Operator deleted line 2 in QBO and we re-imported. Current view
+    // shows only line 1; the closed line 2 is still in the table for
+    // history (additive-only).
     const second = await upsertExternalInvoice(tenant.id, {
       externalVendor: 'qbo',
       externalId: '200',
@@ -155,9 +157,116 @@ describe('external_invoices persistence', () => {
     expect(second.action).toBe('updated');
     expect(second.lineCount).toBe(1);
 
-    const lines = await listInvoiceLines(tenant.id, second.invoice.id);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]?.lineNumber).toBe(1);
+    const current = await listInvoiceLines(tenant.id, second.invoice.id);
+    expect(current).toHaveLength(1);
+    expect(current[0]?.lineNumber).toBe(1);
+
+    // History view: dropped line 2 still on file.
+    const all = await listInvoiceLines(tenant.id, second.invoice.id, { version: 'all' });
+    expect(all).toHaveLength(2);
+    expect(all.map((l) => l.lineNumber).sort()).toEqual([1, 2]);
+  });
+
+  it('versions a line in-place when its content changes', async () => {
+    const tenant = await createTestTenant();
+    const r1 = await upsertExternalInvoice(tenant.id, {
+      externalVendor: 'qbo',
+      externalId: '210',
+      docNumber: null,
+      customerId: null,
+      externalCustomerId: null,
+      txnDate: null,
+      dueDate: null,
+      totalCents: 10000,
+      balanceCents: 0,
+      status: 'paid',
+      vendorUpdatedAt: null,
+      raw: {},
+      lines: [
+        {
+          lineNumber: 1,
+          externalItemId: 'svc',
+          externalItemName: 'Svc',
+          description: null,
+          quantity: 1,
+          unitPriceCents: 10000,
+          amountCents: 10000,
+          serviceDate: null,
+        },
+      ],
+    });
+    // Operator bumped the unit price from $100 to $150.
+    await upsertExternalInvoice(tenant.id, {
+      externalVendor: 'qbo',
+      externalId: '210',
+      docNumber: null,
+      customerId: null,
+      externalCustomerId: null,
+      txnDate: null,
+      dueDate: null,
+      totalCents: 15000,
+      balanceCents: 0,
+      status: 'paid',
+      vendorUpdatedAt: null,
+      raw: {},
+      lines: [
+        {
+          lineNumber: 1,
+          externalItemId: 'svc',
+          externalItemName: 'Svc',
+          description: null,
+          quantity: 1,
+          unitPriceCents: 15000,
+          amountCents: 15000,
+          serviceDate: null,
+        },
+      ],
+    });
+
+    const current = await listInvoiceLines(tenant.id, r1.invoice.id);
+    expect(current).toHaveLength(1);
+    expect(current[0]?.unitPriceCents).toBe(15000);
+
+    const all = await listInvoiceLines(tenant.id, r1.invoice.id, { version: 'all' });
+    expect(all).toHaveLength(2);
+    const prices = all.map((l) => l.unitPriceCents).sort((a, b) => (a ?? 0) - (b ?? 0));
+    expect(prices).toEqual([10000, 15000]);
+  });
+
+  it('idempotent on identical re-imports: no new line versions are created', async () => {
+    const tenant = await createTestTenant();
+    const args = {
+      externalVendor: 'qbo',
+      externalId: '220',
+      docNumber: null,
+      customerId: null,
+      externalCustomerId: null,
+      txnDate: null,
+      dueDate: null,
+      totalCents: 10000,
+      balanceCents: 0,
+      status: 'paid' as const,
+      vendorUpdatedAt: null,
+      raw: {},
+      lines: [
+        {
+          lineNumber: 1,
+          externalItemId: 'svc',
+          externalItemName: 'Svc',
+          description: null,
+          quantity: 1,
+          unitPriceCents: 10000,
+          amountCents: 10000,
+          serviceDate: null,
+        },
+      ],
+    };
+    const first = await upsertExternalInvoice(tenant.id, args);
+    await upsertExternalInvoice(tenant.id, args);
+    await upsertExternalInvoice(tenant.id, args);
+
+    const all = await listInvoiceLines(tenant.id, first.invoice.id, { version: 'all' });
+    expect(all).toHaveLength(1);
   });
 
   it('backfillInvoiceCustomerLinks links unlinked invoices to a newly-imported customer', async () => {
@@ -240,5 +349,158 @@ describe('external_invoices persistence', () => {
     });
     const fromB = await getExternalInvoiceByExternalId(tenantB.id, 'qbo', '500');
     expect(fromB).toBeNull();
+  });
+});
+
+describe('external invoice header versioning', () => {
+  it('snapshots the prior header before a material change (status: unpaid → paid)', async () => {
+    const tenant = await createTestTenant();
+    const v1 = await upsertExternalInvoice(tenant.id, {
+      externalVendor: 'qbo',
+      externalId: '600',
+      docNumber: 'INV-600',
+      customerId: null,
+      externalCustomerId: null,
+      txnDate: '2026-04-15',
+      dueDate: '2026-05-15',
+      totalCents: 50000,
+      balanceCents: 50000,
+      status: 'unpaid',
+      vendorUpdatedAt: new Date('2026-04-15T12:00:00Z'),
+      raw: { tag: 'v1' },
+      lines: [],
+    });
+    expect(v1.action).toBe('inserted');
+
+    // No history yet — first version is the current row, nothing closed.
+    expect(await listInvoiceHeaderVersions(tenant.id, v1.invoice.id)).toHaveLength(0);
+
+    // Operator paid it; status flips to 'paid'.
+    await upsertExternalInvoice(tenant.id, {
+      externalVendor: 'qbo',
+      externalId: '600',
+      docNumber: 'INV-600',
+      customerId: null,
+      externalCustomerId: null,
+      txnDate: '2026-04-15',
+      dueDate: '2026-05-15',
+      totalCents: 50000,
+      balanceCents: 0,
+      status: 'paid',
+      vendorUpdatedAt: new Date('2026-04-22T15:00:00Z'),
+      raw: { tag: 'v2' },
+      lines: [],
+    });
+
+    const history = await listInvoiceHeaderVersions(tenant.id, v1.invoice.id);
+    expect(history).toHaveLength(1);
+    expect(history[0]?.status).toBe('unpaid');
+    expect(history[0]?.balanceCents).toBe(50000);
+
+    // Current state reflects the new payment.
+    const current = mustBeDefined(await getExternalInvoiceByExternalId(tenant.id, 'qbo', '600'));
+    expect(current.status).toBe('paid');
+    expect(current.balanceCents).toBe(0);
+  });
+
+  it('does not snapshot when nothing material changed (idempotent re-import)', async () => {
+    const tenant = await createTestTenant();
+    const args = {
+      externalVendor: 'qbo',
+      externalId: '610',
+      docNumber: 'INV-610',
+      customerId: null,
+      externalCustomerId: '42',
+      txnDate: '2026-04-15',
+      dueDate: '2026-05-15',
+      totalCents: 30000,
+      balanceCents: 30000,
+      status: 'unpaid' as const,
+      vendorUpdatedAt: new Date('2026-04-15T12:00:00Z'),
+      raw: { tag: 'stable' },
+      lines: [],
+    };
+    const v1 = await upsertExternalInvoice(tenant.id, args);
+    await upsertExternalInvoice(tenant.id, args);
+    await upsertExternalInvoice(tenant.id, args);
+
+    expect(await listInvoiceHeaderVersions(tenant.id, v1.invoice.id)).toHaveLength(0);
+  });
+
+  it('chains valid_from across multiple versions (audit shows continuous timeline)', async () => {
+    const tenant = await createTestTenant();
+    const base = {
+      externalVendor: 'qbo',
+      externalId: '620',
+      docNumber: 'INV-620',
+      customerId: null,
+      externalCustomerId: null,
+      txnDate: '2026-04-15',
+      dueDate: '2026-05-15',
+      lines: [],
+    };
+    const v1 = await upsertExternalInvoice(tenant.id, {
+      ...base,
+      totalCents: 10000,
+      balanceCents: 10000,
+      status: 'unpaid',
+      vendorUpdatedAt: new Date('2026-04-15T00:00:00Z'),
+      raw: { v: 1 },
+    });
+    // Wait a tick to ensure clock progress.
+    await new Promise((r) => setTimeout(r, 10));
+    await upsertExternalInvoice(tenant.id, {
+      ...base,
+      totalCents: 20000,
+      balanceCents: 20000,
+      status: 'unpaid',
+      vendorUpdatedAt: new Date('2026-04-16T00:00:00Z'),
+      raw: { v: 2 },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    await upsertExternalInvoice(tenant.id, {
+      ...base,
+      totalCents: 20000,
+      balanceCents: 0,
+      status: 'paid',
+      vendorUpdatedAt: new Date('2026-04-22T00:00:00Z'),
+      raw: { v: 3 },
+    });
+
+    const history = await listInvoiceHeaderVersions(tenant.id, v1.invoice.id);
+    expect(history).toHaveLength(2);
+    expect(history.map((h) => h.totalCents)).toEqual([10000, 20000]);
+
+    // Each version's valid_until lines up with the next version's
+    // valid_from — the audit forms a continuous timeline.
+    const v1Closed = history[0];
+    const v2Closed = history[1];
+    expect(v1Closed?.validUntil.getTime()).toBe(v2Closed?.validFrom.getTime());
+  });
+
+  it('does not snapshot for customer_id back-fills (non-material)', async () => {
+    const tenant = await createTestTenant();
+    const v1 = await upsertExternalInvoice(tenant.id, {
+      externalVendor: 'qbo',
+      externalId: '630',
+      docNumber: null,
+      customerId: null,
+      externalCustomerId: '999',
+      txnDate: null,
+      dueDate: null,
+      totalCents: 100,
+      balanceCents: 0,
+      status: 'paid',
+      vendorUpdatedAt: null,
+      raw: { stable: true },
+      lines: [],
+    });
+    const customer = await findOrCreateCustomerByEmail(tenant.id, 'late@cust.example');
+    const linked = await backfillInvoiceCustomerLinks(tenant.id, 'qbo', '999', customer.customerId);
+    expect(linked).toBe(1);
+
+    // customer_id is reeve's local interpretation, not vendor data.
+    // Back-filling it does not produce a header_versions row.
+    expect(await listInvoiceHeaderVersions(tenant.id, v1.invoice.id)).toHaveLength(0);
   });
 });
