@@ -2,6 +2,14 @@
 // database triggers (Sprint 5+) will also write here automatically.
 // Immutability is enforced by triggers in the migration; verified by
 // tests/integration/persistence/event-immutability.test.ts.
+//
+// Two emit paths:
+//   - appendEvent: standalone — opens its own withTenant connection.
+//     Use when the event isn't naturally part of a larger transaction.
+//   - emitEventIn: transaction-scoped — takes an existing pg client so
+//     the event INSERT lives in the same transaction as a mutation.
+//     Use whenever the audit row needs to be atomic with the state change
+//     it records.
 
 import type { TenantId } from '../domain/types.js';
 import { withTenant } from './tenant-context.js';
@@ -26,15 +34,14 @@ interface EventRow {
   readonly occurred_at: Date;
 }
 
-export async function appendEvent(
-  tenantId: TenantId,
-  args: {
-    eventType: string;
-    actor: string;
-    correlationId?: string | null;
-    payload?: Record<string, unknown>;
-  },
-): Promise<DomainEvent> {
+export interface EmitEventArgs {
+  readonly eventType: string;
+  readonly actor: string;
+  readonly correlationId?: string | null;
+  readonly payload?: Record<string, unknown>;
+}
+
+export async function appendEvent(tenantId: TenantId, args: EmitEventArgs): Promise<DomainEvent> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<EventRow>(
       `INSERT INTO events (tenant_id, event_type, actor, correlation_id, payload)
@@ -60,4 +67,42 @@ export async function appendEvent(
       occurredAt: row.occurred_at,
     };
   });
+}
+
+// Type alias for the pg client a withTenant block hands its callback.
+type PgClient = Parameters<Parameters<typeof withTenant>[1]>[0];
+
+// Transaction-scoped event emit. Uses an existing client (already in a
+// tenant context via withTenant) so the audit row is INSERT'd inside
+// the same transaction as the mutation it records. Reads the tenant
+// from the session via app_current_tenant_id() — no need to thread it
+// in explicitly.
+export async function emitEventIn(
+  client: PgClient,
+  tenantId: TenantId,
+  args: EmitEventArgs,
+): Promise<DomainEvent> {
+  const result = await client.query<EventRow>(
+    `INSERT INTO events (tenant_id, event_type, actor, correlation_id, payload)
+     VALUES ($1, $2, $3, $4, $5::jsonb)
+     RETURNING id, tenant_id, event_type, actor, correlation_id, payload, occurred_at`,
+    [
+      tenantId,
+      args.eventType,
+      args.actor,
+      args.correlationId ?? null,
+      JSON.stringify(args.payload ?? {}),
+    ],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error('insert event returned no row');
+  return {
+    id: row.id,
+    tenantId: row.tenant_id as TenantId,
+    eventType: row.event_type,
+    actor: row.actor,
+    correlationId: row.correlation_id,
+    payload: row.payload,
+    occurredAt: row.occurred_at,
+  };
 }
