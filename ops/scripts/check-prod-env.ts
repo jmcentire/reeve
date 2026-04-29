@@ -69,43 +69,91 @@ function runChecks(env: NodeJS.ProcessEnv): readonly CheckResult[] {
     );
   }
 
-  // 4. Stripe live-mode keys (only checked in production).
-  if (isProd && env.STRIPE_REEVE_SECRET_KEY) {
-    const looksTest = env.STRIPE_REEVE_SECRET_KEY.startsWith('sk_test_');
-    checks.push(
-      looksTest
-        ? {
-            name: 'STRIPE_REEVE_SECRET_KEY mode',
-            status: 'fail',
-            detail: 'looks like a test_ key in a prod deploy',
-          }
-        : {
-            name: 'STRIPE_REEVE_SECRET_KEY mode',
-            status: 'pass',
-            detail: 'live mode (sk_live_ prefix)',
-          },
-    );
-  }
-  if (isProd && env.STRIPE_REEVE_PUBLISHABLE_KEY) {
-    const looksTest = env.STRIPE_REEVE_PUBLISHABLE_KEY.startsWith('pk_test_');
-    checks.push(
-      looksTest
-        ? {
-            name: 'STRIPE_REEVE_PUBLISHABLE_KEY mode',
-            status: 'fail',
-            detail: 'looks like a test_ key in a prod deploy',
-          }
-        : { name: 'STRIPE_REEVE_PUBLISHABLE_KEY mode', status: 'pass' },
-    );
-  }
-  if (isProd && env.STRIPE_REEVE_WEBHOOK_SECRET) {
-    checks.push({ name: 'STRIPE_REEVE_WEBHOOK_SECRET', status: 'pass' });
-  } else if (isProd) {
-    checks.push({
-      name: 'STRIPE_REEVE_WEBHOOK_SECRET',
-      status: 'fail',
-      detail: 'unset; webhooks will reject every event',
-    });
+  // 4. Stripe Connect: all-or-nothing per launch-checklist Phase C.
+  // Either Stripe is fully wired (API key + webhook secret + publishable
+  // key, all live-shaped), or it is entirely unset and the runtime
+  // declines to mount stripeRoutes (server.ts:160). The asymmetric case
+  // — webhook secret without API key — is a foot-gun: the runtime
+  // silently no-ops payments, but the operator believes Stripe is
+  // configured because the validator passed.
+  if (isProd) {
+    const hasApiKey = Boolean(env.STRIPE_REEVE_SECRET_KEY || env.STRIPE_REEVE_RESTRICTED_KEY);
+    const hasWebhookSecret = Boolean(env.STRIPE_REEVE_WEBHOOK_SECRET);
+    const hasPublishableKey = Boolean(env.STRIPE_REEVE_PUBLISHABLE_KEY);
+    const anyStripe = hasApiKey || hasWebhookSecret || hasPublishableKey;
+
+    if (!anyStripe) {
+      checks.push({
+        name: 'Stripe Connect',
+        status: 'warn',
+        detail: 'unset; payment routes will not mount (acceptable pre-Stripe-approval)',
+      });
+    } else {
+      // Partial config — flag every missing piece.
+      if (!hasApiKey) {
+        checks.push({
+          name: 'STRIPE_REEVE_SECRET_KEY (or RESTRICTED_KEY)',
+          status: 'fail',
+          detail:
+            'unset while other Stripe vars are set; server.ts will silently skip stripeRoutes mount',
+        });
+      }
+      if (!hasWebhookSecret) {
+        checks.push({
+          name: 'STRIPE_REEVE_WEBHOOK_SECRET',
+          status: 'fail',
+          detail: 'unset; webhooks will reject every event',
+        });
+      }
+      // Test-mode prefix checks for whichever keys are present.
+      if (env.STRIPE_REEVE_SECRET_KEY) {
+        const looksTest = env.STRIPE_REEVE_SECRET_KEY.startsWith('sk_test_');
+        checks.push(
+          looksTest
+            ? {
+                name: 'STRIPE_REEVE_SECRET_KEY mode',
+                status: 'fail',
+                detail: 'looks like a test_ key in a prod deploy',
+              }
+            : {
+                name: 'STRIPE_REEVE_SECRET_KEY mode',
+                status: 'pass',
+                detail: 'live mode (sk_live_ prefix)',
+              },
+        );
+      }
+      if (env.STRIPE_REEVE_RESTRICTED_KEY) {
+        const looksTest = env.STRIPE_REEVE_RESTRICTED_KEY.startsWith('rk_test_');
+        checks.push(
+          looksTest
+            ? {
+                name: 'STRIPE_REEVE_RESTRICTED_KEY mode',
+                status: 'fail',
+                detail: 'looks like a test_ key in a prod deploy',
+              }
+            : {
+                name: 'STRIPE_REEVE_RESTRICTED_KEY mode',
+                status: 'pass',
+                detail: 'live mode (rk_live_ prefix)',
+              },
+        );
+      }
+      if (env.STRIPE_REEVE_PUBLISHABLE_KEY) {
+        const looksTest = env.STRIPE_REEVE_PUBLISHABLE_KEY.startsWith('pk_test_');
+        checks.push(
+          looksTest
+            ? {
+                name: 'STRIPE_REEVE_PUBLISHABLE_KEY mode',
+                status: 'fail',
+                detail: 'looks like a test_ key in a prod deploy',
+              }
+            : { name: 'STRIPE_REEVE_PUBLISHABLE_KEY mode', status: 'pass' },
+        );
+      }
+      if (hasApiKey && hasWebhookSecret) {
+        checks.push({ name: 'STRIPE_REEVE_WEBHOOK_SECRET', status: 'pass' });
+      }
+    }
   }
 
   // 5. QBO_ENV — fine to be 'sandbox' in prod (Intuit production

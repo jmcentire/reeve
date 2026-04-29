@@ -10,10 +10,18 @@
 # script (#37) refuses to boot prod with sandbox-shaped settings.
 #
 # Health checks:
-#   /health/live   — liveness probe; restart on persistent failure
-#   /health/ready  — readiness probe; route traffic away while DB is
-#                     unreachable but DON'T restart (the runtime is fine,
-#                     the dependency isn't)
+#   /health/ready  — wired below as [[http_service.checks]]; Fly Proxy
+#                     uses it to route traffic away when the DB is
+#                     unreachable. Does NOT trigger machine restart —
+#                     `[[http_service.checks]]` only affects routing.
+#   /health/live   — defined in src/web/server.ts as a static no-I/O
+#                     200, but NOT wired here. Liveness recovery for v0
+#                     is the BetterStack external monitor on
+#                     /health/ready (launch-checklist.md Phase A) +
+#                     manual `fly machines restart` on a P1 page. If a
+#                     hung Node process needs auto-restart in v1, add
+#                     a top-level [[checks]] block hitting /health/live
+#                     with on_check_failure.
 
 app = 'reeve'
 primary_region = 'sjc'

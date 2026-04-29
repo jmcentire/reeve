@@ -86,8 +86,8 @@ Resend requires SPF + DKIM + DMARC on `reeve.tools` for outbound email to land. 
   - Provision one number (~$5).
   - Create a Messaging Profile pointed at `https://app.reeve.tools/webhooks/telnyx/<tenantId>/sms` (per-tenant URL is templated by `provision-tenant.ts`).
   - Create a Voice API config pointed at `https://app.reeve.tools/webhooks/telnyx/<tenantId>/voice`.
-  - Download the Ed25519 public key (PEM format). Set `TELNYX_PUBLIC_SIGNING_KEY_PEM` Fly secret.
-  - Generate API key. Set `TELNYX_API_KEY` Fly secret.
+  - Download the Ed25519 public key (PEM format). Set `TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM` Fly secret.
+  - Generate API key. Set `TELNYX_REEVE_API_KEY` Fly secret.
 - [ ] **Stripe Connect**:
   - Register as a Connect platform (the platform account is yours; per-tenant accounts are operators').
   - Turn on live mode for the platform — this gates on Stripe verifying business info on you.

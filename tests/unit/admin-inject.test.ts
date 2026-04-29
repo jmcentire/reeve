@@ -52,6 +52,21 @@ describe('adminInjectRoutes auth gate', () => {
     expect(res.status).toBe(401);
   });
 
+  it('rejects (not 500) when the inbound auth has matching code-unit length but mismatched UTF-8 byte length', async () => {
+    // Regression for a constantTimeStringEq bug: comparing
+    // String.length (UTF-16 code units) before timingSafeEqual would
+    // let a 32-char non-ASCII bearer pass the length pre-check, then
+    // throw inside timingSafeEqual (RangeError on unequal byte
+    // length) and surface as a 500 from app.onError — info
+    // disclosure + Sentry-event-budget DoS. Must return 401.
+    const wrong = 'é'.repeat(32); // 32 chars, 64 UTF-8 bytes
+    const app = mountRoutes();
+    const res = await app.request('/admin/inject/status', {
+      headers: authHeader(wrong),
+    });
+    expect(res.status).toBe(401);
+  });
+
   it('accepts requests with the matching token', async () => {
     const app = mountRoutes();
     const res = await app.request('/admin/inject/status', {

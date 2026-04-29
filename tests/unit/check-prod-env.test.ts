@@ -120,6 +120,39 @@ describe('runChecks', () => {
     expect(checks.find((c) => c.name === 'NODE_ENV')?.status).toBe('pass');
   });
 
+  it('warns (not fails) when Stripe is entirely unset in prod (pre-approval)', () => {
+    const env = { ...minimalProdEnv };
+    (env as Record<string, string | undefined>).STRIPE_REEVE_SECRET_KEY = undefined;
+    (env as Record<string, string | undefined>).STRIPE_REEVE_PUBLISHABLE_KEY = undefined;
+    (env as Record<string, string | undefined>).STRIPE_REEVE_WEBHOOK_SECRET = undefined;
+    const checks = runChecks(env as NodeJS.ProcessEnv);
+    expect(checks.find((c) => c.name === 'Stripe Connect')?.status).toBe('warn');
+  });
+
+  it('fails when only the webhook secret is set (silent payment route no-op)', () => {
+    // The asymmetric foot-gun: webhook secret without API key passed
+    // the old validator but server.ts then refused to mount stripeRoutes.
+    const env = { ...minimalProdEnv };
+    (env as Record<string, string | undefined>).STRIPE_REEVE_SECRET_KEY = undefined;
+    (env as Record<string, string | undefined>).STRIPE_REEVE_PUBLISHABLE_KEY = undefined;
+    const checks = runChecks(env as NodeJS.ProcessEnv);
+    expect(
+      checks.find((c) => c.name === 'STRIPE_REEVE_SECRET_KEY (or RESTRICTED_KEY)')?.status,
+    ).toBe('fail');
+  });
+
+  it('accepts STRIPE_REEVE_RESTRICTED_KEY as the API key', () => {
+    const env = { ...minimalProdEnv };
+    (env as Record<string, string | undefined>).STRIPE_REEVE_SECRET_KEY = undefined;
+    (env as Record<string, string | undefined>).STRIPE_REEVE_RESTRICTED_KEY =
+      'rk_live_xxxxxxxxxxxxx';
+    const checks = runChecks(env as NodeJS.ProcessEnv);
+    expect(
+      checks.find((c) => c.name === 'STRIPE_REEVE_SECRET_KEY (or RESTRICTED_KEY)'),
+    ).toBeUndefined();
+    expect(checks.find((c) => c.name === 'STRIPE_REEVE_RESTRICTED_KEY mode')?.status).toBe('pass');
+  });
+
   it('fails on missing R2 credentials in prod', () => {
     const env = { ...minimalProdEnv };
     (env as Record<string, string | undefined>).R2_BUCKET = undefined;

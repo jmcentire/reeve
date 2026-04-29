@@ -29,7 +29,7 @@
 import * as Sentry from '@sentry/node';
 import type { Env } from '../config/env.js';
 import { logger } from './logger.js';
-import { scrubObject } from './pii-scrub.js';
+import { redactPiiInString, scrubObject } from './pii-scrub.js';
 
 let initialized = false;
 
@@ -89,12 +89,21 @@ function scrubEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
     }
   }
 
-  // Stack frames from synthesized exceptions can include `vars` (a map
-  // of local variables and their values). includeLocalVariables is off
-  // above, but defense-in-depth: scrub anyway in case an integration
-  // (e.g., contextLines) attaches vars through a path we missed.
+  // Exception payloads. The rendered Error.message ships in
+  // exception.values[].value verbatim — and it often embeds PII:
+  // Postgres unique-constraint errors include `Key (email)=(...)`,
+  // PolicyViolationError encodes payload values, etc. Run a
+  // string-level redactor over .value; key-name scrubbing can't
+  // reach inside a free-text string.
+  //
+  // Stack frame vars are also scrubbed defensively — includeLocal-
+  // Variables is off, but an integration (e.g., contextLines) may
+  // attach vars through a path we missed.
   if (event.exception?.values) {
     for (const ex of event.exception.values) {
+      if (typeof ex.value === 'string') {
+        ex.value = redactPiiInString(ex.value);
+      }
       if (ex.stacktrace?.frames) {
         for (const frame of ex.stacktrace.frames) {
           if (frame.vars) frame.vars = scrubObject(frame.vars) as typeof frame.vars;
@@ -103,22 +112,38 @@ function scrubEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
     }
   }
 
+  // Breadcrumbs are dropped at the beforeBreadcrumb hook; the array
+  // here would be empty. Belt-and-braces: if anything snuck through,
+  // strip data and message.
+  // Sentry.Breadcrumb declares data/message as exact-optional, so
+  // strict TS rejects `b.data = undefined`. Cast to a loose record
+  // to clear the fields without delete (Biome dislikes delete) and
+  // without violating the original strict types externally.
   if (event.breadcrumbs) {
     for (const b of event.breadcrumbs) {
-      if (b.data) b.data = scrubObject(b.data) as typeof b.data;
+      const loose = b as Record<string, unknown>;
+      loose.data = undefined;
+      loose.message = undefined;
     }
   }
 
   return event;
 }
 
-// Breadcrumbs are best-effort context. Drop the data field entirely
-// when present — breadcrumb categories like 'http' attach raw URLs
-// (which can include customer-id query strings), and 'console'
-// breadcrumbs include the logged message verbatim.
+// Breadcrumbs are best-effort context with too many leaky carriers
+// (httpIntegration ships raw URLs in `data.url` — including R2
+// presigned URLs and OAuth callback URLs with codes/state;
+// consoleIntegration puts logged messages verbatim in `message`;
+// XHR fetch breadcrumbs include request bodies). The redaction
+// surface is unbounded, so we drop the leaky fields entirely. The
+// breadcrumb's category and timestamp still tell us what kind of
+// thing happened, just not its contents.
 function scrubBreadcrumb(breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb | null {
-  if (breadcrumb.data) {
-    breadcrumb.data = scrubObject(breadcrumb.data) as typeof breadcrumb.data;
-  }
+  // Cast to a loose record to clear data/message without delete
+  // (Biome's noDelete) or assigning undefined to exact-optional fields
+  // (TS exactOptionalPropertyTypes).
+  const loose = breadcrumb as Record<string, unknown>;
+  loose.data = undefined;
+  loose.message = undefined;
   return breadcrumb;
 }

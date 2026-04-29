@@ -40,3 +40,22 @@ export function scrubObject(value: unknown, seen: WeakSet<object> = new WeakSet(
   }
   return out;
 }
+
+// String-level redactor for free-text fields where key-name scrubbing
+// can't reach. Used on Sentry's exception.values[].value (the rendered
+// Error.message), which embeds Postgres-server text like
+// `Key (email)=(jane@example.org) already exists` and synthetic
+// PolicyViolationError messages.
+//
+// Patterns:
+//   - email addresses (RFC-loose; matches anything with @ and a TLD)
+//   - E.164 phone numbers (+ followed by 7-15 digits)
+//
+// Deliberately conservative: we'd rather miss a marginal pattern than
+// mangle an error message that doesn't contain PII.
+const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const E164_RE = /\+\d{7,15}\b/g;
+
+export function redactPiiInString(input: string): string {
+  return input.replace(EMAIL_RE, REDACTED).replace(E164_RE, REDACTED);
+}

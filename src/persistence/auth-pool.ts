@@ -22,10 +22,14 @@ let authPool: pg.Pool | undefined;
 
 function defaultAuthConnectionString(): string {
   if (process.env.AUTH_DATABASE_URL) return process.env.AUTH_DATABASE_URL;
+  // Fail-closed: only the explicit allowlist ('development', 'test')
+  // gets the Mac-superuser fallback. Unset/unrecognized NODE_ENV throws
+  // so a misconfigured Fly deploy can't silently land on `root@host`
+  // and 503 every health probe.
   const nodeEnv = process.env.NODE_ENV;
-  if (nodeEnv && nodeEnv !== 'development' && nodeEnv !== 'test') {
+  if (nodeEnv !== 'development' && nodeEnv !== 'test') {
     throw new Error(
-      `AUTH_DATABASE_URL is required when NODE_ENV=${nodeEnv}. The Mac-superuser fallback is dev-only.`,
+      `AUTH_DATABASE_URL is required when NODE_ENV=${nodeEnv ?? 'unset'}. The Mac-superuser fallback is dev-only.`,
     );
   }
   // Dev/test only: derive a superuser connection from DATABASE_URL by

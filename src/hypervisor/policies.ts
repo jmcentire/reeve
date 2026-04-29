@@ -131,7 +131,10 @@ function refundMaxAmountRule(
   if (!enabled) return null;
   if (input.actionType !== 'issue_refund') return null;
   const cap = readNumber(policy.value.amountCents);
-  if (cap === null || cap <= 0) return null;
+  // amountCents=0 is a meaningful threshold ('block all positive refunds'),
+  // not a no-op. Only skip on null/negative; let the rule body run for
+  // cap=0 so any positive refund is rejected.
+  if (cap === null || cap < 0) return null;
   const amount = readNumber(input.payload.amountCents);
   if (amount === null) return null;
   if (amount > cap) {

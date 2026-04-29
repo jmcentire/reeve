@@ -9,6 +9,11 @@
 # (test_ Stripe keys, sandbox QBO, sandbox Telnyx, lower Sentry
 # tracing). The env-validator script lets sandbox-shaped settings
 # through when NODE_ENV=staging.
+#
+# Health checks: /health/ready is wired as [[http_service.checks]]
+# (Proxy-level, routing only — does not restart). /health/live is
+# defined but not probed; staging is for rehearsal, not customer
+# traffic, so liveness auto-restart is not in scope.
 
 app = 'reeve-staging'
 primary_region = 'sjc'

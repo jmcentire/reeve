@@ -103,11 +103,15 @@ function isInjectKind(value: string | undefined): value is InjectKind {
 }
 
 function constantTimeStringEq(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  // Buffers must be equal-length for timingSafeEqual; the length check
-  // above guards against that. Buffer.from is safe on the auth header
-  // because Hono normalizes header values to ASCII strings.
-  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  // crypto.timingSafeEqual requires equal *byte* lengths (RangeError
+  // otherwise). Comparing string .length first is wrong because
+  // String.length counts UTF-16 code units; UTF-8 encoding can
+  // expand non-ASCII into multi-byte sequences. Encode to Buffer
+  // first, then byte-length-check.
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ab.length !== bb.length) return false;
+  return timingSafeEqual(ab, bb);
 }
 
 // Update the cumulative-seconds window for a kind and return whether

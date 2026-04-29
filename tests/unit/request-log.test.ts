@@ -5,7 +5,8 @@
 // generates a fresh UUID.
 
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { logger } from '../../src/observability/logger.js';
 import { requestLogMiddleware } from '../../src/web/middleware/request-log.js';
 
 function buildHarness(): Hono {
@@ -43,6 +44,25 @@ describe('requestLogMiddleware', () => {
     // onError ran and produced a response; the correlation id should
     // be on it because the middleware set it before next().
     expect(res.headers.get('x-correlation-id')).toBeTruthy();
+  });
+
+  it('logs thrown handler with status=500 (finally runs before onError)', async () => {
+    const app = buildHarness();
+    // Capture the structured fields the middleware emits at the
+    // 'request' line. finally reads c.res.status BEFORE app.onError
+    // sets the 500 response, so without the override the logged
+    // status would be the default 200 — which silently undercounts
+    // 5xx in dashboards filtering on the status field.
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation((() => {}) as never);
+    try {
+      await app.request('/boom');
+      const requestLine = errorSpy.mock.calls.find((call) => call[1] === 'request');
+      expect(requestLine).toBeDefined();
+      const fields = requestLine?.[0] as Record<string, unknown>;
+      expect(fields.status).toBe(500);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('does not echo back an empty inbound id (treats it as absent)', async () => {

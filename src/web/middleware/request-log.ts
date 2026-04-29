@@ -67,7 +67,11 @@ export async function requestLogMiddleware(c: Context, next: Next): Promise<void
     throw err;
   } finally {
     const latencyMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
-    const status = c.res.status;
+    // When the handler threw, finally runs BEFORE Hono's app.onError
+    // produces the 500 response — so c.res.status is still the default
+    // 200. Override to 500 in the errored case so dashboards filtering
+    // on status>=500 see the failure.
+    const status = errored ? 500 : c.res.status;
     const tenantId = resolveTenantId(c);
     const fields: Record<string, unknown> = {
       correlation_id: correlationId,

@@ -5,7 +5,7 @@
 // header keys.
 
 import { describe, expect, it } from 'vitest';
-import { scrubObject } from '../../src/observability/pii-scrub.js';
+import { redactPiiInString, scrubObject } from '../../src/observability/pii-scrub.js';
 
 describe('sentry PII scrub', () => {
   it('redacts top-level PII keys', () => {
@@ -125,5 +125,38 @@ describe('sentry PII scrub', () => {
     };
     err.cause = err;
     expect(() => scrubObject(err)).not.toThrow();
+  });
+});
+
+describe('redactPiiInString', () => {
+  it('redacts email addresses embedded in free text', () => {
+    // The Postgres unique-constraint message that motivated the
+    // string-level redactor.
+    const msg =
+      'duplicate key value violates unique constraint "operators_email_key" DETAIL: Key (email)=(jane@example.org) already exists.';
+    const out = redactPiiInString(msg);
+    expect(out).not.toContain('jane@example.org');
+    expect(out).toContain('[REDACTED]');
+  });
+
+  it('redacts E.164 phone numbers embedded in free text', () => {
+    const msg = 'failed to deliver SMS to +15555550100 — vendor returned 500';
+    const out = redactPiiInString(msg);
+    expect(out).not.toContain('+15555550100');
+    expect(out).toContain('[REDACTED]');
+  });
+
+  it('preserves messages that contain no PII patterns', () => {
+    const msg = 'policy denied at ship time — refund_max_amount';
+    expect(redactPiiInString(msg)).toBe(msg);
+  });
+
+  it('redacts multiple occurrences', () => {
+    const msg = 'merge conflict between alice@example.com and bob@example.com';
+    const out = redactPiiInString(msg);
+    expect(out).not.toContain('alice@example.com');
+    expect(out).not.toContain('bob@example.com');
+    // Two REDACTED tokens.
+    expect(out.match(/\[REDACTED\]/g)).toHaveLength(2);
   });
 });

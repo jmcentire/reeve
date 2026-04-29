@@ -64,12 +64,26 @@ export const PII_FIELD_NAMES_SET: ReadonlySet<string> = new Set(
   PII_FIELD_NAMES.map((k) => k.toLowerCase()),
 );
 
-// Glob-prefixed paths for pino's redact config. Pino matches paths
-// like `*.email` against any field named `email` at any nesting depth.
+// Pino redact paths. fast-redact's `*` is a SINGLE-segment wildcard,
+// so `*.email` matches `<topKey>.email` (depth 2 from log root) and
+// nothing else. Top-level fields (`{email}`) and depth-3+ paths
+// (`req.body.email`, `webhook.event.data.phone`) need explicit entries.
+// We enumerate the depth tiers up to 4 levels — beyond that, structured
+// logging is rare in practice; if you find yourself logging deeper,
+// flatten the payload before logging or extend the tiers here.
+//
 // Plus the explicit request-header paths that pino's wildcard doesn't
-// reach (request headers are typically nested under req.headers).
+// reach (request headers are nested under req.headers; this catches
+// any third-party middleware that attaches headers as req.headers.X).
 export const PINO_REDACT_PATHS: readonly string[] = [
   'req.headers.authorization',
   'req.headers.cookie',
+  // Bare top-level: `{email: 'x'}`
+  ...PII_FIELD_NAMES,
+  // Depth 2: `{user: {email: 'x'}}`
   ...PII_FIELD_NAMES.map((name) => `*.${name}`),
+  // Depth 3: `{req: {body: {email: 'x'}}}`
+  ...PII_FIELD_NAMES.map((name) => `*.*.${name}`),
+  // Depth 4: `{outer: {req: {body: {email}}}}`
+  ...PII_FIELD_NAMES.map((name) => `*.*.*.${name}`),
 ];

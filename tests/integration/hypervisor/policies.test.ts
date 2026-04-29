@@ -305,6 +305,28 @@ describe('decideWithPolicies', () => {
       // refund_max_amount does not apply; pricing_min_amount is not set.
       expect(result.decision.kind).toBe('ship');
     });
+
+    it('rejects every positive refund when cap is zero', async () => {
+      const tenant = await createTestTenant();
+      // amountCents=0 is a meaningful 'block all positive refunds'
+      // threshold, not a no-op. Regression guard for the asymmetry with
+      // pricing_min_amount where floor=0 IS a no-op.
+      await applyTenantPolicy(tenant.id, {
+        key: 'refund_max_amount',
+        value: { enabled: true, amountCents: 0 },
+      });
+      const result = await decideWithPolicies({
+        tenantId: tenant.id,
+        actionType: 'issue_refund',
+        reviewClass: 'sensitive',
+        confidence: 1,
+        phase: 3,
+        payload: { amountCents: 1, customerId: 'c1' },
+        signetPreflight: { allowed: true },
+      });
+      expect(result.decision.kind).toBe('reject');
+      expect(result.decision.reason).toContain('refund_max_amount');
+    });
   });
 
   it('reports multiple violations when the action breaks more than one policy', async () => {
