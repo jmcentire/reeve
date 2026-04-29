@@ -8,11 +8,30 @@ Work this list roughly top-to-bottom; long-lead items (Stripe Connect, Google OA
 
 - Fly app `reeve` exists under `personal` org (j.andrew.mcentire@gmail.com).
 - Fly app `reeve-staging` exists under `personal` org.
-- Fly TLS certs requested: `app.reeve.tools` (cert id `eml9yl1`) and `staging.reeve.tools` (cert id `ono0ro9`). Awaiting DNS validation.
-- Neon project `lucky-breeze-92808941` created in `aws-us-west-2` (closest to Fly `sjc`). Default branch `main` + branch `staging`. Free tier.
-- Eight Fly secrets staged on each app (not yet active — take effect on first deploy):
-  `ANTHROPIC_API_KEY`, `BETTERSTACK_REEVE_API_KEY`, `CF_REEVE_ACCOUNT_ID`, `CF_REEVE_API_TOKEN`, `NEON_API_KEY`, `RESEND_REEVE_API_KEY`, `SENTRY_REEVE_DSN`, `SIGNET_STUB_ENCRYPTION_KEY` (different random values per app).
-- Sentry project exists; DSN captured.
+- Fly TLS certs requested: `app.reeve.tools` (cert id `eml9yl1`) and `staging.reeve.tools` (cert id `ono0ro9`). DNS records added; certs validating.
+- Neon project `lucky-breeze-92808941` in `aws-us-west-2`; branches `main` (production) + `staging`. All 31 migrations applied to both branches.
+- `reeve` (NOBYPASSRLS) and `reeve_auth` (BYPASSRLS) roles created on both branches via `ops/scripts/setup-neon-roles.ts`. Connection URIs staged into Fly secrets `DATABASE_URL` and `AUTH_DATABASE_URL`. RLS verified working: `reeve` without tenant context fails with the expected "tenant context required" error; `reeve_auth` bypasses cleanly.
+- R2 buckets `reeve-recordings-prod` and `reeve-recordings-staging` created in the `Admin@reeve.tools` Cloudflare account.
+- Ten Fly secrets staged on each app (not yet active — take effect on first deploy):
+  `ANTHROPIC_API_KEY`, `AUTH_DATABASE_URL`, `BETTERSTACK_REEVE_API_KEY`, `CF_REEVE_ACCOUNT_ID`, `CF_REEVE_API_TOKEN`, `DATABASE_URL`, `NEON_API_KEY`, `RESEND_REEVE_API_KEY`, `SENTRY_REEVE_DSN`, `SIGNET_STUB_ENCRYPTION_KEY` (different random values per app).
+- Sentry project exists; DSN plumbed.
+
+## Outstanding before first staging deploy
+
+1. **R2 access keys** (dashboard, ~2 min): the buckets exist but Cloudflare doesn't expose S3-credential creation via API. Go to **Cloudflare Dashboard → R2 → Manage R2 API Tokens → Create API Token**, scope to one bucket each:
+   - `reeve-r2-staging` → bucket `reeve-recordings-staging`, Object Read & Write, no TTL
+   - `reeve-r2-prod` → bucket `reeve-recordings-prod`, Object Read & Write, no TTL
+   Copy access key ID + secret access key from each. Then either share with me to set Fly secrets, or run yourself:
+   ```sh
+   fly secrets set --app reeve-staging --stage \
+     R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... \
+     R2_BUCKET=reeve-recordings-staging \
+     R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+   # (your account id is in CF_REEVE_ACCOUNT_ID; same shape for the prod app)
+   ```
+2. **Fly billing card** — confirm verified (you said done; verify with `fly billing show`).
+3. **First staging deploy**: `make deploy-staging`. This is the smoke test for everything above. Watch for clean boot + a 200 from `https://staging.reeve.tools/health/ready`.
+4. **Then production**: `make deploy-prod CONFIRM=yes` once staging is healthy.
 
 ## DNS records to add (to whichever DNS UI controls reeve.tools)
 
