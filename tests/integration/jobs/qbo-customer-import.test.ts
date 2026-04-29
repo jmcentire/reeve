@@ -50,6 +50,9 @@ class StaticImporter implements QBOImporter {
       hasMore: page.nextCursor !== null,
     };
   }
+  async fetchInvoices(): Promise<never> {
+    throw new Error('not used in customer-import tests');
+  }
 }
 
 function pageForCursor(
@@ -206,6 +209,9 @@ describe('importQBOCustomers', () => {
     const tenant = await createTestTenant();
     let count = 0;
     const importer: QBOImporter = {
+      fetchInvoices: async () => {
+        throw new Error('not used in this test');
+      },
       fetchCustomers: async () => {
         count += 1;
         if (count > 1) return { customers: [], nextCursor: null, hasMore: false };
