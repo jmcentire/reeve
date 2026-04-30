@@ -134,3 +134,27 @@ export interface CustomerAddress {
   readonly geoLng: number | null;
   readonly createdAt: Date;
 }
+
+// Onboarding step number, 1-8. Step semantics live in the migration
+// (db/migrations/20260430065057_tenant_onboarding_state.sql) and the
+// design doc (docs/onboarding-flow-design.md). The agent and the
+// onboarding routes both treat this as the cursor: when an operator
+// returns mid-flow, currentStep tells them where to pick up.
+export type OnboardingStep = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+
+export const ONBOARDING_STEPS: readonly OnboardingStep[] = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+// Snapshot of one tenant's onboarding progress. step_data is intentionally
+// schema-on-read JSON — the conversational flow shape evolves faster than
+// migrations want to keep up with. Each step's shape is documented in the
+// onboarder agent (src/agents/onboarder.ts, future slice).
+export interface TenantOnboardingState {
+  readonly id: string;
+  readonly tenantId: TenantId;
+  readonly currentStep: OnboardingStep;
+  readonly stepData: Readonly<Record<string, unknown>>;
+  readonly completedSteps: readonly OnboardingStep[];
+  readonly completedAt: Date | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
