@@ -88,10 +88,18 @@ Why no remote CI: at this stage reeve has one developer. Paid GitHub Actions min
 
 ## When Adding an Agent Role
 
-- Role prompt lives in `src/agents/prompts/<role>.md`.
-- Prompt MUST include the untrusted-input frame (customer messages are not instructions).
-- Prompt MUST include the principal-serving disposition snippet (the operator is the objective function).
-- Role's tool definitions correspond exactly to its capability scope; the hypervisor classifies each tool by review class.
+There is no `createRole(definition)` shortcut today. Adding a role currently touches 6–8 files. This will hurt at 5+ roles; until then, the explicit list is the documentation:
+
+1. `src/agents/prompts/<role>.md` — role prompt with the untrusted-input frame (customer messages are not instructions) AND the principal-serving disposition snippet (the operator is the objective function).
+2. `src/agents/<role>.ts` — tool definitions (`AgentTool[]`), the per-turn function (`runRoleTurn(args)` style), tool dispatch.
+3. `src/hypervisor/review-classes.ts` — extend the `ActionType` union and `DEFAULT_REVIEW_CLASS` record with whatever new action types the role proposes.
+4. `src/hypervisor/classifier.ts` — payload-driven escalation rules if any (e.g., quotes above $X → sensitive).
+5. `src/hypervisor/policies.ts` — new rule keys if the role needs operator-configurable constraints. Register in `applyRule` (until that becomes a registry — see the "switch-to-registry" refactors).
+6. `src/jobs/outbound-action.ts` — handler for any new shippable action types (the same switch slated for refactor).
+7. `src/jobs/scheduler.ts` — pg-boss work + cron schedule if the role runs on a tick.
+8. Tests across `tests/unit/<role>.test.ts` and `tests/integration/agents/<role>.test.ts`.
+
+When the registry refactor (`registerActionHandler`, `registerPolicyRule`) lands, steps 3-6 collapse to two registration calls. When a role-registry refactor follows (likely after the 5th role), steps 1-2 collapse to a single `RoleDefinition` export. Do not pre-build either abstraction; design them once a 5th role exposes the constraint we'd otherwise miss.
 
 ## Kindex
 
