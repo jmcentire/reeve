@@ -80,7 +80,9 @@ describe('signup → verify → authenticated → logout end-to-end', () => {
       headers: { Cookie: `${cookie.name}=${cookie.value}` },
     });
     expect(homeRes.status).toBe(302);
-    expect(homeRes.headers.get('Location')).toBe('/operator/review-queue');
+    // Fresh signup hasn't completed onboarding yet → land in onboarding.
+    // (Once onboarding completes, '/' redirects to /operator/review-queue.)
+    expect(homeRes.headers.get('Location')).toBe('/onboarding');
 
     const homeUnauthRes = await app.request('/');
     expect(homeUnauthRes.status).toBe(302);

@@ -16,6 +16,7 @@ import { DefaultGreetingProvider, type VoicemailGreetingProvider } from '../jobs
 import { logger } from '../observability/logger.js';
 import { captureException, initSentry } from '../observability/sentry.js';
 import { getAuthPool } from '../persistence/auth-pool.js';
+import { getOnboardingState } from '../persistence/tenant-onboarding.js';
 import { getTenantById } from '../persistence/tenants.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
@@ -240,9 +241,14 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', operatorChatRoutes({ transport: agentTransport }));
   app.route('/', onboardingRoutes({ transport: agentTransport }));
 
-  app.get('/', (c) => {
+  app.get('/', async (c) => {
     const auth = c.get('auth');
     if (!auth) return c.redirect('/login');
+    // Send operators with incomplete onboarding to /onboarding; everyone
+    // else goes to the review queue. Onboarding state is created lazily,
+    // so first-time signups (no row yet) also route to onboarding.
+    const state = await getOnboardingState(auth.tenantId);
+    if (!state || !state.completedAt) return c.redirect('/onboarding');
     return c.redirect('/operator/review-queue');
   });
 
