@@ -115,9 +115,13 @@ const OnboardingPage: FC<{
     <body class="bg-stone-50 text-stone-900 antialiased">
       <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
         <header>
-          <h1 class="text-2xl font-semibold">Welcome to Reeve</h1>
+          <h1 class="text-2xl font-semibold">
+            {turns.length === 0 ? 'Welcome to Reeve' : 'Welcome back'}
+          </h1>
           <p class="mt-1 text-sm text-stone-600">
-            Setup chat for {operatorName}. About 20 minutes start to finish.
+            {turns.length === 0
+              ? `Setup chat for ${operatorName}. About 20 minutes start to finish.`
+              : `Picking up where you left off — step ${state.currentStep} of 8.`}
           </p>
         </header>
 

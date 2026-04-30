@@ -175,6 +175,106 @@ describe('runOnboarderTurn — step 2 (record_services)', () => {
     expect(view?.nextStep).toBe(3);
   });
 
+  it('captures the detected vertical alongside services', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme HVAC', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme HVAC',
+    });
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'AC tune-ups, furnace installs, refrigerant work',
+          services: [
+            { name: 'ac_tuneup', description: 'AC tune-up.' },
+            { name: 'furnace_install', description: 'Furnace installation.' },
+          ],
+          vertical: 'hvac',
+          summary: 'HVAC — AC, furnace, refrigerant work. Match?',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'AC tune-ups, furnace installs',
+    });
+    const step2 = result.state.stepData['2'] as { vertical: string; services: unknown[] };
+    expect(step2.vertical).toBe('hvac');
+    expect(step2.services).toHaveLength(2);
+  });
+
+  it('normalizes a messy vertical label into snake_case', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'dog grooming and pet boarding',
+          services: [{ name: 'grooming', description: 'Dog grooming.' }],
+          vertical: 'Pet Grooming & Boarding',
+          summary: 'OK.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'grooming',
+    });
+    const step2 = result.state.stepData['2'] as { vertical: string };
+    expect(step2.vertical).toBe('pet_grooming_boarding');
+  });
+
+  it('falls back to general_services when vertical is missing', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'we do a bit of everything',
+          services: [{ name: 'misc', description: 'Various.' }],
+          // vertical omitted entirely
+          summary: 'OK.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'a bit of everything',
+    });
+    const step2 = result.state.stepData['2'] as { vertical: string };
+    expect(step2.vertical).toBe('general_services');
+  });
+
   it('idempotent re-record overwrites step_data without advancing again', async () => {
     const tenant = await createTestTenant();
     const op = await createOperator(tenant.id, {

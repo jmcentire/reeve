@@ -83,7 +83,7 @@ const RECORD_WEB_PRESENCE_TOOL: AgentTool = {
 const RECORD_SERVICES_TOOL: AgentTool = {
   name: 'record_services',
   description:
-    'Step 2 of onboarding. Records the services list under the onboarding state and advances the cursor to step 3. Call when the operator has answered "what kinds of services do you offer?". The structured list is your extraction from their messy text; rawText preserves the original for audit.',
+    'Step 2 of onboarding. Records the services list AND the detected vertical under the onboarding state, then advances to step 3. Call when the operator has answered "what kinds of services do you offer?". Detect the vertical from their answer (plumbing, hvac, electrical, grooming, landscaping, cleaning, mobile_mechanic, locksmith, handyman, roofing, painting, etc.) — pick the most specific snake_case label that fits. If they do something unusual or multi-vertical, use a custom label or "general_services". Vertical drives later prompt fragments and the rehearsal scenario in step 8.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -113,13 +113,18 @@ const RECORD_SERVICES_TOOL: AgentTool = {
         description:
           'Structured extraction of the services list. Three to ten entries is typical; do not over-split.',
       },
+      vertical: {
+        type: 'string',
+        description:
+          'snake_case identifier for the operator\'s industry. Common values: plumbing, hvac, electrical, grooming, landscaping, cleaning, mobile_mechanic, locksmith, handyman, roofing, painting, pest_control, general_services. Use a custom label for a niche vertical; use "general_services" only when truly unclear.',
+      },
       summary: {
         type: 'string',
         description:
-          'One short sentence the operator sees in chat. Reflect back what you understood and offer a chance to correct. Example: "So I\'m hearing residential plumbing, drain work, water heaters, occasional emergencies. Does that match?"',
+          'One short sentence the operator sees in chat. Reflect back what you understood (services AND vertical) and offer a chance to correct. Example: "So I\'m hearing residential plumbing, drain work, water heaters, occasional emergencies. Does that match?"',
       },
     },
-    required: ['rawText', 'services', 'summary'],
+    required: ['rawText', 'services', 'vertical', 'summary'],
   },
 };
 
@@ -190,8 +195,15 @@ export async function runOnboarderTurn(
   });
 
   const state = await ensureOnboardingState(args.tenantId);
+  // Surface the detected vertical (captured in step 2) to later steps
+  // so the rehearsal in step 8 can pick a vertical-appropriate
+  // customer message and the questions in step 3+ can specialize.
+  const vertical = readVertical(state);
   const prompt = (await loadOnboarderPrompt()).concat(
     `\n\n## Current step\n\nYou are at step ${state.currentStep} of 8. Steps 1-3 wire to dedicated tools; steps 4-7 are not yet wired (call complete_onboarding to fast-forward through them after a brief rehearsal); step 8 is the terminal commitment.\n`,
+    vertical
+      ? `\n\n## Detected vertical\n\nThis tenant's vertical is **${vertical}**. Use that to pick vertical-appropriate questions in step 3 (e.g., HVAC operators care about refrigerant license; groomers about boarding policy) and a vertical-appropriate customer message in the step-8 rehearsal.\n`
+      : '\n',
   );
 
   const recent = await listChatTurns(args.tenantId, args.operatorId, {
@@ -323,6 +335,7 @@ async function recordServices(
 ): Promise<DispatchedTool> {
   const rawText = readString(input.rawText);
   const services = readServices(input.services);
+  const vertical = normalizeVertical(input.vertical);
   const summary = readString(input.summary) ?? 'Services list saved.';
   if (!rawText || services.length === 0) {
     return {
@@ -333,9 +346,10 @@ async function recordServices(
     };
   }
   const next: OnboardingStep = 3;
+  const stepData: Record<string, unknown> = { rawText, services, vertical };
   const state = await recordStepCompletion(tenantId, {
     step: 2,
-    stepData: { rawText, services },
+    stepData,
     nextStep: next,
   });
   return {
@@ -344,10 +358,29 @@ async function recordServices(
       kind: 'onboarding_step_complete',
       step: 2,
       nextStep: next,
-      detail: { services },
+      detail: { services, vertical },
     },
     state,
   };
+}
+
+// Normalize the vertical label to a clean snake_case string. Defaults
+// to 'general_services' when the agent omitted or sent something
+// nonsensical — avoids storing empty strings in step_data.
+function normalizeVertical(value: unknown): string {
+  const raw = readString(value)?.trim().toLowerCase();
+  if (!raw) return 'general_services';
+  const cleaned = raw.replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  return cleaned.length > 0 ? cleaned : 'general_services';
+}
+
+// Pulls the vertical out of step_data['2'] if step 2 has run, otherwise
+// returns null. The agent uses this to specialize prompts in steps 3+.
+function readVertical(state: TenantOnboardingState): string | null {
+  const step2 = state.stepData['2'];
+  if (!step2 || typeof step2 !== 'object') return null;
+  const v = (step2 as Record<string, unknown>).vertical;
+  return typeof v === 'string' && v.length > 0 ? v : null;
 }
 
 async function recordWebPresence(
