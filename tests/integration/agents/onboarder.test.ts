@@ -919,6 +919,105 @@ describe('runOnboarderTurn — step 5 (provision_phone_number)', () => {
   });
 });
 
+describe('runOnboarderTurn — step 5 (port-in path)', () => {
+  async function advanceToStep5(label: string) {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: `${label}@example.com`,
+      displayName: 'Op',
+      status: 'active',
+    });
+    for (const turn of [
+      ['set_business_name', { name: 'Acme', summary: 'OK' }],
+      [
+        'record_services',
+        {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          vertical: 'plumbing',
+          summary: 'OK',
+        },
+      ],
+      [
+        'record_web_presence',
+        { websiteUrl: null, currentPhone: null, businessHours: 'M-F 8-5', summary: 'OK' },
+      ],
+      ['skip_inbox_calendar', { reason: 'no_workspace', summary: 'Skipping.' }],
+    ] as const) {
+      await runOnboarderTurn({
+        transport: new ScriptedTransport([toolUseResponse(turn[0], turn[1])]),
+        tenantId: tenant.id,
+        operatorId: op.id,
+        operatorMessage: 'next',
+      });
+    }
+    return { tenant, op };
+  }
+
+  it('records port-in request with E.164 number and carrier, advances to step 6', async () => {
+    const { tenant, op } = await advanceToStep5('portfull');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_port_in_request', {
+          currentNumber: '+15035550199',
+          currentCarrier: 'Verizon',
+          summary: '5–10 business days for the port.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'port my number please',
+    });
+    expect(result.state.currentStep).toBe(6);
+    expect(result.state.completedSteps).toContain(5);
+    const step5 = result.state.stepData['5'] as Record<string, unknown>;
+    expect(step5.portIn).toBe(true);
+    expect(step5.currentNumber).toBe('+15035550199');
+    expect(step5.currentCarrier).toBe('Verizon');
+    expect(step5.portStatus).toBe('pending_founder_action');
+  });
+
+  it('normalizes a 10-digit US number into +1XXXXXXXXXX', async () => {
+    const { tenant, op } = await advanceToStep5('portnorm');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_port_in_request', {
+          currentNumber: '503-555-0199',
+          currentCarrier: null,
+          summary: 'OK.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: '503-555-0199',
+    });
+    const step5 = result.state.stepData['5'] as Record<string, unknown>;
+    expect(step5.currentNumber).toBe('+15035550199');
+    expect(step5.currentCarrier).toBeUndefined();
+  });
+
+  it('refuses an unparseable phone number without advancing', async () => {
+    const { tenant, op } = await advanceToStep5('portbad');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_port_in_request', {
+          currentNumber: 'not a number',
+          currentCarrier: null,
+          summary: 'OK.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'lol',
+    });
+    expect(result.agentTurn.content).toMatch(/E.164/i);
+    // Step 4 was completed in advanceToStep5 (skip), so cursor is at 5;
+    // the failed port-in request leaves it where it was.
+    expect(result.state.currentStep).toBe(5);
+    expect(result.state.completedSteps).not.toContain(5);
+  });
+});
+
 describe('runOnboarderTurn — step 6 (Stripe Connect) and step 7 (QuickBooks)', () => {
   async function advanceToStep6(label: string) {
     const tenant = await createTestTenant();

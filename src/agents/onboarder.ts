@@ -5,7 +5,8 @@
 // 2. record_services — services + detected vertical
 // 3. record_web_presence — URL, phone, hours; fires pricing-bootstrap
 // 4. record_inbox_calendar_oauth | skip_inbox_calendar — Gmail+Calendar
-// 5. provision_phone_number — Telnyx number (or concierge)
+// 5. provision_phone_number | record_port_in_request — Telnyx number
+//    (provision new) or port-in (keep existing, founder-coordinated)
 // 6. record_stripe_connect | skip_stripe_connect — payment processor
 // 7. record_quickbooks | skip_quickbooks — accounting (optional)
 // 8. complete_onboarding — terminal commitment to Phase 1
@@ -254,6 +255,33 @@ const SKIP_QUICKBOOKS_TOOL: AgentTool = {
   },
 };
 
+const RECORD_PORT_IN_REQUEST_TOOL: AgentTool = {
+  name: 'record_port_in_request',
+  description:
+    "Step 5 alternative — port-in path. Some operators have a phone number that's been on their truck and business cards for years; abandoning it isn't an option. This tool records their port-in request (current number + carrier) so the founder can coordinate the multi-day cutover with Telnyx out-of-band. v0.5 doesn't drive the Telnyx port-in API directly — the founder calls Telnyx, monitors port status, and flips the tenant over once approved. Be honest in the summary about timing: ports take 5–10 business days, customers calling the number during that window may hit voicemail. Use this instead of provision_phone_number when the operator wants to keep their existing number.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      currentNumber: {
+        type: 'string',
+        description:
+          'The operator\'s existing business number in E.164 form (e.g. "+15035550199"). Convert from whatever shape the operator typed.',
+      },
+      currentCarrier: {
+        type: ['string', 'null'],
+        description:
+          "Which carrier the number is currently with — Verizon, AT&T, T-Mobile, Bandwidth, etc. Pass null if the operator doesn't know; the founder can look it up via Telnyx.",
+      },
+      summary: {
+        type: 'string',
+        description:
+          'One short sentence the operator sees in chat. Be honest about the multi-day timeline. Example: "Got it — I\'ll start the port for +1-503-555-0199. Takes 5–10 business days. I\'ll tell you when Telnyx confirms; meanwhile your existing carrier still rings."',
+      },
+    },
+    required: ['currentNumber', 'summary'],
+  },
+};
+
 const PROVISION_PHONE_NUMBER_TOOL: AgentTool = {
   name: 'provision_phone_number',
   description:
@@ -305,6 +333,7 @@ const ONBOARDER_TOOLS: readonly AgentTool[] = [
   RECORD_INBOX_CALENDAR_OAUTH_TOOL,
   SKIP_INBOX_CALENDAR_TOOL,
   PROVISION_PHONE_NUMBER_TOOL,
+  RECORD_PORT_IN_REQUEST_TOOL,
   RECORD_STRIPE_CONNECT_TOOL,
   SKIP_STRIPE_CONNECT_TOOL,
   RECORD_QUICKBOOKS_TOOL,
@@ -468,6 +497,8 @@ async function dispatchTool(
       return skipInboxCalendar(tenantId, input);
     case 'provision_phone_number':
       return provisionPhoneNumber(tenantId, input, ctx);
+    case 'record_port_in_request':
+      return recordPortInRequest(tenantId, input);
     case 'record_stripe_connect':
       return recordStripeConnect(tenantId, input, ctx);
     case 'skip_stripe_connect':
@@ -801,6 +832,63 @@ function readAreaCode(value: unknown): string | null {
   const s = readString(value)?.trim();
   if (!s) return null;
   return /^\d{3}$/.test(s) ? s : null;
+}
+
+// Step 5 alternative: capture the operator's port-in intent. The founder
+// runs the actual Telnyx port-in process out-of-band; this tool just
+// records the request and advances the cursor.
+async function recordPortInRequest(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+): Promise<DispatchedTool> {
+  const currentNumber = normalizeE164(input.currentNumber);
+  const currentCarrier = readString(input.currentCarrier)?.trim() || null;
+  const summary = readString(input.summary) ?? 'Port-in request recorded.';
+  if (!currentNumber) {
+    return {
+      summary:
+        "I couldn't read a phone number in E.164 form (looks like +15555550199). What's the number you want to port?",
+      payload: null,
+      state: null,
+    };
+  }
+  const next: OnboardingStep = 6;
+  const stepData: Record<string, unknown> = {
+    portIn: true,
+    currentNumber,
+    portStatus: 'pending_founder_action',
+    requestedAt: new Date().toISOString(),
+  };
+  if (currentCarrier) stepData.currentCarrier = currentCarrier;
+  const state = await recordStepCompletion(tenantId, {
+    step: 5,
+    stepData,
+    nextStep: next,
+  });
+  return {
+    summary,
+    payload: {
+      kind: 'onboarding_step_complete',
+      step: 5,
+      nextStep: next,
+      detail: stepData,
+    },
+    state,
+  };
+}
+
+// Light E.164 normalization: strip non-digits, prepend +1 if it looks
+// like a 10-digit US number, and require + prefix on output. Returns
+// null when we can't make sense of the input — the tool refuses rather
+// than persist garbage that the founder will have to fix later.
+function normalizeE164(value: unknown): string | null {
+  const raw = readString(value)?.trim();
+  if (!raw) return null;
+  if (/^\+1\d{10}$/.test(raw)) return raw;
+  const digits = raw.replace(/\D/g, '');
+  if (/^1\d{10}$/.test(digits)) return `+${digits}`;
+  if (/^\d{10}$/.test(digits)) return `+1${digits}`;
+  return null;
 }
 
 async function recordStripeConnect(
