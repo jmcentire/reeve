@@ -6,6 +6,7 @@
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { runOnboarderTurn } from '../../../src/agents/onboarder.js';
+import type { Scraper } from '../../../src/agents/pricing-bootstrap.js';
 import type {
   AgentTransport,
   AgentTurnArgs,
@@ -434,19 +435,19 @@ describe('runOnboarderTurn — step 3 pricing-bootstrap auto-trigger', () => {
     // tool-use that runPricingBootstrap can persist as a real
     // propose_pricing_model action.
     let scraperCalledWith: string | null = null;
-    const stubScraper = async ({ startUrl }: { startUrl: string }) => {
+    const stubScraper: Scraper = async ({ startUrl }) => {
       scraperCalledWith = startUrl;
       return {
-        startUrl,
         pages: [
           {
             url: startUrl,
             title: 'Acme Plumbing',
             text: 'We charge $200 for a basic drain unclog.',
-            statusCode: 200,
+            fetchedAt: new Date('2026-04-30T00:00:00Z'),
+            httpStatus: 200,
           },
         ],
-        elapsedMs: 5,
+        errors: [],
       };
     };
 
@@ -521,9 +522,9 @@ describe('runOnboarderTurn — step 3 pricing-bootstrap auto-trigger', () => {
     });
 
     let scraperCalled = false;
-    const stubScraper = async (args: { startUrl: string }) => {
+    const stubScraper: Scraper = async () => {
       scraperCalled = true;
-      return { startUrl: args.startUrl, pages: [], elapsedMs: 0 };
+      return { pages: [], errors: [] };
     };
     await runOnboarderTurn({
       transport: new ScriptedTransport([
