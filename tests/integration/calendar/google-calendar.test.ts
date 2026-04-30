@@ -93,7 +93,15 @@ describe('GoogleCalendarFetcher.fetch', () => {
       googleOauthProvider: stubProvider,
       fetchImpl: fakeFetch,
     });
-    const result = await fetcher.fetch({ tenantId: tenant.id });
+    // Pin bootstrapSince well before the event's vendor-updated timestamp
+    // so the cursor advances to the event's update time deterministically.
+    // Without this, production code falls back to Date.now() - 24h, and as
+    // wall-clock time passes the fallback floor, the cursor stops landing
+    // on the event's update time. Bug is in the test, not production.
+    const result = await fetcher.fetch({
+      tenantId: tenant.id,
+      bootstrapSince: new Date('2026-01-01T00:00:00Z'),
+    });
     expect(result.events).toHaveLength(1);
     const first = mustBeDefined(result.events[0]);
     expect(first.externalId).toBe('evt-1');
