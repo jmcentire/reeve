@@ -13,6 +13,7 @@ import { TelnyxAdapter } from '../adapters/telephony/telnyx.js';
 import type { AgentTransport } from '../agents/runtime.js';
 import { loadEnv } from '../config/env.js';
 import { DefaultGreetingProvider, type VoicemailGreetingProvider } from '../jobs/inbound-voice.js';
+import { RestTelnyxProvisioningClient, provisionTenantNumber } from '../jobs/provision-tenant.js';
 import { logger } from '../observability/logger.js';
 import { captureException, initSentry } from '../observability/sentry.js';
 import { getAuthPool } from '../persistence/auth-pool.js';
@@ -239,7 +240,21 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
       ? new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY })
       : noopAgentTransport());
   app.route('/', operatorChatRoutes({ transport: agentTransport }));
-  app.route('/', onboardingRoutes({ transport: agentTransport }));
+
+  // Production phone provisioner: wraps provisionTenantNumber +
+  // RestTelnyxProvisioningClient. Only constructed when TELNYX_REEVE_API_KEY
+  // is set; otherwise step 5 falls back to concierge mode (records the
+  // operator's preference for the founder to run the CLI).
+  const phoneProvisioner = env.TELNYX_REEVE_API_KEY
+    ? buildPhoneProvisioner(env.TELNYX_REEVE_API_KEY, baseUrl, signet)
+    : undefined;
+  app.route(
+    '/',
+    onboardingRoutes({
+      transport: agentTransport,
+      ...(phoneProvisioner ? { phoneProvisioner } : {}),
+    }),
+  );
 
   app.get('/', async (c) => {
     const auth = c.get('auth');
@@ -299,6 +314,27 @@ function noopEmailSender(): EmailSender {
         'no email sender configured (set RESEND_REEVE_API_KEY); message dropped',
       );
     },
+  };
+}
+
+function buildPhoneProvisioner(
+  apiKey: string,
+  baseUrl: string,
+  signet: SignetClient,
+): import('../agents/onboarder.js').PhoneProvisioner {
+  return async ({ tenantId, areaCode }) => {
+    const client = new RestTelnyxProvisioningClient({ apiKey });
+    const result = await provisionTenantNumber({
+      tenantId,
+      baseUrl,
+      ...(areaCode ? { areaCode } : {}),
+      client,
+      signet,
+    });
+    return {
+      phoneNumber: result.phoneNumber,
+      alreadyProvisioned: result.alreadyProvisioned,
+    };
   };
 }
 

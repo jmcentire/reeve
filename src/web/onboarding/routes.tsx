@@ -13,7 +13,7 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
-import { runOnboarderTurn } from '../../agents/onboarder.js';
+import { type PhoneProvisioner, runOnboarderTurn } from '../../agents/onboarder.js';
 import type { AgentTransport } from '../../agents/runtime.js';
 import type { TenantOnboardingState } from '../../domain/types.js';
 import { logger } from '../../observability/logger.js';
@@ -24,6 +24,11 @@ import { ViewRenderer } from '../operator/views.js';
 
 export interface OnboardingRoutesConfig {
   readonly transport: AgentTransport;
+  // Optional production phone-provisioner. When unset, step 5 records
+  // the operator's preference and the founder runs the CLI manually
+  // (v0.5 concierge). Production buildApp wires
+  // RestTelnyxProvisioningClient + provisionTenantNumber here.
+  readonly phoneProvisioner?: PhoneProvisioner;
 }
 
 export function onboardingRoutes(config: OnboardingRoutesConfig): Hono {
@@ -77,6 +82,7 @@ export function onboardingRoutes(config: OnboardingRoutesConfig): Hono {
         tenantId: auth.tenantId,
         operatorId: auth.operator.id,
         operatorMessage: message,
+        ...(config.phoneProvisioner ? { phoneProvisioner: config.phoneProvisioner } : {}),
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);

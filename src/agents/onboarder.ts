@@ -1,9 +1,11 @@
 // Onboarder agent. Walks a freshly-signed-up operator through the
 // eight-step v0.5 self-serve onboarding flow (see
-// docs/onboarding-flow-design.md). Steps 1-3 wired today (business
-// name, services, web presence); later slices add OAuth (Gmail +
-// Calendar), phone-number provisioning, Stripe Connect, QBO ingest,
-// and the first-conversation rehearsal.
+// docs/onboarding-flow-design.md). Steps 1, 2, 3, 5, and 8 wired
+// today (business name, services + vertical, web presence, phone
+// number, terminal commitment); steps 4 (Gmail/Calendar OAuth),
+// 6 (Stripe Connect), and 7 (QuickBooks) land in later slices.
+// complete_onboarding fast-forwards through any still-unwired
+// steps without clobbering already-completed step_data.
 //
 // Shape note: unlike the receptionist or operator agents, the onboarder's
 // tools mutate state directly rather than queuing actions for review. The
@@ -128,6 +130,28 @@ const RECORD_SERVICES_TOOL: AgentTool = {
   },
 };
 
+const PROVISION_PHONE_NUMBER_TOOL: AgentTool = {
+  name: 'provision_phone_number',
+  description:
+    "Step 5 of onboarding. Provisions a Reeve-branded phone number for the tenant via Telnyx and records it under step_data['5']. The operator can specify an area code (NPA, e.g. '415') to bias the search; pass null to let Telnyx pick. After this tool fires, customers calling the number reach Reeve. If the host hasn't configured a phone provisioner (v0.5 concierge mode for the first design partner), the tool records the operator's preference under step_data['5'].pending so the founder can run ops/scripts/provision-tenant.ts manually — your summary should be honest about which path ran.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      areaCode: {
+        type: ['string', 'null'],
+        description:
+          "Three-digit US area code the operator wants for their new number (e.g. '415', '503'). Pass null if they don't care or said anything like \"surprise me\".",
+      },
+      summary: {
+        type: 'string',
+        description:
+          'One short sentence the operator sees in chat. If a number was provisioned, include it. Example: "Done. Your new number is +1-415-555-0123. Customers calling it reach me."',
+      },
+    },
+    required: ['summary'],
+  },
+};
+
 const COMPLETE_ONBOARDING_TOOL: AgentTool = {
   name: 'complete_onboarding',
   description:
@@ -154,8 +178,24 @@ const ONBOARDER_TOOLS: readonly AgentTool[] = [
   SET_BUSINESS_NAME_TOOL,
   RECORD_SERVICES_TOOL,
   RECORD_WEB_PRESENCE_TOOL,
+  PROVISION_PHONE_NUMBER_TOOL,
   COMPLETE_ONBOARDING_TOOL,
 ];
+
+// Phone provisioning is wrapped behind a small interface so the
+// onboarder doesn't need to know about Telnyx specifics. Tests pass a
+// stub; production wires the real RestTelnyxProvisioningClient via
+// buildApp. 'disabled' (or undefined) means "no provisioner configured" —
+// the tool records the operator's preference for later manual provision.
+export interface PhoneProvisionerArgs {
+  readonly tenantId: TenantId;
+  readonly areaCode: string | null;
+}
+export interface PhoneProvisionerResult {
+  readonly phoneNumber: string;
+  readonly alreadyProvisioned: boolean;
+}
+export type PhoneProvisioner = (args: PhoneProvisionerArgs) => Promise<PhoneProvisionerResult>;
 
 let cachedPrompt: string | undefined;
 
@@ -176,6 +216,11 @@ export interface RunOnboarderTurnArgs {
   // step 3's auto-trigger uses; pass it 'disabled' to skip the trigger
   // entirely (tests that don't care about pricing-bootstrap mechanics).
   readonly pricingBootstrapScraper?: Scraper | 'disabled';
+  // phoneProvisioner backs step 5. When 'disabled' or absent, the
+  // tool records the operator's preference for later manual provision
+  // (v0.5 concierge default). When set, the tool calls it and persists
+  // the resulting phone number.
+  readonly phoneProvisioner?: PhoneProvisioner | 'disabled';
 }
 
 export interface RunOnboarderTurnResult {
@@ -235,6 +280,9 @@ export async function runOnboarderTurn(
     if (args.pricingBootstrapScraper !== undefined) {
       Object.assign(ctx, { pricingBootstrapScraper: args.pricingBootstrapScraper });
     }
+    if (args.phoneProvisioner !== undefined) {
+      Object.assign(ctx, { phoneProvisioner: args.phoneProvisioner });
+    }
     const dispatched = await dispatchTool(args.tenantId, toolUse.toolName, toolUse.input, ctx);
     lastAgentText = dispatched.summary;
     viewPayload = dispatched.payload;
@@ -265,6 +313,7 @@ interface DispatchedTool {
 interface DispatchContext {
   readonly transport: AgentTransport;
   readonly pricingBootstrapScraper?: Scraper | 'disabled';
+  readonly phoneProvisioner?: PhoneProvisioner | 'disabled';
 }
 
 async function dispatchTool(
@@ -280,6 +329,8 @@ async function dispatchTool(
       return recordServices(tenantId, input);
     case 'record_web_presence':
       return recordWebPresence(tenantId, input, ctx);
+    case 'provision_phone_number':
+      return provisionPhoneNumber(tenantId, input, ctx);
     case 'complete_onboarding':
       return completeOnboarding(tenantId, input);
     default:
@@ -466,6 +517,87 @@ async function triggerPricingBootstrap(
   }
 }
 
+async function provisionPhoneNumber(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+  ctx: DispatchContext,
+): Promise<DispatchedTool> {
+  const areaCode = readAreaCode(input.areaCode);
+  const summary = readString(input.summary) ?? 'Phone-number request recorded.';
+  const next: OnboardingStep = 6;
+
+  // Concierge path: no provisioner configured (v0.5 default). Record
+  // the operator's preference and let the founder run the CLI.
+  if (!ctx.phoneProvisioner || ctx.phoneProvisioner === 'disabled') {
+    const stepData: Record<string, unknown> = {
+      pending: true,
+      provisionedManually: false,
+    };
+    if (areaCode) stepData.areaCode = areaCode;
+    const state = await recordStepCompletion(tenantId, {
+      step: 5,
+      stepData,
+      nextStep: next,
+    });
+    return {
+      summary,
+      payload: {
+        kind: 'onboarding_step_complete',
+        step: 5,
+        nextStep: next,
+        detail: stepData,
+      },
+      state,
+    };
+  }
+
+  // Real provisioning path. Failures are surfaced to the operator (no
+  // silent swallow): a failed phone provision is the kind of thing
+  // the operator needs to know about, not retry silently.
+  try {
+    const result = await ctx.phoneProvisioner({ tenantId, areaCode });
+    const stepData: Record<string, unknown> = {
+      pending: false,
+      phoneNumber: result.phoneNumber,
+      alreadyProvisioned: result.alreadyProvisioned,
+    };
+    if (areaCode) stepData.areaCode = areaCode;
+    const state = await recordStepCompletion(tenantId, {
+      step: 5,
+      stepData,
+      nextStep: next,
+    });
+    return {
+      summary,
+      payload: {
+        kind: 'onboarding_step_complete',
+        step: 5,
+        nextStep: next,
+        detail: { phoneNumber: result.phoneNumber },
+      },
+      state,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logger.error({ err: message, tenantId, areaCode }, 'phone provisioning from onboarding failed');
+    return {
+      summary: `I tried to provision your number${
+        areaCode ? ` in area code ${areaCode}` : ''
+      } but Telnyx came back with: ${message}. Want to try again, pick a different area code, or skip for now?`,
+      payload: null,
+      state: null,
+    };
+  }
+}
+
+// Validate the area code: three digits, US convention. Anything else
+// becomes null and the provisioner picks a number from anywhere.
+function readAreaCode(value: unknown): string | null {
+  const s = readString(value)?.trim();
+  if (!s) return null;
+  return /^\d{3}$/.test(s) ? s : null;
+}
+
 // Terminal step: mark unwired intermediate steps as 'skipped' and stamp
 // step 8 as complete. completedAt gets set on step 8, which is the
 // signal that flips the tenant out of onboarding (per
@@ -477,12 +609,17 @@ async function completeOnboarding(
   const summary = readString(input.summary) ?? "You're set up. Phase 1 is on.";
   const rehearsalNotes = readString(input.rehearsalNotes)?.trim() || null;
 
-  // Walk through steps 4-7, recording each as skipped. We do them in
-  // sequence so the cursor advances cleanly through each. If any of
-  // these become wired in a later slice, this fast-forward becomes
-  // unnecessary and the operator goes through them normally.
-  const skippedSteps: readonly OnboardingStep[] = [4, 5, 6, 7];
-  for (const step of skippedSteps) {
+  // Walk through steps 4-7, recording each as skipped — UNLESS it's
+  // already been completed (e.g. step 5 if the operator provisioned a
+  // phone number). Re-recording a completed step would clobber its
+  // step_data with the skipped marker. As steps 4, 6, 7 wire up in
+  // later slices, this list shrinks naturally.
+  const before = await ensureOnboardingState(tenantId);
+  const completed = new Set(before.completedSteps);
+  const skippedSteps: OnboardingStep[] = [];
+  for (const step of [4, 5, 6, 7] as const) {
+    if (completed.has(step)) continue;
+    skippedSteps.push(step);
     await recordStepCompletion(tenantId, {
       step,
       stepData: { skipped: true, reason: 'unwired_in_v05' },

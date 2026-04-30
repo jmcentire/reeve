@@ -646,6 +646,172 @@ describe('runOnboarderTurn — step 3 pricing-bootstrap auto-trigger', () => {
   });
 });
 
+describe('runOnboarderTurn — step 5 (provision_phone_number)', () => {
+  async function advanceToStep5(label: string) {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: `${label}@example.com`,
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          vertical: 'plumbing',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: null,
+          currentPhone: null,
+          businessHours: 'M-F 8-5',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'no website',
+    });
+    return { tenant, op };
+  }
+
+  it('concierge mode (no provisioner): records the area code as pending and advances', async () => {
+    const { tenant, op } = await advanceToStep5('concierge');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('provision_phone_number', {
+          areaCode: '503',
+          summary: "I'll pass +1-503 to the founder; you'll see your number in the queue.",
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'I want a 503 number',
+    });
+    expect(result.state.currentStep).toBe(6);
+    expect(result.state.completedSteps).toEqual([1, 2, 3, 5]);
+    const step5 = result.state.stepData['5'] as Record<string, unknown>;
+    expect(step5.pending).toBe(true);
+    expect(step5.areaCode).toBe('503');
+    expect(step5.phoneNumber).toBeUndefined();
+  });
+
+  it('real provisioner: calls it, records the phone number, advances', async () => {
+    const { tenant, op } = await advanceToStep5('realprov');
+    let provisionerCalledWith: { tenantId: string; areaCode: string | null } | null = null;
+    const provisioner = async (provArgs: { tenantId: string; areaCode: string | null }) => {
+      provisionerCalledWith = provArgs;
+      return { phoneNumber: '+14155550123', alreadyProvisioned: false };
+    };
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('provision_phone_number', {
+          areaCode: '415',
+          summary: 'Done — +1 (415) 555-0123 is yours.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'I want a 415 number',
+      phoneProvisioner: provisioner,
+    });
+    expect(provisionerCalledWith).toEqual({ tenantId: tenant.id, areaCode: '415' });
+    expect(result.state.currentStep).toBe(6);
+    const step5 = result.state.stepData['5'] as Record<string, unknown>;
+    expect(step5.pending).toBe(false);
+    expect(step5.phoneNumber).toBe('+14155550123');
+  });
+
+  it('rejects a malformed area code by treating it as null', async () => {
+    const { tenant, op } = await advanceToStep5('badac');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('provision_phone_number', {
+          areaCode: 'wat',
+          summary: 'Saved (no area-code preference).',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'somewhere',
+    });
+    const step5 = result.state.stepData['5'] as Record<string, unknown>;
+    expect(step5.areaCode).toBeUndefined();
+  });
+
+  it('surfaces the failure to the operator when the provisioner throws', async () => {
+    const { tenant, op } = await advanceToStep5('fail');
+    const provisioner = async () => {
+      throw new Error('Telnyx returned 503');
+    };
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('provision_phone_number', {
+          areaCode: '415',
+          summary: 'Done.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: '415 please',
+      phoneProvisioner: provisioner,
+    });
+    expect(result.agentTurn.content).toMatch(/Telnyx returned 503/);
+    // Step 5 didn't complete — currentStep stays where step 3 left it (4),
+    // and 5 is not in completedSteps. Operator can retry.
+    expect(result.state.currentStep).toBe(4);
+    expect(result.state.completedSteps).not.toContain(5);
+  });
+
+  it('completeOnboarding does not clobber a real phone number recorded by step 5', async () => {
+    const { tenant, op } = await advanceToStep5('preserve');
+    const provisioner = async () => ({
+      phoneNumber: '+15035550199',
+      alreadyProvisioned: false,
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('provision_phone_number', {
+          areaCode: '503',
+          summary: 'Done.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'do it',
+      phoneProvisioner: provisioner,
+    });
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('complete_onboarding', { summary: "We're live." }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'go',
+    });
+    const step5 = result.state.stepData['5'] as Record<string, unknown>;
+    // Step 5 step_data is preserved — completeOnboarding skipped over it.
+    expect(step5.phoneNumber).toBe('+15035550199');
+    expect(step5.skipped).toBeUndefined();
+  });
+});
+
 describe('runOnboarderTurn — step 8 (complete_onboarding)', () => {
   async function advanceToStep4(label: string) {
     const tenant = await createTestTenant();
