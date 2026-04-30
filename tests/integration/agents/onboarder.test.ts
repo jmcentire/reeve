@@ -1,0 +1,280 @@
+// Onboarder agent: end-to-end with a stub transport and real Postgres.
+// Verifies that step 1 (set_business_name) renames the tenant and
+// advances the cursor; step 2 (record_services) captures rawText +
+// structured list and advances; idempotent re-runs work; bad input is
+// surfaced as a polite refusal that doesn't advance state.
+
+import { afterAll, describe, expect, it } from 'vitest';
+import { runOnboarderTurn } from '../../../src/agents/onboarder.js';
+import type {
+  AgentTransport,
+  AgentTurnArgs,
+  AgentTurnResult,
+} from '../../../src/agents/runtime.js';
+import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
+import { createOperator } from '../../../src/persistence/operators.js';
+import { getOnboardingState } from '../../../src/persistence/tenant-onboarding.js';
+import { getTenantById } from '../../../src/persistence/tenants.js';
+import {
+  closeAllPools,
+  createTestTenant,
+  registerTestHooks,
+} from '../_helpers/db-test-fixtures.js';
+
+registerTestHooks();
+
+afterAll(async () => {
+  await closeAllPools();
+  await closeAuthPool();
+});
+
+class ScriptedTransport implements AgentTransport {
+  calls: AgentTurnArgs[] = [];
+  constructor(private readonly responses: AgentTurnResult[]) {}
+  async run(args: AgentTurnArgs): Promise<AgentTurnResult> {
+    this.calls.push(args);
+    const next = this.responses.shift();
+    if (!next) throw new Error('no scripted response left');
+    return next;
+  }
+}
+
+function toolUseResponse(toolName: string, input: Record<string, unknown>): AgentTurnResult {
+  return {
+    toolUses: [{ toolName, input }],
+    text: null,
+    stopReason: 'tool_use',
+    usage: { inputTokens: 50, outputTokens: 10 },
+  };
+}
+
+function textResponse(text: string): AgentTurnResult {
+  return {
+    toolUses: [],
+    text,
+    stopReason: 'end_turn',
+    usage: { inputTokens: 50, outputTokens: 20 },
+  };
+}
+
+describe('runOnboarderTurn — step 1 (set_business_name)', () => {
+  it('renames the tenant, records step 1, advances to step 2', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    const transport = new ScriptedTransport([
+      toolUseResponse('set_business_name', {
+        name: 'Acme Plumbing',
+        summary: 'Got it — Acme Plumbing. Next, what kinds of work do you do?',
+      }),
+    ]);
+    const result = await runOnboarderTurn({
+      transport,
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme Plumbing',
+    });
+
+    expect(result.state.currentStep).toBe(2);
+    expect(result.state.completedSteps).toEqual([1]);
+    expect(result.state.stepData).toEqual({ '1': { businessName: 'Acme Plumbing' } });
+
+    // Tenant rename actually applied.
+    const renamed = await getTenantById(tenant.id);
+    expect(renamed?.name).toBe('Acme Plumbing');
+
+    // Chat carries the agent's summary + the completion view.
+    expect(result.agentTurn.content).toMatch(/Acme Plumbing/);
+    const view = (result.agentTurn.payload as { view?: Record<string, unknown> }).view;
+    expect(view?.kind).toBe('onboarding_step_complete');
+    expect(view?.step).toBe(1);
+    expect(view?.nextStep).toBe(2);
+  });
+
+  it('refuses an empty business name without advancing state', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    const transport = new ScriptedTransport([
+      toolUseResponse('set_business_name', {
+        name: '   ',
+        summary: 'Saved.',
+      }),
+    ]);
+    const result = await runOnboarderTurn({
+      transport,
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: '   ',
+    });
+
+    expect(result.agentTurn.content).toMatch(/business name/i);
+    const state = await getOnboardingState(tenant.id);
+    expect(state?.currentStep).toBe(1);
+    expect(state?.completedSteps).toEqual([]);
+  });
+});
+
+describe('runOnboarderTurn — step 2 (record_services)', () => {
+  it('records services + raw text, advances to step 3', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    // Pre-advance to step 2 by calling step 1 first.
+    const t1 = new ScriptedTransport([
+      toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+    ]);
+    await runOnboarderTurn({
+      transport: t1,
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+
+    const transport = new ScriptedTransport([
+      toolUseResponse('record_services', {
+        rawText:
+          'we do residential plumbing, drain cleaning and water heater installs, occasional emergency calls',
+        services: [
+          { name: 'residential_plumbing', description: 'General residential plumbing work.' },
+          { name: 'drain_cleaning', description: 'Drain unclogging.' },
+          { name: 'water_heater_install', description: 'Water heater installation.' },
+          { name: 'emergency_calls', description: 'Occasional emergency dispatch.' },
+        ],
+        summary:
+          "So I'm hearing residential plumbing, drains, water heaters, and emergencies. Match?",
+      }),
+    ]);
+    const result = await runOnboarderTurn({
+      transport,
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage:
+        'we do residential plumbing, drain cleaning and water heater installs, occasional emergency calls',
+    });
+
+    expect(result.state.currentStep).toBe(3);
+    expect(result.state.completedSteps).toEqual([1, 2]);
+    const step2 = result.state.stepData['2'] as { rawText: string; services: unknown[] };
+    expect(step2.rawText).toMatch(/residential plumbing/);
+    expect(step2.services).toHaveLength(4);
+
+    expect(result.agentTurn.content).toMatch(/match/i);
+    const view = (result.agentTurn.payload as { view?: Record<string, unknown> }).view;
+    expect(view?.step).toBe(2);
+    expect(view?.nextStep).toBe(3);
+  });
+
+  it('idempotent re-record overwrites step_data without advancing again', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    // Step 1
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    // Step 2 first attempt.
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing only',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          summary: 'Saved plumbing.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing only',
+    });
+    // Step 2 corrected.
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing and drain cleaning',
+          services: [
+            { name: 'plumbing', description: 'Plumbing.' },
+            { name: 'drain', description: 'Drain cleaning.' },
+          ],
+          summary: 'Updated.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing and drain cleaning',
+    });
+
+    expect(result.state.completedSteps).toEqual([1, 2]);
+    expect(result.state.currentStep).toBe(3);
+    const step2 = result.state.stepData['2'] as { services: unknown[] };
+    expect(step2.services).toHaveLength(2);
+  });
+
+  it('refuses empty services list without advancing', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: '',
+          services: [],
+          summary: 'Saved.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: '',
+    });
+    expect(result.agentTurn.content).toMatch(/service/i);
+    expect(result.state.currentStep).toBe(2); // didn't advance
+  });
+});
+
+describe('runOnboarderTurn — non-tool-using turn', () => {
+  it('passes through plain text replies without state changes', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    const transport = new ScriptedTransport([textResponse("Hi! What's your business called?")]);
+    const result = await runOnboarderTurn({
+      transport,
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'hi',
+    });
+    expect(result.agentTurn.content).toMatch(/business called/);
+    expect(result.state.currentStep).toBe(1);
+    expect(result.state.completedSteps).toEqual([]);
+  });
+});

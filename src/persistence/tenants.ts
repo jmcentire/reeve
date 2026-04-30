@@ -78,6 +78,23 @@ export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
   });
 }
 
+// Rename a tenant. Used by the onboarder agent once the operator
+// supplies a business name; the tenant exists from signup with a
+// placeholder name and gets renamed on step 1 of onboarding.
+export async function setTenantName(id: TenantId, name: string): Promise<Tenant> {
+  return withTenant(id, async (client) => {
+    const result = await client.query<TenantRow>(
+      `UPDATE tenants SET name = $2
+        WHERE id = $1
+        RETURNING id, name, status, timezone, voice_mode, created_at, updated_at`,
+      [id, name],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error(`tenant ${id} not found`);
+    return rowToTenant(row);
+  });
+}
+
 // Set the tenant's voice answer mode. Tenant-context required (the
 // caller is the operator, not a system job).
 export async function setTenantVoiceMode(id: TenantId, mode: VoiceMode): Promise<Tenant> {
