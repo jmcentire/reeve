@@ -28,6 +28,7 @@ import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
 import { requestLogMiddleware } from './middleware/request-log.js';
+import { onboardingRoutes } from './onboarding/routes.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
@@ -237,6 +238,7 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
       ? new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY })
       : noopAgentTransport());
   app.route('/', operatorChatRoutes({ transport: agentTransport }));
+  app.route('/', onboardingRoutes({ transport: agentTransport }));
 
   app.get('/', (c) => {
     const auth = c.get('auth');

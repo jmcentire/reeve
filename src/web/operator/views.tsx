@@ -15,7 +15,15 @@ import type { FC } from 'hono/jsx';
 export type ViewPayload =
   | CustomerProfileViewPayload
   | EligibleOperatorsViewPayload
+  | OnboardingStepCompleteViewPayload
   | UnknownViewPayload;
+
+export interface OnboardingStepCompleteViewPayload {
+  readonly kind: 'onboarding_step_complete';
+  readonly step: number;
+  readonly nextStep: number;
+  readonly detail?: Readonly<Record<string, unknown>>;
+}
 
 export interface CustomerProfileViewPayload {
   readonly kind: 'customer_profile';
@@ -91,8 +99,19 @@ export const ViewRenderer: FC<{ view: unknown }> = ({ view }) => {
     if (!Array.isArray(candidates)) return <UnknownView />;
     return <EligibleOperatorsCard candidates={candidates} />;
   }
+  if (kind === 'onboarding_step_complete') {
+    const v = view as OnboardingStepCompleteViewPayload;
+    return <OnboardingStepCompleteCard step={v.step} nextStep={v.nextStep} />;
+  }
   return <UnknownView />;
 };
+
+const OnboardingStepCompleteCard: FC<{ step: number; nextStep: number }> = ({ step, nextStep }) => (
+  <article class="mt-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+    <span class="font-medium">Step {step} done.</span>
+    <span class="ml-2 text-emerald-800">Next: step {nextStep} of 8.</span>
+  </article>
+);
 
 const EligibleOperatorsCard: FC<{ candidates: readonly EligibleOperatorCandidate[] }> = ({
   candidates,
