@@ -151,12 +151,16 @@ A few observations that hold across all ten functions, worth naming in writing:
 - **Trust progression is per-function.** The operator can be in Phase 3 (autonomous on routine) for FAQ replies and still in Phase 1 (full review) for refunds. This is already how the hypervisor works; making it visible to the operator (a phase-state-per-action-class dashboard) is part of the operator UI polish.
 - **The apprentice learns differently per function.** Pricing is highly learnable (the operator's preferences are consistent and the corrections are specific). Marketing is learnable but the signal-to-noise is bad. Compliance is barely learnable — the right answer is dictated by the regulation, not by operator preference. Per-function apprentice training rates differ; the build-plan should reflect this.
 
-## Open questions for the operator
+## Decisions
 
-These are the strategic questions this document raises. Each one shapes the build plan in a non-trivial way.
+Resolved 2026-04-29. Each lands in a downstream task so the build plan reflects the call.
 
-1. **Marketing-as-plugin vs. marketing-as-out-of-scope.** Are we committing to expose the data substrate plugins need (customer history, last-service date, communication preferences via projections) as part of v0.5, or do we wait until a marketing-plugin author actually shows up to drive the projection design?
-2. **Multi-tech timing.** Is the master/journeyman/apprentice multi-user model a Sprint 5e+ deliverable or v0.5+? It's substantial work (auth + skill profile + capacity + routing), and it gates the second cohort of operators. Worth being explicit in the build plan.
-3. **Logistics vs. Scheduler.** Are these one role or two? My read is two — Scheduler is a planning role (pre-job), Logistics is an operational role (during-job). But they share so much state that one might subsume the other.
-4. **Documentation UI investment.** How much polish does the customer-history view get pre-launch? It's a high-value moment for design partner demos but a significant UI sprint by itself.
-5. **Compliance plugin first-party seed.** When the marketplace opens, does Reeve build the first compliance plugin (HIPAA?) as proof of the pattern, or wait for an external author?
+1. **Marketing is plugin territory; data-substrate projections are core.** Reeve commits to exposing the projections marketing plugins need (customer history, last-service date, communication preferences) as part of v0.5. The marketing logic itself ships through the marketplace. Channel-specific plugins (SMS follow-up sequences, Google-review solicitation, post-job NPS) are the natural shape — one plugin per channel, each scoped narrow.
+
+2. **Multi-tech ships sooner than later — explicit v0.5 deliverable.** The master/journeyman/apprentice multi-user model lands in v0.5, not v0.5+. Auth + skill profile + per-user capacity + role-scoped review queue + skill-job routing all come together. The kindex watch on multi-user (`f2c639d66a1f`) gets a build task, not a deferred-watch.
+
+3. **Logistics and Scheduler are two roles.** Scheduler is the planning role pulling from multiple sources (calendar, labor availability, customer availability, parts availability) to *plan* the work. Logistics is the operational role *executing* the plan and adapting in real time as jobs run long, customers cancel, or emergencies displace. Shared state, different lifecycle phases, different decision cadence. Both ship in v0.5 alongside multi-tech.
+
+4. **Documentation UI gets serious investment pre-launch.** "Slick, easy to understand, maximal capability through minimal effort." Customer-history view is a meaningful UI sprint of its own; it's the demo moment that proves Reeve's append-only event log is operator-legible memory, not just an audit chain.
+
+5. **Reeve seeds the marketplace with a few first-party plugins.** When the marketplace opens, Reeve builds 2–4 reference plugins (likely a HIPAA compliance plugin, a Google-review solicitation plugin, a Gusto payroll integration) to validate the SDK contract end-to-end and give external authors copy-able examples. Tier 1 seeds; Tier 2 plugins remain external-only.
