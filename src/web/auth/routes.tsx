@@ -135,15 +135,21 @@ function renderSignupForm(opts: { values?: SignupFormValues; errors?: string[] }
   const errors = opts.errors ?? [];
   return layout(
     'Sign up · Reeve',
-    `<h1>Sign up</h1>
-<p style="color:#57534e">Tell us a bit about your business. We'll send a link to your email to confirm.</p>
+    `<h1>Get started with Reeve</h1>
+<p style="color:#57534e;line-height:1.5">
+  Reeve answers your phone, drafts replies to your inbox, and queues every action for your approval until you trust it.
+  Setup takes about 20 minutes — at the end you'll have a working number customers can call.
+</p>
+<p style="color:#57534e;line-height:1.5;margin-top:8px">
+  Tell us how to reach you. We'll send a sign-in link; click it and Reeve walks you through setup as a conversation.
+</p>
 ${renderErrors(errors)}
 <form method="post" action="/signup" style="display:flex;flex-direction:column;gap:14px;margin-top:16px">
-  <label>Email <input type="email" name="email" required value="${escapeHtml(v.email ?? '')}" /></label>
-  <label>Business name <input type="text" name="business_name" required value="${escapeHtml(v.businessName ?? '')}" /></label>
-  <label>Your name <input type="text" name="display_name" required value="${escapeHtml(v.displayName ?? '')}" /></label>
-  <label>Timezone (optional) <input type="text" name="timezone" placeholder="America/Chicago" /></label>
-  <button type="submit">Send signup link</button>
+  <label>Email <input type="email" name="email" required value="${escapeHtml(v.email ?? '')}" autocomplete="email" /></label>
+  <label>Business name <input type="text" name="business_name" required value="${escapeHtml(v.businessName ?? '')}" autocomplete="organization" placeholder="Acme Plumbing" /></label>
+  <label>Your name <input type="text" name="display_name" required value="${escapeHtml(v.displayName ?? '')}" autocomplete="name" /></label>
+  <label>Timezone (optional) <input type="text" name="timezone" placeholder="America/Chicago" autocomplete="off" /></label>
+  <button type="submit">Email me my onboarding link</button>
 </form>
 <p style="color:#a8a29e;font-size:14px;margin-top:24px">Already have an account? <a href="/login">Sign in</a>.</p>`,
   );
@@ -168,8 +174,15 @@ function renderEmailSentPage(email: string): string {
   return layout(
     'Check your email · Reeve',
     `<h1>Check your email</h1>
-<p>If <strong>${escapeHtml(email)}</strong> is on file, a sign-in link is on its way.</p>
-<p style="color:#57534e">The link expires in 15 minutes and can only be used once.</p>`,
+<p style="line-height:1.5">
+  If <strong>${escapeHtml(email)}</strong> is on file, a sign-in link is on its way.
+  Click it to land in Reeve — first-time arrivals start the onboarding conversation;
+  returning operators land in their review queue.
+</p>
+<p style="color:#57534e;font-size:14px;margin-top:12px">
+  The link expires in 15 minutes and can only be used once.
+  No email after a minute? Check spam or <a href="/login">request another</a>.
+</p>`,
   );
 }
 
