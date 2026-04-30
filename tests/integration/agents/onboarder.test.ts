@@ -303,6 +303,7 @@ describe('runOnboarderTurn — step 3 (record_web_presence)', () => {
       tenantId: tenant.id,
       operatorId: op.id,
       operatorMessage: 'https://acme.example.com, 503-555-0199, M-F 8-5',
+      pricingBootstrapScraper: 'disabled',
     });
 
     expect(result.state.currentStep).toBe(4);
@@ -331,6 +332,7 @@ describe('runOnboarderTurn — step 3 (record_web_presence)', () => {
       tenantId: tenant.id,
       operatorId: op.id,
       operatorMessage: 'acme.example.com',
+      pricingBootstrapScraper: 'disabled',
     });
     const step3 = result.state.stepData['3'] as { websiteUrl?: string };
     expect(step3.websiteUrl).toBe('https://acme.example.com/');
@@ -395,6 +397,151 @@ describe('runOnboarderTurn — step 3 (record_web_presence)', () => {
     });
     expect(result.agentTurn.content).toMatch(/business hours/i);
     expect(result.state.currentStep).toBe(3); // didn't advance
+  });
+});
+
+describe('runOnboarderTurn — step 3 pricing-bootstrap auto-trigger', () => {
+  it('fires runPricingBootstrap fire-and-forget when a website URL is set', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    // Pre-advance through 1-2.
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing',
+    });
+
+    // Stub scraper records that it was called; the transport returns a
+    // tool-use that runPricingBootstrap can persist as a real
+    // propose_pricing_model action.
+    let scraperCalledWith: string | null = null;
+    const stubScraper = async ({ startUrl }: { startUrl: string }) => {
+      scraperCalledWith = startUrl;
+      return {
+        startUrl,
+        pages: [
+          {
+            url: startUrl,
+            title: 'Acme Plumbing',
+            text: 'We charge $200 for a basic drain unclog.',
+            statusCode: 200,
+          },
+        ],
+        elapsedMs: 5,
+      };
+    };
+
+    // Two scripted responses: one for the record_web_presence tool call,
+    // one for runPricingBootstrap's LLM extraction.
+    const transport = new ScriptedTransport([
+      toolUseResponse('record_web_presence', {
+        websiteUrl: 'https://acme.example.com',
+        currentPhone: null,
+        businessHours: 'M-F 8-5',
+        summary: "I'll read your site in the background.",
+      }),
+      toolUseResponse('propose_pricing_model', {
+        currency: 'USD',
+        entries: [
+          {
+            service_name: 'Drain unclog',
+            unit: 'flat',
+            price_low_cents: 20000,
+            price_high_cents: 20000,
+            confidence: 0.8,
+            evidence: 'site says $200 for basic drain unclog',
+          },
+        ],
+        confidence: 0.8,
+        notes: 'pulled from website during onboarding',
+      }),
+    ]);
+
+    await runOnboarderTurn({
+      transport,
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'https://acme.example.com',
+      pricingBootstrapScraper: stubScraper,
+    });
+
+    // The fire-and-forget needs a tick to drain. Wait a short loop until
+    // the scraper has been called or we hit a timeout.
+    for (let i = 0; i < 50 && scraperCalledWith === null; i += 1) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(scraperCalledWith).toBe('https://acme.example.com/');
+  });
+
+  it('does not fire when websiteUrl is null', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing',
+    });
+
+    let scraperCalled = false;
+    const stubScraper = async (args: { startUrl: string }) => {
+      scraperCalled = true;
+      return { startUrl: args.startUrl, pages: [], elapsedMs: 0 };
+    };
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: null,
+          currentPhone: null,
+          businessHours: 'M-F 8-5',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'no website',
+      pricingBootstrapScraper: stubScraper,
+    });
+    // Give any async fire-and-forget a chance to (incorrectly) run.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(scraperCalled).toBe(false);
   });
 });
 

@@ -19,9 +19,11 @@ import type {
   TenantId,
   TenantOnboardingState,
 } from '../domain/types.js';
+import { logger } from '../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../persistence/operator-chat.js';
 import { ensureOnboardingState, recordStepCompletion } from '../persistence/tenant-onboarding.js';
-import { setTenantName } from '../persistence/tenants.js';
+import { getTenantById, setTenantName } from '../persistence/tenants.js';
+import { type Scraper, runPricingBootstrap } from './pricing-bootstrap.js';
 import type { AgentTool, AgentTransport } from './runtime.js';
 
 const SET_BUSINESS_NAME_TOOL: AgentTool = {
@@ -164,6 +166,11 @@ export interface RunOnboarderTurnArgs {
   readonly tenantId: TenantId;
   readonly operatorId: OperatorId;
   readonly operatorMessage: string;
+  // Optional injection points so tests can stub external work.
+  // pricingBootstrapScraper overrides the default real-HTTP scraper that
+  // step 3's auto-trigger uses; pass it 'disabled' to skip the trigger
+  // entirely (tests that don't care about pricing-bootstrap mechanics).
+  readonly pricingBootstrapScraper?: Scraper | 'disabled';
 }
 
 export interface RunOnboarderTurnResult {
@@ -212,7 +219,11 @@ export async function runOnboarderTurn(
   const toolUse = result.toolUses[0];
   if (toolUse) {
     toolCallsMade += 1;
-    const dispatched = await dispatchTool(args.tenantId, toolUse.toolName, toolUse.input);
+    const ctx: DispatchContext = { transport: args.transport };
+    if (args.pricingBootstrapScraper !== undefined) {
+      Object.assign(ctx, { pricingBootstrapScraper: args.pricingBootstrapScraper });
+    }
+    const dispatched = await dispatchTool(args.tenantId, toolUse.toolName, toolUse.input, ctx);
     lastAgentText = dispatched.summary;
     viewPayload = dispatched.payload;
     updatedState = dispatched.state ?? updatedState;
@@ -239,10 +250,16 @@ interface DispatchedTool {
   readonly state: TenantOnboardingState | null;
 }
 
+interface DispatchContext {
+  readonly transport: AgentTransport;
+  readonly pricingBootstrapScraper?: Scraper | 'disabled';
+}
+
 async function dispatchTool(
   tenantId: TenantId,
   name: string,
   input: Readonly<Record<string, unknown>>,
+  ctx: DispatchContext,
 ): Promise<DispatchedTool> {
   switch (name) {
     case 'set_business_name':
@@ -250,7 +267,7 @@ async function dispatchTool(
     case 'record_services':
       return recordServices(tenantId, input);
     case 'record_web_presence':
-      return recordWebPresence(tenantId, input);
+      return recordWebPresence(tenantId, input, ctx);
     case 'complete_onboarding':
       return completeOnboarding(tenantId, input);
     default:
@@ -336,6 +353,7 @@ async function recordServices(
 async function recordWebPresence(
   tenantId: TenantId,
   input: Readonly<Record<string, unknown>>,
+  ctx: DispatchContext,
 ): Promise<DispatchedTool> {
   const websiteUrl = normalizeWebsiteUrl(input.websiteUrl);
   const currentPhone = readString(input.currentPhone)?.trim() || null;
@@ -357,6 +375,22 @@ async function recordWebPresence(
     stepData,
     nextStep: next,
   });
+
+  // Fire-and-forget pricing-bootstrap. The agent's summary promised the
+  // operator we'd "read your site for pricing"; this fulfills that
+  // promise asynchronously so the operator can keep moving while the
+  // scrape + LLM extraction run. The result lands as a
+  // propose_pricing_model action in the review queue. Failures
+  // (network, LLM, parse) are logged and swallowed — onboarding
+  // progress must not depend on a scrape succeeding.
+  //
+  // v0.5 limitation: fire-and-forget without retries. If the server
+  // restarts mid-scrape, the work is lost. Promoting this to a
+  // pg-boss job with proper retry semantics is the v0.6 follow-up.
+  if (websiteUrl && ctx.pricingBootstrapScraper !== 'disabled') {
+    void triggerPricingBootstrap(tenantId, websiteUrl, ctx);
+  }
+
   return {
     summary,
     payload: {
@@ -367,6 +401,36 @@ async function recordWebPresence(
     },
     state,
   };
+}
+
+async function triggerPricingBootstrap(
+  tenantId: TenantId,
+  websiteUrl: string,
+  ctx: DispatchContext,
+): Promise<void> {
+  try {
+    const tenant = await getTenantById(tenantId);
+    if (!tenant) return;
+    const runArgs: Parameters<typeof runPricingBootstrap>[0] = {
+      transport: ctx.transport,
+      input: {
+        tenantId,
+        operatorBusinessName: tenant.name,
+        websiteUrl,
+        invoiceSamples: [],
+        correlationId: null,
+      },
+    };
+    if (ctx.pricingBootstrapScraper && ctx.pricingBootstrapScraper !== 'disabled') {
+      Object.assign(runArgs, { scraper: ctx.pricingBootstrapScraper });
+    }
+    await runPricingBootstrap(runArgs);
+  } catch (err) {
+    logger.error(
+      { err: err instanceof Error ? err.message : String(err), tenantId, websiteUrl },
+      'pricing-bootstrap auto-trigger from onboarding failed',
+    );
+  }
 }
 
 // Terminal step: mark unwired intermediate steps as 'skipped' and stamp
