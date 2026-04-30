@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import { type Context, Hono } from 'hono';
+import PgBoss from 'pg-boss';
 import type { EmailSender } from '../adapters/email/interface.js';
 import { ResendEmailSender } from '../adapters/email/resend.js';
 import { AnthropicTransport } from '../adapters/llm/anthropic.js';
@@ -13,6 +14,7 @@ import { TelnyxAdapter } from '../adapters/telephony/telnyx.js';
 import type { AgentTransport } from '../agents/runtime.js';
 import { loadEnv } from '../config/env.js';
 import { DefaultGreetingProvider, type VoicemailGreetingProvider } from '../jobs/inbound-voice.js';
+import { makeBossEnqueue } from '../jobs/pricing-bootstrap-from-onboarding.js';
 import { RestTelnyxProvisioningClient, provisionTenantNumber } from '../jobs/provision-tenant.js';
 import { logger } from '../observability/logger.js';
 import { captureException, initSentry } from '../observability/sentry.js';
@@ -55,6 +57,11 @@ export interface BuildAppOptions {
   readonly telephony?: Telephony;
   readonly greetingProvider?: VoicemailGreetingProvider;
   readonly storage?: ObjectStorage;
+  // Override the production pricing-bootstrap enqueue (tests pass a
+  // stub or undefined; production wires the pg-boss-backed sender).
+  readonly pricingBootstrapEnqueue?:
+    | import('../jobs/pricing-bootstrap-from-onboarding.js').PricingBootstrapEnqueue
+    | undefined;
 }
 
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -248,11 +255,25 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   const phoneProvisioner = env.TELNYX_REEVE_API_KEY
     ? buildPhoneProvisioner(env.TELNYX_REEVE_API_KEY, baseUrl, signet)
     : undefined;
+
+  // Production pricing-bootstrap enqueue: sends a pg-boss job that the
+  // scheduler process picks up. Auto-disabled in non-production envs
+  // and when REEVE_DISABLE_PRICING_QUEUE is set — tests and dev fall
+  // back to inline fire-and-forget so pg-boss tables don't pollute
+  // ephemeral test DBs.
+  const pricingBootstrapEnqueue =
+    options.pricingBootstrapEnqueue !== undefined
+      ? options.pricingBootstrapEnqueue
+      : env.NODE_ENV === 'production' && !env.REEVE_DISABLE_PRICING_QUEUE
+        ? buildPricingBootstrapEnqueue(env.DATABASE_URL)
+        : undefined;
+
   app.route(
     '/',
     onboardingRoutes({
       transport: agentTransport,
       ...(phoneProvisioner ? { phoneProvisioner } : {}),
+      ...(pricingBootstrapEnqueue ? { pricingBootstrapEnqueue } : {}),
     }),
   );
 
@@ -335,6 +356,34 @@ function buildPhoneProvisioner(
       phoneNumber: result.phoneNumber,
       alreadyProvisioned: result.alreadyProvisioned,
     };
+  };
+}
+
+// Lazy-booted pg-boss instance for sending pricing-bootstrap jobs from
+// the web process. We only need send(), not work() — the scheduler
+// process is the consumer. boss.start() is called on first enqueue
+// and the resulting promise is cached. If start() fails (Postgres
+// blip), the next enqueue retries from scratch.
+let cachedPricingBoss: Promise<PgBoss> | undefined;
+function buildPricingBootstrapEnqueue(
+  databaseUrl: string,
+): import('../jobs/pricing-bootstrap-from-onboarding.js').PricingBootstrapEnqueue {
+  return async (data) => {
+    if (!cachedPricingBoss) {
+      cachedPricingBoss = (async () => {
+        const boss = new PgBoss(databaseUrl);
+        boss.on('error', (err) => {
+          logger.error({ err }, 'pricing-bootstrap pg-boss sender error');
+        });
+        await boss.start();
+        return boss;
+      })().catch((err) => {
+        cachedPricingBoss = undefined;
+        throw err;
+      });
+    }
+    const boss = await cachedPricingBoss;
+    await makeBossEnqueue(boss)(data);
   };
 }
 

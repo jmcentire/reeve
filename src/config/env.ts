@@ -28,6 +28,15 @@ const envSchema = z.object({
   TELNYX_REEVE_API_KEY: z.string().optional(),
   TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM: z.string().optional(),
 
+  // Set to 'true' to skip booting the pg-boss sender from the web
+  // process — used by tests and local dev where no scheduler is
+  // running. Production leaves this unset; the onboarder enqueues
+  // pricing-bootstrap jobs that the scheduler process consumes.
+  REEVE_DISABLE_PRICING_QUEUE: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+
   // <VENDOR>_REEVE_<ROLE> naming convention. Restricted key is optional —
   // sandbox dev uses the secret key directly; production wants restricted.
   GCP_REEVE_OAUTH_CLIENT_ID: z.string().optional(),

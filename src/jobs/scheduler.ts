@@ -22,6 +22,11 @@ import { runMorningSummaryCycle } from './morning-summary.js';
 import { shipOutboundActions } from './outbound-action.js';
 import { pollAllTenantsForCalendar } from './poll-calendar.js';
 import { pollAllTenantsForEmail } from './poll-gmail.js';
+import {
+  PRICING_BOOTSTRAP_QUEUE,
+  type PricingBootstrapJobData,
+  runPricingBootstrapJob,
+} from './pricing-bootstrap-from-onboarding.js';
 
 const GMAIL_CYCLE_NAME = 'reeve.poll-gmail-all-tenants';
 const CALENDAR_CYCLE_NAME = 'reeve.poll-calendar-all-tenants';
@@ -134,6 +139,28 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     } catch (err) {
       logger.error({ err }, 'draft cycle failed at the top level');
       throw err;
+    }
+  });
+
+  // Pricing-bootstrap-from-onboarding is event-triggered (not cron):
+  // the onboarder enqueues it when an operator gives a website at
+  // step 3. pg-boss handles retry on transient failure.
+  await boss.work<PricingBootstrapJobData>(PRICING_BOOTSTRAP_QUEUE, async (jobs) => {
+    for (const job of jobs) {
+      const start = Date.now();
+      try {
+        await runPricingBootstrapJob({ transport: agentTransport, data: job.data });
+        logger.info(
+          { tenantId: job.data.tenantId, duration_ms: Date.now() - start },
+          'pricing-bootstrap-from-onboarding job complete',
+        );
+      } catch (err) {
+        logger.error(
+          { err: err instanceof Error ? err.message : String(err), tenantId: job.data.tenantId },
+          'pricing-bootstrap-from-onboarding job failed; pg-boss will retry per the configured limit',
+        );
+        throw err;
+      }
     }
   });
 

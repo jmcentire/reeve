@@ -30,6 +30,7 @@ import type {
   TenantId,
   TenantOnboardingState,
 } from '../domain/types.js';
+import type { PricingBootstrapEnqueue } from '../jobs/pricing-bootstrap-from-onboarding.js';
 import { logger } from '../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../persistence/operator-chat.js';
 import { ensureOnboardingState, recordStepCompletion } from '../persistence/tenant-onboarding.js';
@@ -375,6 +376,12 @@ export interface RunOnboarderTurnArgs {
   // step 3's auto-trigger uses; pass it 'disabled' to skip the trigger
   // entirely (tests that don't care about pricing-bootstrap mechanics).
   readonly pricingBootstrapScraper?: Scraper | 'disabled';
+  // pricingBootstrapEnqueue, when set, takes priority over the inline
+  // scraper path: instead of running runPricingBootstrap inline, the
+  // onboarder enqueues a pg-boss job that the scheduler process picks
+  // up. Production wires this via makeBossEnqueue; tests pass a stub
+  // recorder. 'disabled' on the scraper still suppresses both paths.
+  readonly pricingBootstrapEnqueue?: PricingBootstrapEnqueue;
   // phoneProvisioner backs step 5. When 'disabled' or absent, the
   // tool records the operator's preference for later manual provision
   // (v0.5 concierge default). When set, the tool calls it and persists
@@ -439,6 +446,9 @@ export async function runOnboarderTurn(
     if (args.pricingBootstrapScraper !== undefined) {
       Object.assign(ctx, { pricingBootstrapScraper: args.pricingBootstrapScraper });
     }
+    if (args.pricingBootstrapEnqueue !== undefined) {
+      Object.assign(ctx, { pricingBootstrapEnqueue: args.pricingBootstrapEnqueue });
+    }
     if (args.phoneProvisioner !== undefined) {
       Object.assign(ctx, { phoneProvisioner: args.phoneProvisioner });
     }
@@ -472,6 +482,7 @@ interface DispatchedTool {
 interface DispatchContext {
   readonly transport: AgentTransport;
   readonly pricingBootstrapScraper?: Scraper | 'disabled';
+  readonly pricingBootstrapEnqueue?: PricingBootstrapEnqueue;
   readonly phoneProvisioner?: PhoneProvisioner | 'disabled';
   // Signet for OAuth credential lookups (step 4, 6, 7). Defaults to
   // getSignet() — tests can inject an in-memory stub.
@@ -636,19 +647,35 @@ async function recordWebPresence(
     nextStep: next,
   });
 
-  // Fire-and-forget pricing-bootstrap. The agent's summary promised the
-  // operator we'd "read your site for pricing"; this fulfills that
-  // promise asynchronously so the operator can keep moving while the
-  // scrape + LLM extraction run. The result lands as a
-  // propose_pricing_model action in the review queue. Failures
-  // (network, LLM, parse) are logged and swallowed — onboarding
-  // progress must not depend on a scrape succeeding.
+  // The agent's summary promised the operator we'd "read your site for
+  // pricing"; this fulfills that promise. Two paths:
   //
-  // v0.5 limitation: fire-and-forget without retries. If the server
-  // restarts mid-scrape, the work is lost. Promoting this to a
-  // pg-boss job with proper retry semantics is the v0.6 follow-up.
+  //   1. pricingBootstrapEnqueue set — production. Writes a row to the
+  //      pg-boss queue; the scheduler process picks it up. Persistent,
+  //      retried on transient failure (Telnyx 5xx, scrape timeout).
+  //   2. No enqueue — inline fire-and-forget via runPricingBootstrap
+  //      with the optional Scraper override. Used by tests and dev
+  //      environments without a running scheduler.
+  //
+  // 'disabled' on the scraper field suppresses both paths — for tests
+  // that don't want the side effect.
   if (websiteUrl && ctx.pricingBootstrapScraper !== 'disabled') {
-    void triggerPricingBootstrap(tenantId, websiteUrl, ctx);
+    if (ctx.pricingBootstrapEnqueue) {
+      try {
+        await ctx.pricingBootstrapEnqueue({
+          tenantId,
+          websiteUrl,
+          correlationId: null,
+        });
+      } catch (err) {
+        logger.error(
+          { err: err instanceof Error ? err.message : String(err), tenantId, websiteUrl },
+          'failed to enqueue pricing-bootstrap job',
+        );
+      }
+    } else {
+      void triggerPricingBootstrap(tenantId, websiteUrl, ctx);
+    }
   }
 
   return {

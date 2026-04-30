@@ -593,6 +593,120 @@ describe('runOnboarderTurn — step 3 pricing-bootstrap auto-trigger', () => {
     expect(scraperCalledWith).toBe('https://acme.example.com/');
   });
 
+  it('prefers pricingBootstrapEnqueue over inline scraper when both are set', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          vertical: 'plumbing',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing',
+    });
+
+    let scraperCalled = false;
+    const scraper: Scraper = async () => {
+      scraperCalled = true;
+      return { pages: [], errors: [] };
+    };
+    let enqueuedWith: { tenantId: string; websiteUrl: string } | null = null;
+    const enqueue = async (data: { tenantId: string; websiteUrl: string }) => {
+      enqueuedWith = { tenantId: data.tenantId, websiteUrl: data.websiteUrl };
+    };
+
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: 'https://acme.example.com',
+          currentPhone: null,
+          businessHours: 'M-F 8-5',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'https://acme.example.com',
+      pricingBootstrapScraper: scraper,
+      pricingBootstrapEnqueue: enqueue,
+    });
+
+    // The enqueue path took priority; the inline scraper was not called.
+    expect(enqueuedWith).toEqual({
+      tenantId: tenant.id,
+      websiteUrl: 'https://acme.example.com/',
+    });
+    expect(scraperCalled).toBe(false);
+  });
+
+  it('logs and continues when pricingBootstrapEnqueue throws (does not fail the step)', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          vertical: 'plumbing',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing',
+    });
+
+    const enqueue = async () => {
+      throw new Error('pg-boss not connected');
+    };
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: 'https://acme.example.com',
+          currentPhone: null,
+          businessHours: 'M-F 8-5',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'https://acme.example.com',
+      pricingBootstrapEnqueue: enqueue,
+    });
+    // Step 3 still completed despite the enqueue failure.
+    expect(result.state.completedSteps).toContain(3);
+    expect(result.state.currentStep).toBe(4);
+  });
+
   it('does not fire when websiteUrl is null', async () => {
     const tenant = await createTestTenant();
     const op = await createOperator(tenant.id, {

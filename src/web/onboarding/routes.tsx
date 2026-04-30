@@ -16,6 +16,7 @@ import type { FC } from 'hono/jsx';
 import { type PhoneProvisioner, runOnboarderTurn } from '../../agents/onboarder.js';
 import type { AgentTransport } from '../../agents/runtime.js';
 import type { TenantOnboardingState } from '../../domain/types.js';
+import type { PricingBootstrapEnqueue } from '../../jobs/pricing-bootstrap-from-onboarding.js';
 import { logger } from '../../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../../persistence/operator-chat.js';
 import { ensureOnboardingState, getOnboardingState } from '../../persistence/tenant-onboarding.js';
@@ -29,6 +30,11 @@ export interface OnboardingRoutesConfig {
   // (v0.5 concierge). Production buildApp wires
   // RestTelnyxProvisioningClient + provisionTenantNumber here.
   readonly phoneProvisioner?: PhoneProvisioner;
+  // Optional pg-boss-backed enqueue for the step-3 pricing-bootstrap
+  // trigger. When set, the onboarder writes a queue row instead of
+  // running the scrape inline; the scheduler process picks it up.
+  // When unset (dev / local), step 3 still fires inline.
+  readonly pricingBootstrapEnqueue?: PricingBootstrapEnqueue;
 }
 
 export function onboardingRoutes(config: OnboardingRoutesConfig): Hono {
@@ -83,6 +89,9 @@ export function onboardingRoutes(config: OnboardingRoutesConfig): Hono {
         operatorId: auth.operator.id,
         operatorMessage: message,
         ...(config.phoneProvisioner ? { phoneProvisioner: config.phoneProvisioner } : {}),
+        ...(config.pricingBootstrapEnqueue
+          ? { pricingBootstrapEnqueue: config.pricingBootstrapEnqueue }
+          : {}),
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
