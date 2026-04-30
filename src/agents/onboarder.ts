@@ -1,8 +1,9 @@
 // Onboarder agent. Walks a freshly-signed-up operator through the
 // eight-step v0.5 self-serve onboarding flow (see
-// docs/onboarding-flow-design.md). v0.5 slice 2 wires up steps 1 + 2;
-// later slices add web-presence scrape, OAuth, phone-number provisioning,
-// Stripe Connect, QBO ingest, and the first-conversation rehearsal.
+// docs/onboarding-flow-design.md). Steps 1-3 wired today (business
+// name, services, web presence); later slices add OAuth (Gmail +
+// Calendar), phone-number provisioning, Stripe Connect, QBO ingest,
+// and the first-conversation rehearsal.
 //
 // Shape note: unlike the receptionist or operator agents, the onboarder's
 // tools mutate state directly rather than queuing actions for review. The
@@ -42,6 +43,38 @@ const SET_BUSINESS_NAME_TOOL: AgentTool = {
       },
     },
     required: ['name', 'summary'],
+  },
+};
+
+const RECORD_WEB_PRESENCE_TOOL: AgentTool = {
+  name: 'record_web_presence',
+  description:
+    "Step 3 of onboarding. Records the operator's website URL, current business phone, and business hours, then advances the cursor to step 4. Call when the operator has answered the web-presence questions; if they don't have a website, pass websiteUrl as null and continue with phone + hours. Pricing scraping fires as a follow-up (not in this tool) — your summary should mention that you'll read their site in the background and surface anything you find in their review queue.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      websiteUrl: {
+        type: ['string', 'null'],
+        description:
+          "Public-facing site URL the operator pasted, or null if they don't have one. Should look like a URL (https://...); if the operator typed a bare domain, normalize to a URL form.",
+      },
+      currentPhone: {
+        type: ['string', 'null'],
+        description:
+          "Current business phone number in E.164 form (+15555550199). Null if the operator declined to share or doesn't have one. This is just for context — Reeve isn't taking it over yet.",
+      },
+      businessHours: {
+        type: 'string',
+        description:
+          'Business hours in the operator\'s own words ("M-F 8-5, Saturday by appointment", "24/7 emergency only", etc.). Plain text — Reeve normalizes to a structured shape later.',
+      },
+      summary: {
+        type: 'string',
+        description:
+          "One short sentence the operator sees in chat. If they gave a website, mention you'll read it in the background. Example: \"Got it — I'll read your site for pricing and surface what I find. Next up, I'll need access to your inbox and calendar.\"",
+      },
+    },
+    required: ['businessHours', 'summary'],
   },
 };
 
@@ -88,7 +121,11 @@ const RECORD_SERVICES_TOOL: AgentTool = {
   },
 };
 
-const ONBOARDER_TOOLS: readonly AgentTool[] = [SET_BUSINESS_NAME_TOOL, RECORD_SERVICES_TOOL];
+const ONBOARDER_TOOLS: readonly AgentTool[] = [
+  SET_BUSINESS_NAME_TOOL,
+  RECORD_SERVICES_TOOL,
+  RECORD_WEB_PRESENCE_TOOL,
+];
 
 let cachedPrompt: string | undefined;
 
@@ -124,8 +161,8 @@ export async function runOnboarderTurn(
 
   const state = await ensureOnboardingState(args.tenantId);
   const prompt = (await loadOnboarderPrompt()).concat(
-    `\n\n## Current step\n\nYou are at step ${state.currentStep} of 8. Steps 1-2 are wired; ${
-      state.currentStep > 2 ? 'the future-slice fallback applies.' : 'proceed normally.'
+    `\n\n## Current step\n\nYou are at step ${state.currentStep} of 8. Steps 1-3 are wired; ${
+      state.currentStep > 3 ? 'the future-slice fallback applies.' : 'proceed normally.'
     }\n`,
   );
 
@@ -191,6 +228,8 @@ async function dispatchTool(
       return setBusinessName(tenantId, input);
     case 'record_services':
       return recordServices(tenantId, input);
+    case 'record_web_presence':
+      return recordWebPresence(tenantId, input);
     default:
       return {
         summary: `I tried to call ${name}, but I don't know that tool yet.`,
@@ -269,6 +308,58 @@ async function recordServices(
     },
     state,
   };
+}
+
+async function recordWebPresence(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+): Promise<DispatchedTool> {
+  const websiteUrl = normalizeWebsiteUrl(input.websiteUrl);
+  const currentPhone = readString(input.currentPhone)?.trim() || null;
+  const businessHours = readString(input.businessHours)?.trim();
+  const summary = readString(input.summary) ?? 'Web-presence info saved.';
+  if (!businessHours) {
+    return {
+      summary: 'I needed at least your business hours for step 3. What hours do you usually work?',
+      payload: null,
+      state: null,
+    };
+  }
+  const next: OnboardingStep = 4;
+  const stepData: Record<string, unknown> = { businessHours };
+  if (websiteUrl) stepData.websiteUrl = websiteUrl;
+  if (currentPhone) stepData.currentPhone = currentPhone;
+  const state = await recordStepCompletion(tenantId, {
+    step: 3,
+    stepData,
+    nextStep: next,
+  });
+  return {
+    summary,
+    payload: {
+      kind: 'onboarding_step_complete',
+      step: 3,
+      nextStep: next,
+      detail: stepData,
+    },
+    state,
+  };
+}
+
+// Light-touch URL normalization. If the operator typed a bare domain
+// ("acmeplumbing.com"), tack on https://. Anything that doesn't parse
+// becomes null and gets dropped — we don't want to persist garbage.
+function normalizeWebsiteUrl(value: unknown): string | null {
+  const s = readString(value)?.trim();
+  if (!s) return null;
+  const candidate = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+  try {
+    const u = new URL(candidate);
+    if (u.hostname.length === 0 || !u.hostname.includes('.')) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
 }
 
 function readString(value: unknown): string | null {

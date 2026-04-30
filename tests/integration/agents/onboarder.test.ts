@@ -258,6 +258,146 @@ describe('runOnboarderTurn — step 2 (record_services)', () => {
   });
 });
 
+describe('runOnboarderTurn — step 3 (record_web_presence)', () => {
+  async function advanceToStep3(label: string) {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: `${label}@example.com`,
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing',
+    });
+    return { tenant, op };
+  }
+
+  it('records web presence with all fields and advances to step 4', async () => {
+    const { tenant, op } = await advanceToStep3('webfull');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: 'https://acme.example.com',
+          currentPhone: '+15035550199',
+          businessHours: 'M-F 8-5, Saturday by appointment',
+          summary: "I'll read your site in the background.",
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'https://acme.example.com, 503-555-0199, M-F 8-5',
+    });
+
+    expect(result.state.currentStep).toBe(4);
+    expect(result.state.completedSteps).toEqual([1, 2, 3]);
+    const step3 = result.state.stepData['3'] as {
+      websiteUrl: string;
+      currentPhone: string;
+      businessHours: string;
+    };
+    expect(step3.websiteUrl).toBe('https://acme.example.com/');
+    expect(step3.currentPhone).toBe('+15035550199');
+    expect(step3.businessHours).toMatch(/M-F 8-5/);
+  });
+
+  it('accepts a bare domain by normalizing to https://', async () => {
+    const { tenant, op } = await advanceToStep3('webbare');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: 'acme.example.com',
+          currentPhone: null,
+          businessHours: '24/7 emergency',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'acme.example.com',
+    });
+    const step3 = result.state.stepData['3'] as { websiteUrl?: string };
+    expect(step3.websiteUrl).toBe('https://acme.example.com/');
+  });
+
+  it('drops a malformed URL and still records the rest', async () => {
+    const { tenant, op } = await advanceToStep3('webbad');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: 'not a url',
+          currentPhone: null,
+          businessHours: 'whenever',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'not a url',
+    });
+    const step3 = result.state.stepData['3'] as Record<string, unknown>;
+    expect(step3.websiteUrl).toBeUndefined();
+    expect(step3.businessHours).toBe('whenever');
+    expect(result.state.currentStep).toBe(4);
+  });
+
+  it('advances even without a website (operator may not have one)', async () => {
+    const { tenant, op } = await advanceToStep3('webnone');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: null,
+          currentPhone: '+15035550199',
+          businessHours: 'M-Sa 7am-7pm',
+          summary: 'No website is fine.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'no website',
+    });
+    expect(result.state.currentStep).toBe(4);
+    const step3 = result.state.stepData['3'] as Record<string, unknown>;
+    expect(step3.websiteUrl).toBeUndefined();
+    expect(step3.currentPhone).toBe('+15035550199');
+  });
+
+  it('refuses if business hours are missing', async () => {
+    const { tenant, op } = await advanceToStep3('webhours');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: 'https://acme.example.com',
+          currentPhone: null,
+          businessHours: '',
+          summary: 'Saved.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: '',
+    });
+    expect(result.agentTurn.content).toMatch(/business hours/i);
+    expect(result.state.currentStep).toBe(3); // didn't advance
+  });
+});
+
 describe('runOnboarderTurn — non-tool-using turn', () => {
   it('passes through plain text replies without state changes', async () => {
     const tenant = await createTestTenant();
