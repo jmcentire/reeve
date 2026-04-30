@@ -55,21 +55,33 @@ export async function checkPolicies(input: PolicyCheckInput): Promise<readonly P
   return violations;
 }
 
-// Pure rule dispatch. Each known policy key maps to a rule function
-// that examines the action and returns a violation or null. Unknown
-// keys are silently ignored — policies on the wire that this version
-// of reeve doesn't recognize are forward compat, not failures.
+// Pure rule dispatch via a registry. Each known policy key maps to a
+// rule function that examines the action and returns a violation or
+// null. Unknown keys are silently ignored — policies on the wire that
+// this version of reeve doesn't recognize are forward compat, not
+// failures.
+//
+// The registry shape (vs. a switch) keeps each rule's registration
+// adjacent to its definition AND becomes the natural extension point
+// for plugin-contributed rules when the marketplace SDK arrives
+// (task #56, see docs/marketplace-threat-model.md).
+
+export type PolicyRule = (policy: TenantPolicy, input: PolicyCheckInput) => PolicyViolation | null;
+
+const policyRules = new Map<string, PolicyRule>();
+
+export function registerPolicyRule(key: string, rule: PolicyRule): void {
+  policyRules.set(key, rule);
+}
+
+// Exported for tests that want to reset registry state.
+export function __test_clearPolicyRules(): void {
+  policyRules.clear();
+}
+
 function applyRule(policy: TenantPolicy, input: PolicyCheckInput): PolicyViolation | null {
-  switch (policy.key) {
-    case 'no_sundays':
-      return noSundaysRule(policy, input);
-    case 'pricing_min_amount':
-      return pricingMinAmountRule(policy, input);
-    case 'refund_max_amount':
-      return refundMaxAmountRule(policy, input);
-    default:
-      return null;
-  }
+  const rule = policyRules.get(policy.key);
+  return rule ? rule(policy, input) : null;
 }
 
 function noSundaysRule(policy: TenantPolicy, input: PolicyCheckInput): PolicyViolation | null {
@@ -168,3 +180,11 @@ function formatCents(cents: number): string {
   const dollars = cents / 100;
   return dollars.toFixed(2);
 }
+
+// First-party policy rules registered at module load. New rules add a
+// function above and a registerPolicyRule call here; the operator
+// agent's prompt at src/agents/prompts/operator.md documents which
+// keys are known to the system.
+registerPolicyRule('no_sundays', noSundaysRule);
+registerPolicyRule('pricing_min_amount', pricingMinAmountRule);
+registerPolicyRule('refund_max_amount', refundMaxAmountRule);

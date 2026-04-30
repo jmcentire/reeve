@@ -132,6 +132,39 @@ interface ShipOneOutcome {
   readonly kind: 'shipped' | 'unsupported';
 }
 
+// Action-handler registry. Replaces what used to be a switch on
+// action.actionType inside shipOne. The motivating refactor: every
+// new action type added a new `case`, and the same action types
+// also had to be registered in the hypervisor's review-class map
+// (src/hypervisor/review-classes.ts) and the policies registry
+// (src/hypervisor/policies.ts). A registry keeps the registration
+// near the handler instead of distributed across switch arms.
+//
+// The registry also becomes the natural extension point when the
+// plugin SDK arrives (task #55, see docs/marketplace-threat-model.md):
+// plugins call registerActionHandler from their manifest's loader.
+// Until then, all registrations are first-party at module load time.
+
+export interface ShipOneDeps {
+  readonly emailSender: TenantEmailSender;
+  readonly telephony?: Telephony;
+}
+
+export type ActionHandler = (action: Action, deps: ShipOneDeps) => Promise<ShipOneOutcome>;
+
+const actionHandlers = new Map<string, ActionHandler>();
+
+export function registerActionHandler(actionType: string, handler: ActionHandler): void {
+  actionHandlers.set(actionType, handler);
+}
+
+// Exported for tests that want to reset registry state. Production
+// code never calls this; module-load-time registrations are the
+// single source of truth.
+export function __test_clearActionHandlers(): void {
+  actionHandlers.clear();
+}
+
 // Re-check tenant policies at ship time. Policies that were added or
 // changed between propose-time approval and now must still apply —
 // the operator's pricing floor or refund cap should not be bypassed by
@@ -166,40 +199,22 @@ class PolicyViolationError extends Error {
   }
 }
 
-async function shipOne(
-  action: Action,
-  deps: { emailSender: TenantEmailSender; telephony?: Telephony },
-): Promise<ShipOneOutcome> {
+async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcome> {
   await enforceShipTimePolicies(action);
-  switch (action.actionType) {
-    case 'send_email_reply':
-      await shipEmailReply(action, deps.emailSender);
-      return { kind: 'shipped' };
-    case 'send_sms_reply':
-      if (!deps.telephony) {
-        logger.warn(
-          { actionId: action.id },
-          'outbound shipper: send_sms_reply skipped (no telephony adapter configured)',
-        );
-        return { kind: 'unsupported' };
-      }
-      await shipSmsReply(action, deps.telephony);
-      return { kind: 'shipped' };
-    case 'set_tenant_policy':
-      await shipTenantPolicy(action);
-      return { kind: 'shipped' };
-    default:
-      // Unsupported action types stay 'approved' but un-shipped. They
-      // surface here every cycle until either:
-      //   (a) a future shipper handler is added for the action type, or
-      //   (b) the operator rejects them.
-      // We log once per cycle so the backlog is visible without spamming.
-      logger.warn(
-        { actionId: action.id, actionType: action.actionType },
-        'outbound shipper: no handler for action type',
-      );
-      return { kind: 'unsupported' };
+  const handler = actionHandlers.get(action.actionType);
+  if (!handler) {
+    // Unsupported action types stay 'approved' but un-shipped. They
+    // surface here every cycle until either:
+    //   (a) a future shipper handler is registered for the action type, or
+    //   (b) the operator rejects them.
+    // We log once per cycle so the backlog is visible without spamming.
+    logger.warn(
+      { actionId: action.id, actionType: action.actionType },
+      'outbound shipper: no handler for action type',
+    );
+    return { kind: 'unsupported' };
   }
+  return handler(action, deps);
 }
 
 async function shipSmsReply(action: Action, telephony: Telephony): Promise<void> {
@@ -295,3 +310,30 @@ async function shipEmailReply(action: Action, sender: TenantEmailSender): Promis
 function readString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
+
+// First-party action handlers registered at module load. Each
+// adapts the type-specific helper above into the registry's uniform
+// (action, deps) → ShipOneOutcome signature. New action types add a
+// helper above and a registerActionHandler call here; nothing else
+// in this file changes.
+registerActionHandler('send_email_reply', async (action, deps) => {
+  await shipEmailReply(action, deps.emailSender);
+  return { kind: 'shipped' };
+});
+
+registerActionHandler('send_sms_reply', async (action, deps) => {
+  if (!deps.telephony) {
+    logger.warn(
+      { actionId: action.id },
+      'outbound shipper: send_sms_reply skipped (no telephony adapter configured)',
+    );
+    return { kind: 'unsupported' };
+  }
+  await shipSmsReply(action, deps.telephony);
+  return { kind: 'shipped' };
+});
+
+registerActionHandler('set_tenant_policy', async (action) => {
+  await shipTenantPolicy(action);
+  return { kind: 'shipped' };
+});

@@ -7,12 +7,7 @@
 // (never downgrade). That keeps the classifier monotonically safer —
 // adding a new override never makes an action ship more easily.
 
-import {
-  type ActionType,
-  DEFAULT_REVIEW_CLASS,
-  type ReviewClass,
-  UNKNOWN_ACTION_REVIEW_CLASS,
-} from './review-classes.js';
+import { type ReviewClass, defaultReviewClassFor } from './review-classes.js';
 
 const QUOTE_SENSITIVE_THRESHOLD_CENTS = 500_000; // $5,000
 
@@ -42,10 +37,7 @@ export function classifyAction(args: ClassifyArgs): ReviewClass {
 }
 
 function baselineReviewClass(actionType: string): ReviewClass {
-  if (Object.hasOwn(DEFAULT_REVIEW_CLASS, actionType)) {
-    return DEFAULT_REVIEW_CLASS[actionType as ActionType];
-  }
-  return UNKNOWN_ACTION_REVIEW_CLASS;
+  return defaultReviewClassFor(actionType);
 }
 
 // Quotes >= $5,000 are sensitive. Below that, the default 'standard'

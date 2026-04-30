@@ -87,3 +87,34 @@ export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
 // proposes something we haven't taught the hypervisor about, treat it
 // as sensitive so a human looks before it ships.
 export const UNKNOWN_ACTION_REVIEW_CLASS: ReviewClass = 'sensitive';
+
+// Plugin-contributed review-class overlay. Built-in action types live
+// in DEFAULT_REVIEW_CLASS above (preserved as a Record so the union
+// type stays compile-time-checked). Plugin-contributed action types
+// register here at module load. defaultReviewClassFor consults both,
+// preferring DEFAULT_REVIEW_CLASS for first-party (since the union
+// type lookup is structurally checked) and the overlay for runtime
+// extensions.
+const reviewClassOverlay = new Map<string, ReviewClass>();
+
+export function registerActionTypeReviewClass(actionType: string, cls: ReviewClass): void {
+  reviewClassOverlay.set(actionType, cls);
+}
+
+// Exported for tests that want to reset registry state.
+export function __test_clearReviewClassOverlay(): void {
+  reviewClassOverlay.clear();
+}
+
+// Single accessor used by the classifier and any future caller. Built-
+// in types resolve from DEFAULT_REVIEW_CLASS; plugin-registered types
+// resolve from the overlay; anything else falls back to the
+// fail-safe sensitive class.
+export function defaultReviewClassFor(actionType: string): ReviewClass {
+  if (Object.hasOwn(DEFAULT_REVIEW_CLASS, actionType)) {
+    return DEFAULT_REVIEW_CLASS[actionType as ActionType];
+  }
+  const overlay = reviewClassOverlay.get(actionType);
+  if (overlay !== undefined) return overlay;
+  return UNKNOWN_ACTION_REVIEW_CLASS;
+}
