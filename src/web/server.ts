@@ -246,8 +246,6 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
     (env.ANTHROPIC_API_KEY
       ? new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY })
       : noopAgentTransport());
-  app.route('/', operatorChatRoutes({ transport: agentTransport }));
-
   // Production phone provisioner: wraps provisionTenantNumber +
   // RestTelnyxProvisioningClient. Only constructed when TELNYX_REEVE_API_KEY
   // is set; otherwise step 5 falls back to concierge mode (records the
@@ -260,13 +258,22 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // scheduler process picks up. Auto-disabled in non-production envs
   // and when REEVE_DISABLE_PRICING_QUEUE is set — tests and dev fall
   // back to inline fire-and-forget so pg-boss tables don't pollute
-  // ephemeral test DBs.
+  // ephemeral test DBs. Shared between onboarding (step-3 trigger)
+  // and the operator chat (refresh_pricing_scrape tool).
   const pricingBootstrapEnqueue =
     options.pricingBootstrapEnqueue !== undefined
       ? options.pricingBootstrapEnqueue
       : env.NODE_ENV === 'production' && !env.REEVE_DISABLE_PRICING_QUEUE
         ? buildPricingBootstrapEnqueue(env.DATABASE_URL)
         : undefined;
+
+  app.route(
+    '/',
+    operatorChatRoutes({
+      transport: agentTransport,
+      ...(pricingBootstrapEnqueue ? { pricingBootstrapEnqueue } : {}),
+    }),
+  );
 
   app.route(
     '/',

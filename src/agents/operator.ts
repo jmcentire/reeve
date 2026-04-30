@@ -20,6 +20,7 @@ import {
   decideWithPolicies,
   getCurrentPhase,
 } from '../hypervisor/index.js';
+import type { PricingBootstrapEnqueue } from '../jobs/pricing-bootstrap-from-onboarding.js';
 import { logger } from '../observability/logger.js';
 import { type ActionId, createAction } from '../persistence/actions.js';
 import { getConversationTimeline } from '../persistence/conversation-timeline.js';
@@ -28,6 +29,7 @@ import { type CustomerProfile, getCustomerProfile } from '../persistence/custome
 import { listCustomers } from '../persistence/customers.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../persistence/operator-chat.js';
 import { listActiveOperatorsByRole } from '../persistence/operators.js';
+import { getOnboardingState } from '../persistence/tenant-onboarding.js';
 import type { AgentTool, AgentTransport, AgentTurnResult } from './runtime.js';
 
 const MAX_TURNS = 4; // operator → agent → tool → agent reply
@@ -114,6 +116,23 @@ const PROPOSE_POLICY_TOOL: AgentTool = {
   },
 };
 
+const REFRESH_PRICING_SCRAPE_TOOL: AgentTool = {
+  name: 'refresh_pricing_scrape',
+  description:
+    "Re-read the operator's website for current pricing. Use when the operator says they updated their site, asks Reeve to refresh pricing, or you suspect the model is stale (older than ~30 days). The scrape runs in the background; a propose_pricing_model action lands in the review queue when the agent extracts something. Requires an enqueueScrape function to be configured (production has it; dev/test fall back to inline). The current website URL is read from onboarding step_data — if onboarding didn't capture one, the tool refuses politely.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      summary: {
+        type: 'string',
+        description:
+          'One short sentence the operator sees in chat. Be concrete about what happens next. Example: "Reading acme.example.com now — I\'ll surface the new pricing in your queue when I\'m done."',
+      },
+    },
+    required: ['summary'],
+  },
+};
+
 // Logistics-as-tool. v0.5 keeps Logistics inside the operator-facing
 // agent (one chat surface) rather than spinning up a separate role; the
 // kernel below ranks technicians for a job using their skill profiles.
@@ -168,6 +187,7 @@ const OPERATOR_TOOLS: readonly AgentTool[] = [
   RENDER_CUSTOMER_PROFILE_TOOL,
   PROPOSE_POLICY_TOOL,
   FIND_ELIGIBLE_OPERATORS_TOOL,
+  REFRESH_PRICING_SCRAPE_TOOL,
 ];
 
 // Tools whose output IS the agent's reply rather than data fed back
@@ -181,6 +201,11 @@ const RENDERING_TOOLS = new Set(['render_customer_profile', 'find_eligible_opera
 // at the queued proposal so the operator can approve it from the review
 // queue (or, in 6c+, inline in the chat).
 const PROPOSAL_TOOLS = new Set(['propose_tenant_policy']);
+
+// Tools that fire-and-forget a side effect (no view payload, no queued
+// action). The agent's call terminates the loop with the summary; the
+// background work lands in the review queue when it produces an action.
+const ACTION_ONLY_TOOLS = new Set(['refresh_pricing_scrape']);
 
 let cachedPrompt: string | undefined;
 
@@ -196,6 +221,9 @@ export interface RunOperatorTurnArgs {
   readonly tenantId: TenantId;
   readonly tenantName: string;
   readonly operatorId: OperatorId;
+  // Optional pg-boss-backed enqueue used by refresh_pricing_scrape.
+  // Falls back to inline runPricingBootstrap when unset (dev/test).
+  readonly pricingBootstrapEnqueue?: PricingBootstrapEnqueue;
   // The operator's role is the proposer of any action this turn queues.
   // The hypervisor's classifier escalates apprentice-proposed actions one
   // rung up the strictness ladder; non-apprentice roles are no-ops.
@@ -270,6 +298,20 @@ export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOpe
       );
       lastAgentText = proposal.summary;
       proposedActionId = proposal.actionId;
+      break;
+    }
+
+    // Action-only tools terminate the loop too: they fire a
+    // background side effect (e.g. enqueue a pricing-bootstrap job)
+    // and the agent's summary is the operator-visible reply.
+    if (ACTION_ONLY_TOOLS.has(toolUse.toolName)) {
+      const result = await runActionOnlyTool(
+        args.tenantId,
+        toolUse.toolName,
+        toolUse.input,
+        args.pricingBootstrapEnqueue,
+      );
+      lastAgentText = result.summary;
       break;
     }
 
@@ -526,6 +568,59 @@ function serializeCustomerProfile(profile: CustomerProfile): Record<string, unkn
 interface ProposalResult {
   readonly summary: string;
   readonly actionId: ActionId | null;
+}
+
+interface ActionOnlyResult {
+  readonly summary: string;
+}
+
+async function runActionOnlyTool(
+  tenantId: TenantId,
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+  enqueue: PricingBootstrapEnqueue | undefined,
+): Promise<ActionOnlyResult> {
+  switch (name) {
+    case 'refresh_pricing_scrape':
+      return refreshPricingScrape(tenantId, input, enqueue);
+    default:
+      return { summary: `I tried to fire ${name} but I don't know how.` };
+  }
+}
+
+async function refreshPricingScrape(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+  enqueue: PricingBootstrapEnqueue | undefined,
+): Promise<ActionOnlyResult> {
+  const summary = readString(input.summary) ?? 'Refreshing pricing scrape.';
+  const state = await getOnboardingState(tenantId);
+  const step3 = state?.stepData?.['3'] as Record<string, unknown> | undefined;
+  const websiteUrl = step3 && typeof step3.websiteUrl === 'string' ? step3.websiteUrl : null;
+  if (!websiteUrl) {
+    return {
+      summary:
+        "I don't have a website URL on file from onboarding — can't scrape one. If you've added a site since, share the URL and I'll add it.",
+    };
+  }
+  if (!enqueue) {
+    return {
+      summary:
+        'Pricing scrape is configured for production only — in this environment the scheduler queue is disabled.',
+    };
+  }
+  try {
+    await enqueue({ tenantId, websiteUrl, correlationId: null });
+  } catch (err) {
+    logger.error(
+      { err: err instanceof Error ? err.message : String(err), tenantId, websiteUrl },
+      'refresh_pricing_scrape: failed to enqueue',
+    );
+    return {
+      summary: `I couldn't queue the scrape just now: ${err instanceof Error ? err.message : 'unknown error'}. Try again in a minute?`,
+    };
+  }
+  return { summary };
 }
 
 async function runProposalTool(

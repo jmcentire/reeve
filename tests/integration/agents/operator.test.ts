@@ -461,4 +461,88 @@ describe('runOperatorTurn', () => {
     const pending = await listPendingActions(tenant.id);
     expect(pending.find((a) => a.actionType === 'set_tenant_policy')).toBeUndefined();
   });
+
+  it('refresh_pricing_scrape enqueues with the website URL from onboarding step 3', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    // Seed onboarding state with a recorded website.
+    const { ensureOnboardingState, recordStepCompletion } = await import(
+      '../../../src/persistence/tenant-onboarding.js'
+    );
+    await ensureOnboardingState(tenant.id);
+    await recordStepCompletion(tenant.id, {
+      step: 3,
+      stepData: { websiteUrl: 'https://acme.example.com', businessHours: 'M-F 8-5' },
+      nextStep: 4,
+    });
+
+    let enqueuedWith: { tenantId: string; websiteUrl: string } | null = null;
+    const enqueue = async (data: {
+      tenantId: string;
+      websiteUrl: string;
+      correlationId: string | null;
+    }) => {
+      enqueuedWith = { tenantId: data.tenantId, websiteUrl: data.websiteUrl };
+    };
+
+    const transport = new ScriptedTransport([
+      toolUseResponse('refresh_pricing_scrape', {
+        summary: 'Reading acme.example.com now — refreshed pricing will land in your queue.',
+      }),
+    ]);
+    const result = await runOperatorTurn({
+      transport,
+      tenantId: tenant.id,
+      tenantName: 'Acme',
+      operatorId: op.id,
+      operatorRole: op.role,
+      operatorMessage: 're-read my site',
+      pricingBootstrapEnqueue: enqueue,
+    });
+    expect(result.agentTurn.content).toMatch(/Reading acme.example.com/);
+    expect(enqueuedWith).toEqual({
+      tenantId: tenant.id,
+      websiteUrl: 'https://acme.example.com',
+    });
+  });
+
+  it('refresh_pricing_scrape refuses politely when no website is on file', async () => {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: 'op@example.com',
+      displayName: 'Op',
+      status: 'active',
+    });
+    const { ensureOnboardingState, recordStepCompletion } = await import(
+      '../../../src/persistence/tenant-onboarding.js'
+    );
+    await ensureOnboardingState(tenant.id);
+    await recordStepCompletion(tenant.id, {
+      step: 3,
+      stepData: { websiteUrl: null, businessHours: 'M-F 8-5' },
+      nextStep: 4,
+    });
+    const enqueue = async () => {
+      throw new Error('should not have been called');
+    };
+    const transport = new ScriptedTransport([
+      toolUseResponse('refresh_pricing_scrape', {
+        summary: 'On it.',
+      }),
+    ]);
+    const result = await runOperatorTurn({
+      transport,
+      tenantId: tenant.id,
+      tenantName: 'Acme',
+      operatorId: op.id,
+      operatorRole: op.role,
+      operatorMessage: 're-read my site',
+      pricingBootstrapEnqueue: enqueue,
+    });
+    expect(result.agentTurn.content).toMatch(/website URL on file/);
+  });
 });

@@ -11,6 +11,7 @@ import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
 import { runOperatorTurn } from '../../agents/operator.js';
 import type { AgentTransport } from '../../agents/runtime.js';
+import type { PricingBootstrapEnqueue } from '../../jobs/pricing-bootstrap-from-onboarding.js';
 import { logger } from '../../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../../persistence/operator-chat.js';
 import { getTenantById } from '../../persistence/tenants.js';
@@ -19,6 +20,7 @@ import { ViewRenderer } from './views.js';
 
 export interface OperatorChatRoutesConfig {
   readonly transport: AgentTransport;
+  readonly pricingBootstrapEnqueue?: PricingBootstrapEnqueue;
 }
 
 export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
@@ -60,6 +62,9 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
         operatorId: auth.operator.id,
         operatorRole: auth.operator.role,
         operatorMessage: message,
+        ...(config.pricingBootstrapEnqueue
+          ? { pricingBootstrapEnqueue: config.pricingBootstrapEnqueue }
+          : {}),
       });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
