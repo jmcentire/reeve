@@ -646,6 +646,113 @@ describe('runOnboarderTurn — step 3 pricing-bootstrap auto-trigger', () => {
   });
 });
 
+describe('runOnboarderTurn — step 4 (inbox + calendar OAuth)', () => {
+  async function advanceToStep4(label: string) {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: `${label}@example.com`,
+      displayName: 'Op',
+      status: 'active',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          vertical: 'plumbing',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: null,
+          currentPhone: null,
+          businessHours: 'M-F 8-5',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'no website',
+    });
+    return { tenant, op };
+  }
+
+  it('refuses to advance when google credentials are not in signet', async () => {
+    const { tenant, op } = await advanceToStep4('nocred');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_inbox_calendar_oauth', { summary: 'Connected.' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'done',
+    });
+    expect(result.agentTurn.content).toMatch(/connection yet/i);
+    expect(result.state.completedSteps).not.toContain(4);
+  });
+
+  it('advances when google access token is present in signet', async () => {
+    const { tenant, op } = await advanceToStep4('hascred');
+    const { getSignet } = await import('../../../src/signet/stub.js');
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'fake.access.token',
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_inbox_calendar_oauth', {
+          summary: 'Got it — Gmail and Calendar connected.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'done',
+    });
+    expect(result.state.currentStep).toBe(5);
+    expect(result.state.completedSteps).toContain(4);
+    const step4 = result.state.stepData['4'] as Record<string, unknown>;
+    expect(step4.source).toBe('oauth');
+  });
+
+  it('skip_inbox_calendar advances with a recorded reason', async () => {
+    const { tenant, op } = await advanceToStep4('skipping');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('skip_inbox_calendar', {
+          reason: 'no_workspace',
+          summary: 'Skipping for now — connect later if you want auto-email replies.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'no Gmail',
+    });
+    expect(result.state.currentStep).toBe(5);
+    expect(result.state.completedSteps).toContain(4);
+    const step4 = result.state.stepData['4'] as Record<string, unknown>;
+    expect(step4.skipped).toBe(true);
+    expect(step4.reason).toBe('no_workspace');
+  });
+});
+
 describe('runOnboarderTurn — step 5 (provision_phone_number)', () => {
   async function advanceToStep5(label: string) {
     const tenant = await createTestTenant();
@@ -809,6 +916,164 @@ describe('runOnboarderTurn — step 5 (provision_phone_number)', () => {
     // Step 5 step_data is preserved — completeOnboarding skipped over it.
     expect(step5.phoneNumber).toBe('+15035550199');
     expect(step5.skipped).toBeUndefined();
+  });
+});
+
+describe('runOnboarderTurn — step 6 (Stripe Connect) and step 7 (QuickBooks)', () => {
+  async function advanceToStep6(label: string) {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: `${label}@example.com`,
+      displayName: 'Op',
+      status: 'active',
+    });
+    // Walk through 1-5 with skip path on step 4 (no OAuth needed) and
+    // concierge mode on step 5 (no Telnyx).
+    for (const turn of [
+      ['set_business_name', { name: 'Acme', summary: 'OK' }],
+      [
+        'record_services',
+        {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          vertical: 'plumbing',
+          summary: 'OK',
+        },
+      ],
+      [
+        'record_web_presence',
+        { websiteUrl: null, currentPhone: null, businessHours: 'M-F 8-5', summary: 'OK' },
+      ],
+      ['skip_inbox_calendar', { reason: 'no_workspace', summary: 'Skipping.' }],
+      ['provision_phone_number', { areaCode: null, summary: 'OK.' }],
+    ] as const) {
+      await runOnboarderTurn({
+        transport: new ScriptedTransport([toolUseResponse(turn[0], turn[1])]),
+        tenantId: tenant.id,
+        operatorId: op.id,
+        operatorMessage: 'next',
+      });
+    }
+    return { tenant, op };
+  }
+
+  it('record_stripe_connect refuses without a connected_account_id in signet', async () => {
+    const { tenant, op } = await advanceToStep6('stripenocred');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_stripe_connect', { summary: 'Stripe linked.' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'done',
+    });
+    expect(result.agentTurn.content).toMatch(/Stripe Connect account linked/i);
+    expect(result.state.completedSteps).not.toContain(6);
+  });
+
+  it('record_stripe_connect advances when connected_account_id is in signet', async () => {
+    const { tenant, op } = await advanceToStep6('stripeok');
+    const { getSignet } = await import('../../../src/signet/stub.js');
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'stripe',
+      credentialKey: 'connected_account_id',
+      value: 'acct_test_123',
+      expiresAt: null,
+    });
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_stripe_connect', { summary: 'Stripe is in.' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'done',
+    });
+    expect(result.state.currentStep).toBe(7);
+    expect(result.state.completedSteps).toContain(6);
+    const step6 = result.state.stepData['6'] as Record<string, unknown>;
+    expect(step6.connectedAccountId).toBe('acct_test_123');
+  });
+
+  it('skip_stripe_connect advances with the recorded reason', async () => {
+    const { tenant, op } = await advanceToStep6('stripeskip');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('skip_stripe_connect', {
+          reason: 'other_processor',
+          summary: 'OK — no Reeve invoicing for now.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'I use Square',
+    });
+    expect(result.state.currentStep).toBe(7);
+    const step6 = result.state.stepData['6'] as Record<string, unknown>;
+    expect(step6.skipped).toBe(true);
+    expect(step6.reason).toBe('other_processor');
+  });
+
+  it('skip_quickbooks advances to step 8 (the common case)', async () => {
+    const { tenant, op } = await advanceToStep6('qboskip');
+    // Skip step 6 first to land on 7.
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('skip_stripe_connect', {
+          reason: 'connect_later',
+          summary: 'Later.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'later',
+    });
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('skip_quickbooks', {
+          reason: 'no_qbo',
+          summary: 'No QBO is fine.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: "I don't use it",
+    });
+    expect(result.state.currentStep).toBe(8);
+    const step7 = result.state.stepData['7'] as Record<string, unknown>;
+    expect(step7.skipped).toBe(true);
+  });
+
+  it('record_quickbooks advances when intuit oauth_access_token is in signet', async () => {
+    const { tenant, op } = await advanceToStep6('qboconnect');
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('skip_stripe_connect', { reason: 'connect_later', summary: 'Later.' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'later',
+    });
+    const { getSignet } = await import('../../../src/signet/stub.js');
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'intuit',
+      credentialKey: 'oauth_access_token',
+      value: 'qbo.token.value',
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_quickbooks', { summary: 'QBO connected.' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'done',
+    });
+    expect(result.state.currentStep).toBe(8);
+    expect(result.state.completedSteps).toContain(7);
   });
 });
 

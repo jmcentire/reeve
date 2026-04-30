@@ -1,17 +1,25 @@
 // Onboarder agent. Walks a freshly-signed-up operator through the
 // eight-step v0.5 self-serve onboarding flow (see
-// docs/onboarding-flow-design.md). Steps 1, 2, 3, 5, and 8 wired
-// today (business name, services + vertical, web presence, phone
-// number, terminal commitment); steps 4 (Gmail/Calendar OAuth),
-// 6 (Stripe Connect), and 7 (QuickBooks) land in later slices.
-// complete_onboarding fast-forwards through any still-unwired
-// steps without clobbering already-completed step_data.
+// docs/onboarding-flow-design.md). All eight steps are wired:
+// 1. set_business_name — capture tenant.name
+// 2. record_services — services + detected vertical
+// 3. record_web_presence — URL, phone, hours; fires pricing-bootstrap
+// 4. record_inbox_calendar_oauth | skip_inbox_calendar — Gmail+Calendar
+// 5. provision_phone_number — Telnyx number (or concierge)
+// 6. record_stripe_connect | skip_stripe_connect — payment processor
+// 7. record_quickbooks | skip_quickbooks — accounting (optional)
+// 8. complete_onboarding — terminal commitment to Phase 1
 //
-// Shape note: unlike the receptionist or operator agents, the onboarder's
-// tools mutate state directly rather than queuing actions for review. The
-// operator is the principal during onboarding — there is no review queue
-// for "did I really tell you my business name?". The hypervisor still
-// gates customer-facing actions in Phase 1; this agent is pre-Phase-1.
+// Shape note: unlike the receptionist or operator agents, the
+// onboarder's tools mutate state directly rather than queuing actions
+// for review. The operator is the principal during onboarding —
+// there is no review queue for "did I tell you my business name?".
+// The hypervisor still gates customer-facing actions in Phase 1;
+// this agent is pre-Phase-1.
+//
+// complete_onboarding fast-forwards through any still-unrecorded
+// steps without clobbering already-completed step_data — re-recording
+// a completed step would replace its data with the skipped marker.
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +33,8 @@ import { logger } from '../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../persistence/operator-chat.js';
 import { ensureOnboardingState, recordStepCompletion } from '../persistence/tenant-onboarding.js';
 import { getTenantById, setTenantName } from '../persistence/tenants.js';
+import type { SignetClient } from '../signet/interface.js';
+import { getSignet } from '../signet/stub.js';
 import { type Scraper, runPricingBootstrap } from './pricing-bootstrap.js';
 import type { AgentTool, AgentTransport } from './runtime.js';
 
@@ -130,6 +140,120 @@ const RECORD_SERVICES_TOOL: AgentTool = {
   },
 };
 
+const RECORD_INBOX_CALENDAR_OAUTH_TOOL: AgentTool = {
+  name: 'record_inbox_calendar_oauth',
+  description:
+    "Step 4 of onboarding. Confirms that the operator has finished the Gmail + Google Calendar OAuth round-trip and advances the cursor to step 5. The tool verifies that a Google access token is now in Signet for this tenant; if not, it returns a polite refusal so the agent can ask the operator to retry. Use after instructing them to click the OAuth link (which lives in the chat as a clickable link the agent renders, or as a separate panel in the onboarding UI). If the operator says they don't use Gmail or want to skip, call skip_inbox_calendar instead.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      summary: {
+        type: 'string',
+        description:
+          'One short sentence the operator sees in chat. Acknowledge the connection and tee up step 5. Example: "Got it — Gmail and Calendar connected. Next, let\'s pick you a phone number."',
+      },
+    },
+    required: ['summary'],
+  },
+};
+
+const SKIP_INBOX_CALENDAR_TOOL: AgentTool = {
+  name: 'skip_inbox_calendar',
+  description:
+    "Step 4 — skip path. Records that the operator declined Gmail + Calendar (no Google Workspace, prefers email-free operation, etc.) and advances the cursor to step 5. The agent should be honest in its summary that some Reeve capabilities (auto-drafting email replies, calendar awareness) won't be available until the operator connects later.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      reason: {
+        type: 'string',
+        description:
+          'Short label — "no_workspace", "prefers_phone_only", "connect_later", or similar. Stored on step_data[\'4\'] for audit.',
+      },
+      summary: {
+        type: 'string',
+        description: 'One short sentence the operator sees in chat.',
+      },
+    },
+    required: ['reason', 'summary'],
+  },
+};
+
+const RECORD_STRIPE_CONNECT_TOOL: AgentTool = {
+  name: 'record_stripe_connect',
+  description:
+    "Step 6 of onboarding. Confirms that the operator has linked their Stripe Connect account and advances the cursor to step 7. The tool verifies that a stripe connected_account_id is in Signet for this tenant. Stripe KYC may still be in review (1-3 days for some operators) — that's expected and the cursor still advances; the tenant.stripe_pending flag (set by the Stripe-Connect onboarding flow) gates send_quote and issue_refund actions until KYC clears. If the operator can't complete Stripe right now, call skip_stripe_connect.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      summary: {
+        type: 'string',
+        description:
+          "One short sentence the operator sees in chat. Acknowledge the connection. Note KYC explicitly if their account is in review — the operator should know what they're seeing in their Stripe dashboard.",
+      },
+    },
+    required: ['summary'],
+  },
+};
+
+const SKIP_STRIPE_CONNECT_TOOL: AgentTool = {
+  name: 'skip_stripe_connect',
+  description:
+    "Step 6 — skip path. Records that the operator deferred Stripe Connect (KYC barriers, already uses a different processor, will set up later) and advances the cursor to step 7. Without Stripe, Reeve can't draft invoices or process refunds — be honest about that.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      reason: {
+        type: 'string',
+        description:
+          'Short label — "kyc_barrier", "other_processor", "connect_later", "no_payment_processing", or similar. Stored on step_data[\'6\'].',
+      },
+      summary: {
+        type: 'string',
+        description: 'One short sentence the operator sees in chat.',
+      },
+    },
+    required: ['reason', 'summary'],
+  },
+};
+
+const RECORD_QUICKBOOKS_TOOL: AgentTool = {
+  name: 'record_quickbooks',
+  description:
+    "Step 7 of onboarding (optional). Confirms that the operator has linked their QuickBooks Online account and advances the cursor to step 8. The tool verifies that an Intuit oauth_access_token is in Signet. QuickBooks isn't required — many operators won't have it. The skip path (skip_quickbooks) is the common case; only call this tool when the operator actually completed the OAuth.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      summary: {
+        type: 'string',
+        description:
+          'One short sentence the operator sees in chat. Acknowledge the connection and tee up step 8.',
+      },
+    },
+    required: ['summary'],
+  },
+};
+
+const SKIP_QUICKBOOKS_TOOL: AgentTool = {
+  name: 'skip_quickbooks',
+  description:
+    "Step 7 — skip path (the common case). Records that the operator doesn't use QuickBooks or wants to connect it later, and advances the cursor to step 8. No capability loss for v0.5 — Reeve learns customers as they reach out.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      reason: {
+        type: 'string',
+        description:
+          'Short label — "no_qbo", "connect_later", "different_accounting_software", or similar. Stored on step_data[\'7\'].',
+      },
+      summary: {
+        type: 'string',
+        description: 'One short sentence the operator sees in chat.',
+      },
+    },
+    required: ['reason', 'summary'],
+  },
+};
+
 const PROVISION_PHONE_NUMBER_TOOL: AgentTool = {
   name: 'provision_phone_number',
   description:
@@ -178,7 +302,13 @@ const ONBOARDER_TOOLS: readonly AgentTool[] = [
   SET_BUSINESS_NAME_TOOL,
   RECORD_SERVICES_TOOL,
   RECORD_WEB_PRESENCE_TOOL,
+  RECORD_INBOX_CALENDAR_OAUTH_TOOL,
+  SKIP_INBOX_CALENDAR_TOOL,
   PROVISION_PHONE_NUMBER_TOOL,
+  RECORD_STRIPE_CONNECT_TOOL,
+  SKIP_STRIPE_CONNECT_TOOL,
+  RECORD_QUICKBOOKS_TOOL,
+  SKIP_QUICKBOOKS_TOOL,
   COMPLETE_ONBOARDING_TOOL,
 ];
 
@@ -245,7 +375,7 @@ export async function runOnboarderTurn(
   // customer message and the questions in step 3+ can specialize.
   const vertical = readVertical(state);
   const prompt = (await loadOnboarderPrompt()).concat(
-    `\n\n## Current step\n\nYou are at step ${state.currentStep} of 8. Steps 1-3 wire to dedicated tools; steps 4-7 are not yet wired (call complete_onboarding to fast-forward through them after a brief rehearsal); step 8 is the terminal commitment.\n`,
+    `\n\n## Current step\n\nYou are at step ${state.currentStep} of 8. All eight steps are wired — pick the tool that matches the current step. complete_onboarding (step 8) is the terminal commitment.\n`,
     vertical
       ? `\n\n## Detected vertical\n\nThis tenant's vertical is **${vertical}**. Use that to pick vertical-appropriate questions in step 3 (e.g., HVAC operators care about refrigerant license; groomers about boarding policy) and a vertical-appropriate customer message in the step-8 rehearsal.\n`
       : '\n',
@@ -314,6 +444,9 @@ interface DispatchContext {
   readonly transport: AgentTransport;
   readonly pricingBootstrapScraper?: Scraper | 'disabled';
   readonly phoneProvisioner?: PhoneProvisioner | 'disabled';
+  // Signet for OAuth credential lookups (step 4, 6, 7). Defaults to
+  // getSignet() — tests can inject an in-memory stub.
+  readonly signet?: SignetClient;
 }
 
 async function dispatchTool(
@@ -329,8 +462,20 @@ async function dispatchTool(
       return recordServices(tenantId, input);
     case 'record_web_presence':
       return recordWebPresence(tenantId, input, ctx);
+    case 'record_inbox_calendar_oauth':
+      return recordInboxCalendarOauth(tenantId, input, ctx);
+    case 'skip_inbox_calendar':
+      return skipInboxCalendar(tenantId, input);
     case 'provision_phone_number':
       return provisionPhoneNumber(tenantId, input, ctx);
+    case 'record_stripe_connect':
+      return recordStripeConnect(tenantId, input, ctx);
+    case 'skip_stripe_connect':
+      return skipStripeConnect(tenantId, input);
+    case 'record_quickbooks':
+      return recordQuickbooks(tenantId, input, ctx);
+    case 'skip_quickbooks':
+      return skipQuickbooks(tenantId, input);
     case 'complete_onboarding':
       return completeOnboarding(tenantId, input);
     default:
@@ -517,6 +662,66 @@ async function triggerPricingBootstrap(
   }
 }
 
+async function recordInboxCalendarOauth(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+  ctx: DispatchContext,
+): Promise<DispatchedTool> {
+  const summary = readString(input.summary) ?? 'Inbox + calendar connected.';
+  const signet = ctx.signet ?? getSignet();
+  const accessToken = await signet.get(tenantId, 'google', 'oauth_access_token');
+  if (!accessToken) {
+    return {
+      summary:
+        "I don't see the Gmail/Calendar connection yet. Did you finish the OAuth round-trip? If yes, give me a moment and try again — credentials sync after the redirect.",
+      payload: null,
+      state: null,
+    };
+  }
+  const next: OnboardingStep = 5;
+  const stepData = { connectedAt: new Date().toISOString(), source: 'oauth' };
+  const state = await recordStepCompletion(tenantId, {
+    step: 4,
+    stepData,
+    nextStep: next,
+  });
+  return {
+    summary,
+    payload: {
+      kind: 'onboarding_step_complete',
+      step: 4,
+      nextStep: next,
+      detail: { connected: true },
+    },
+    state,
+  };
+}
+
+async function skipInboxCalendar(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+): Promise<DispatchedTool> {
+  const reason = readString(input.reason)?.trim() || 'unspecified';
+  const summary = readString(input.summary) ?? 'Skipping inbox + calendar for now.';
+  const next: OnboardingStep = 5;
+  const stepData = { skipped: true, reason };
+  const state = await recordStepCompletion(tenantId, {
+    step: 4,
+    stepData,
+    nextStep: next,
+  });
+  return {
+    summary,
+    payload: {
+      kind: 'onboarding_step_complete',
+      step: 4,
+      nextStep: next,
+      detail: stepData,
+    },
+    state,
+  };
+}
+
 async function provisionPhoneNumber(
   tenantId: TenantId,
   input: Readonly<Record<string, unknown>>,
@@ -596,6 +801,130 @@ function readAreaCode(value: unknown): string | null {
   const s = readString(value)?.trim();
   if (!s) return null;
   return /^\d{3}$/.test(s) ? s : null;
+}
+
+async function recordStripeConnect(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+  ctx: DispatchContext,
+): Promise<DispatchedTool> {
+  const summary = readString(input.summary) ?? 'Stripe connected.';
+  const signet = ctx.signet ?? getSignet();
+  const cred = await signet.get(tenantId, 'stripe', 'connected_account_id');
+  if (!cred) {
+    return {
+      summary:
+        "I don't see a Stripe Connect account linked yet. Did you finish the Stripe onboarding flow? If you're stuck, want to skip and connect later?",
+      payload: null,
+      state: null,
+    };
+  }
+  const next: OnboardingStep = 7;
+  const stepData = {
+    connectedAccountId: cred.value,
+    connectedAt: new Date().toISOString(),
+    source: 'oauth',
+  };
+  const state = await recordStepCompletion(tenantId, {
+    step: 6,
+    stepData,
+    nextStep: next,
+  });
+  return {
+    summary,
+    payload: {
+      kind: 'onboarding_step_complete',
+      step: 6,
+      nextStep: next,
+      detail: { connected: true },
+    },
+    state,
+  };
+}
+
+async function skipStripeConnect(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+): Promise<DispatchedTool> {
+  const reason = readString(input.reason)?.trim() || 'unspecified';
+  const summary = readString(input.summary) ?? 'Skipping Stripe Connect for now.';
+  const next: OnboardingStep = 7;
+  const stepData = { skipped: true, reason };
+  const state = await recordStepCompletion(tenantId, {
+    step: 6,
+    stepData,
+    nextStep: next,
+  });
+  return {
+    summary,
+    payload: {
+      kind: 'onboarding_step_complete',
+      step: 6,
+      nextStep: next,
+      detail: stepData,
+    },
+    state,
+  };
+}
+
+async function recordQuickbooks(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+  ctx: DispatchContext,
+): Promise<DispatchedTool> {
+  const summary = readString(input.summary) ?? 'QuickBooks connected.';
+  const signet = ctx.signet ?? getSignet();
+  const cred = await signet.get(tenantId, 'intuit', 'oauth_access_token');
+  if (!cred) {
+    return {
+      summary:
+        "I don't see a QuickBooks connection yet. Did you finish the OAuth round-trip? If you'd rather skip QBO entirely, just say so.",
+      payload: null,
+      state: null,
+    };
+  }
+  const next: OnboardingStep = 8;
+  const stepData = { connectedAt: new Date().toISOString(), source: 'oauth' };
+  const state = await recordStepCompletion(tenantId, {
+    step: 7,
+    stepData,
+    nextStep: next,
+  });
+  return {
+    summary,
+    payload: {
+      kind: 'onboarding_step_complete',
+      step: 7,
+      nextStep: next,
+      detail: { connected: true },
+    },
+    state,
+  };
+}
+
+async function skipQuickbooks(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+): Promise<DispatchedTool> {
+  const reason = readString(input.reason)?.trim() || 'no_qbo';
+  const summary = readString(input.summary) ?? 'No QuickBooks — fine.';
+  const next: OnboardingStep = 8;
+  const stepData = { skipped: true, reason };
+  const state = await recordStepCompletion(tenantId, {
+    step: 7,
+    stepData,
+    nextStep: next,
+  });
+  return {
+    summary,
+    payload: {
+      kind: 'onboarding_step_complete',
+      step: 7,
+      nextStep: next,
+      detail: stepData,
+    },
+    state,
+  };
 }
 
 // Terminal step: mark unwired intermediate steps as 'skipped' and stamp

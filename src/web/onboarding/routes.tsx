@@ -168,10 +168,73 @@ const OnboardingShell: FC<{ state: TenantOnboardingState; turns: readonly ChatTu
 }) => (
   <>
     <StepIndicator state={state} />
+    <ConnectPanel step={state.currentStep} completedSteps={state.completedSteps} />
     <div class="mt-4">
       <OnboardingThread turns={turns} />
     </div>
   </>
+);
+
+// Per-step connect-action panel. Steps 4, 6, 7 launch external OAuth
+// flows; the panel renders whichever links are relevant to the current
+// step. Hidden once the step has completed (in completedSteps) so a
+// returning operator doesn't see stale "Connect" buttons. The hrefs
+// point at existing OAuth routes — they redirect to /onboarding on
+// completion (browser navigation, not HTMX).
+const ConnectPanel: FC<{
+  step: TenantOnboardingState['currentStep'];
+  completedSteps: TenantOnboardingState['completedSteps'];
+}> = ({ step, completedSteps }) => {
+  if (completedSteps.includes(step)) return null;
+  if (step === 4) {
+    return (
+      <ConnectCard
+        title="Step 4 — connect Gmail + Calendar"
+        body="Reeve needs read access to draft replies and see your day. You can revoke any time."
+        href="/oauth/connect/google"
+        ctaLabel="Connect Gmail + Calendar"
+      />
+    );
+  }
+  if (step === 6) {
+    return (
+      <ConnectCard
+        title="Step 6 — link Stripe Connect"
+        body="Stripe stays in your control — Reeve drafts invoices, you take the money. KYC may take 1–3 days."
+        href="/stripe/connect/start"
+        ctaLabel="Connect Stripe"
+      />
+    );
+  }
+  if (step === 7) {
+    return (
+      <ConnectCard
+        title="Step 7 — QuickBooks (optional)"
+        body="Optional — connect QBO so Reeve has invoice history when those customers reach out. Skip if you don't use QuickBooks."
+        href="/oauth/connect/intuit"
+        ctaLabel="Connect QuickBooks"
+      />
+    );
+  }
+  return null;
+};
+
+const ConnectCard: FC<{
+  title: string;
+  body: string;
+  href: string;
+  ctaLabel: string;
+}> = ({ title, body, href, ctaLabel }) => (
+  <article class="mt-3 rounded-md border border-sky-200 bg-sky-50 p-3 text-sm">
+    <h3 class="font-medium text-sky-900">{title}</h3>
+    <p class="mt-1 text-sky-800">{body}</p>
+    <a
+      href={href}
+      class="mt-2 inline-block rounded-md bg-sky-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-800"
+    >
+      {ctaLabel}
+    </a>
+  </article>
 );
 
 const StepIndicator: FC<{ state: TenantOnboardingState }> = ({ state }) => {
