@@ -398,6 +398,112 @@ describe('runOnboarderTurn — step 3 (record_web_presence)', () => {
   });
 });
 
+describe('runOnboarderTurn — step 8 (complete_onboarding)', () => {
+  async function advanceToStep4(label: string) {
+    const tenant = await createTestTenant();
+    const op = await createOperator(tenant.id, {
+      email: `${label}@example.com`,
+      displayName: 'Op',
+      status: 'active',
+    });
+    // Steps 1-3 done.
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('set_business_name', { name: 'Acme', summary: 'OK' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'Acme',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_services', {
+          rawText: 'plumbing',
+          services: [{ name: 'plumbing', description: 'Plumbing.' }],
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'plumbing',
+    });
+    await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('record_web_presence', {
+          websiteUrl: null,
+          currentPhone: null,
+          businessHours: 'M-F 8-5',
+          summary: 'OK',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'no website',
+    });
+    return { tenant, op };
+  }
+
+  it('skips steps 4-7 and stamps completedAt on step 8', async () => {
+    const { tenant, op } = await advanceToStep4('graduate');
+    const result = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('complete_onboarding', {
+          summary: "OK, you're live. Phase 1 is on.",
+          rehearsalNotes: 'Operator prefers terse, no apologies.',
+        }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: "I'm ready",
+    });
+
+    expect(result.state.completedAt).not.toBeNull();
+    expect(result.state.completedSteps).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(result.state.currentStep).toBe(8);
+    // Skipped steps recorded with the marker; step 8 has phase1Active.
+    const data = result.state.stepData;
+    expect((data['4'] as Record<string, unknown>).skipped).toBe(true);
+    expect((data['5'] as Record<string, unknown>).skipped).toBe(true);
+    expect((data['6'] as Record<string, unknown>).skipped).toBe(true);
+    expect((data['7'] as Record<string, unknown>).skipped).toBe(true);
+    expect((data['8'] as Record<string, unknown>).phase1Active).toBe(true);
+    expect((data['8'] as Record<string, unknown>).rehearsalNotes).toBe(
+      'Operator prefers terse, no apologies.',
+    );
+
+    expect(result.agentTurn.content).toMatch(/Phase 1/);
+    const view = (result.agentTurn.payload as { view?: Record<string, unknown> }).view;
+    expect(view?.step).toBe(8);
+    expect(((view as Record<string, unknown>).detail as Record<string, unknown>).completed).toBe(
+      true,
+    );
+  });
+
+  it('is idempotent: re-running complete_onboarding does not double-stamp completedAt', async () => {
+    const { tenant, op } = await advanceToStep4('idempot');
+    const first = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('complete_onboarding', { summary: 'Done.' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'ok',
+    });
+    const firstCompletedAt = first.state.completedAt;
+    expect(firstCompletedAt).not.toBeNull();
+
+    const second = await runOnboarderTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('complete_onboarding', { summary: 'Done again.' }),
+      ]),
+      tenantId: tenant.id,
+      operatorId: op.id,
+      operatorMessage: 'ok',
+    });
+    expect(second.state.completedAt?.getTime()).toBe(firstCompletedAt?.getTime());
+  });
+});
+
 describe('runOnboarderTurn — non-tool-using turn', () => {
   it('passes through plain text replies without state changes', async () => {
     const tenant = await createTestTenant();

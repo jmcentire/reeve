@@ -121,10 +121,33 @@ const RECORD_SERVICES_TOOL: AgentTool = {
   },
 };
 
+const COMPLETE_ONBOARDING_TOOL: AgentTool = {
+  name: 'complete_onboarding',
+  description:
+    "Step 8 of onboarding (the terminal step). Marks steps 4-7 as skipped (those aren't wired in v0.5) and completes step 8, transitioning the tenant out of onboarding. Call this after the operator has done a 1-2 turn rehearsal and indicated they're ready to start Phase 1. The next page they see is /operator/review-queue, which will be empty until real customer interactions arrive.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      summary: {
+        type: 'string',
+        description:
+          'One short sentence the operator sees in chat. Concrete about what just happened. Example: "OK, you\'re live. Phase 1 is on — every action I propose will land in your review queue. Customer interactions will start flowing here."',
+      },
+      rehearsalNotes: {
+        type: 'string',
+        description:
+          'Optional brief summary of what the operator corrected during the rehearsal — feeds the apprentice as labeled examples once Phase 2 ships. Example: "Operator prefers terse messages, no apology for missed calls, always include trip charge."',
+      },
+    },
+    required: ['summary'],
+  },
+};
+
 const ONBOARDER_TOOLS: readonly AgentTool[] = [
   SET_BUSINESS_NAME_TOOL,
   RECORD_SERVICES_TOOL,
   RECORD_WEB_PRESENCE_TOOL,
+  COMPLETE_ONBOARDING_TOOL,
 ];
 
 let cachedPrompt: string | undefined;
@@ -161,9 +184,7 @@ export async function runOnboarderTurn(
 
   const state = await ensureOnboardingState(args.tenantId);
   const prompt = (await loadOnboarderPrompt()).concat(
-    `\n\n## Current step\n\nYou are at step ${state.currentStep} of 8. Steps 1-3 are wired; ${
-      state.currentStep > 3 ? 'the future-slice fallback applies.' : 'proceed normally.'
-    }\n`,
+    `\n\n## Current step\n\nYou are at step ${state.currentStep} of 8. Steps 1-3 wire to dedicated tools; steps 4-7 are not yet wired (call complete_onboarding to fast-forward through them after a brief rehearsal); step 8 is the terminal commitment.\n`,
   );
 
   const recent = await listChatTurns(args.tenantId, args.operatorId, {
@@ -230,6 +251,8 @@ async function dispatchTool(
       return recordServices(tenantId, input);
     case 'record_web_presence':
       return recordWebPresence(tenantId, input);
+    case 'complete_onboarding':
+      return completeOnboarding(tenantId, input);
     default:
       return {
         summary: `I tried to call ${name}, but I don't know that tool yet.`,
@@ -341,6 +364,51 @@ async function recordWebPresence(
       step: 3,
       nextStep: next,
       detail: stepData,
+    },
+    state,
+  };
+}
+
+// Terminal step: mark unwired intermediate steps as 'skipped' and stamp
+// step 8 as complete. completedAt gets set on step 8, which is the
+// signal that flips the tenant out of onboarding (per
+// recordStepCompletion's terminal-step rule).
+async function completeOnboarding(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+): Promise<DispatchedTool> {
+  const summary = readString(input.summary) ?? "You're set up. Phase 1 is on.";
+  const rehearsalNotes = readString(input.rehearsalNotes)?.trim() || null;
+
+  // Walk through steps 4-7, recording each as skipped. We do them in
+  // sequence so the cursor advances cleanly through each. If any of
+  // these become wired in a later slice, this fast-forward becomes
+  // unnecessary and the operator goes through them normally.
+  const skippedSteps: readonly OnboardingStep[] = [4, 5, 6, 7];
+  for (const step of skippedSteps) {
+    await recordStepCompletion(tenantId, {
+      step,
+      stepData: { skipped: true, reason: 'unwired_in_v05' },
+      nextStep: (step + 1) as OnboardingStep,
+    });
+  }
+
+  // Stamp step 8. completedAt is set by recordStepCompletion when
+  // step === 8 and completed_at is currently null.
+  const stepData: Record<string, unknown> = { phase1Active: true };
+  if (rehearsalNotes) stepData.rehearsalNotes = rehearsalNotes;
+  const state = await recordStepCompletion(tenantId, {
+    step: 8,
+    stepData,
+    nextStep: 8,
+  });
+  return {
+    summary,
+    payload: {
+      kind: 'onboarding_step_complete',
+      step: 8,
+      nextStep: 8,
+      detail: { completed: true, skippedSteps },
     },
     state,
   };
