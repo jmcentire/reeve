@@ -3,7 +3,8 @@
 // The hypervisor decides ship/queue/reject; this module records the
 // decision and tracks the operator's eventual disposition.
 
-import type { CustomerId, OperatorId, TenantId } from '../domain/types.js';
+import { actionCategoriesVisibleToRole, actionCategoryFor } from '../domain/operator-authority.js';
+import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
 import type { ReviewClass } from '../hypervisor/index.js';
 import { getAuthPool } from './auth-pool.js';
 import type { ConversationId } from './conversations.js';
@@ -46,6 +47,11 @@ export interface Action {
   readonly customerId: CustomerId | null;
   readonly conversationId: ConversationId | null;
   readonly correlationId: string | null;
+  // Operator the Logistics agent (or whichever role proposed) earmarked
+  // to handle this work. NULL until routing has happened, or for action
+  // categories where assignment doesn't apply (financial, policy,
+  // restricted_op).
+  readonly assignedOperatorId: OperatorId | null;
   readonly shippedAt: Date | null;
   readonly externalSendId: string | null;
   readonly createdAt: Date;
@@ -68,11 +74,17 @@ interface Row {
   readonly customer_id: string | null;
   readonly conversation_id: string | null;
   readonly correlation_id: string | null;
+  readonly assigned_operator_id: string | null;
   readonly shipped_at: Date | null;
   readonly external_send_id: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
+
+const ACTION_COLUMNS = `id, tenant_id, proposed_by, action_type, review_class, confidence,
+        payload, rationale, disposition, payload_final,
+        operator_id, decided_at, customer_id, conversation_id, correlation_id,
+        assigned_operator_id, shipped_at, external_send_id, created_at, updated_at`;
 
 function rowToAction(row: Row): Action {
   return {
@@ -91,6 +103,7 @@ function rowToAction(row: Row): Action {
     customerId: row.customer_id ? (row.customer_id as CustomerId) : null,
     conversationId: row.conversation_id ? (row.conversation_id as ConversationId) : null,
     correlationId: row.correlation_id,
+    assignedOperatorId: row.assigned_operator_id ? (row.assigned_operator_id as OperatorId) : null,
     shippedAt: row.shipped_at,
     externalSendId: row.external_send_id,
     createdAt: row.created_at,
@@ -109,6 +122,7 @@ export interface CreateActionArgs {
   readonly customerId?: CustomerId | null;
   readonly conversationId?: ConversationId | null;
   readonly correlationId?: string | null;
+  readonly assignedOperatorId?: OperatorId | null;
 }
 
 // withTenant already opens BEGIN/COMMIT around its callback (see
@@ -121,13 +135,11 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
       `INSERT INTO actions (
           tenant_id, proposed_by, action_type, review_class, confidence,
           payload, rationale, disposition,
-          customer_id, conversation_id, correlation_id
+          customer_id, conversation_id, correlation_id,
+          assigned_operator_id
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-        RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
-                  payload, rationale, disposition, payload_final,
-                  operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                  shipped_at, external_send_id, created_at, updated_at`,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        RETURNING ${ACTION_COLUMNS}`,
       [
         tenantId,
         args.proposedBy,
@@ -140,6 +152,7 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
         args.customerId ?? null,
         args.conversationId ?? null,
         args.correlationId ?? null,
+        args.assignedOperatorId ?? null,
       ],
     );
     const row = result.rows[0];
@@ -166,10 +179,7 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
 export async function getActionById(tenantId: TenantId, id: ActionId): Promise<Action | null> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<Row>(
-      `SELECT id, tenant_id, proposed_by, action_type, review_class, confidence,
-              payload, rationale, disposition, payload_final,
-              operator_id, decided_at, customer_id, conversation_id, correlation_id,
-              shipped_at, external_send_id, created_at, updated_at
+      `SELECT ${ACTION_COLUMNS}
          FROM actions WHERE id = $1`,
       [id],
     );
@@ -191,10 +201,7 @@ export async function listPendingActions(
   return withTenant(tenantId, async (client) => {
     if (options.customerId !== undefined) {
       const result = await client.query<Row>(
-        `SELECT id, tenant_id, proposed_by, action_type, review_class, confidence,
-                payload, rationale, disposition, payload_final,
-                operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                shipped_at, external_send_id, created_at, updated_at
+        `SELECT ${ACTION_COLUMNS}
            FROM actions
           WHERE disposition = 'pending'
             AND customer_id = $1
@@ -205,10 +212,7 @@ export async function listPendingActions(
       return result.rows.map(rowToAction);
     }
     const result = await client.query<Row>(
-      `SELECT id, tenant_id, proposed_by, action_type, review_class, confidence,
-              payload, rationale, disposition, payload_final,
-              operator_id, decided_at, customer_id, conversation_id, correlation_id,
-              shipped_at, external_send_id, created_at, updated_at
+      `SELECT ${ACTION_COLUMNS}
          FROM actions
         WHERE disposition = 'pending'
         ORDER BY created_at ASC
@@ -216,6 +220,36 @@ export async function listPendingActions(
       [limit],
     );
     return result.rows.map(rowToAction);
+  });
+}
+
+// Role-scoped pending-action listing. Filters in the application layer
+// rather than SQL because the action_type → category map lives in the
+// domain module (and may grow plugin-supplied categories at v1). With the
+// 100-action LIMIT this is trivial; if review queues ever grow past that,
+// promote the filter to SQL with a generated category column or a
+// CASE-based predicate.
+//
+// Assignment narrowing (in addition to category):
+//   apprentice — sees only actions assigned to them
+//   journeyman — sees actions assigned to them OR unassigned (the
+//                shared-operations queue)
+//   owner / read_only / bookkeeper — assignment is not a filter
+export async function listPendingActionsForRole(
+  tenantId: TenantId,
+  role: OperatorRole,
+  viewerOperatorId: OperatorId,
+  options: ListPendingActionsOptions = {},
+): Promise<readonly Action[]> {
+  const visible = new Set(actionCategoriesVisibleToRole(role));
+  const all = await listPendingActions(tenantId, options);
+  return all.filter((a) => {
+    if (!visible.has(actionCategoryFor(a.actionType))) return false;
+    if (role === 'apprentice') return a.assignedOperatorId === viewerOperatorId;
+    if (role === 'journeyman') {
+      return a.assignedOperatorId === null || a.assignedOperatorId === viewerOperatorId;
+    }
+    return true;
   });
 }
 
@@ -240,10 +274,7 @@ export async function decideAction(
               payload_final = $3,
               decided_at = now()
         WHERE id = $4 AND disposition = 'pending'
-        RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
-                  payload, rationale, disposition, payload_final,
-                  operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                  shipped_at, external_send_id, created_at, updated_at`,
+        RETURNING ${ACTION_COLUMNS}`,
       [args.disposition, args.operatorId, args.payloadFinal ?? null, id],
     );
     const row = result.rows[0];
@@ -276,10 +307,7 @@ export async function markAutoShipped(tenantId: TenantId, id: ActionId): Promise
           SET disposition = 'shipped_auto',
               decided_at = now()
         WHERE id = $1 AND disposition = 'pending'
-        RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
-                  payload, rationale, disposition, payload_final,
-                  operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                  shipped_at, external_send_id, created_at, updated_at`,
+        RETURNING ${ACTION_COLUMNS}`,
       [id],
     );
     const row = result.rows[0];
@@ -317,10 +345,7 @@ export async function markActionShipped(
         WHERE id = $1
           AND disposition IN ('approved', 'edited')
           AND shipped_at IS NULL
-        RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
-                  payload, rationale, disposition, payload_final,
-                  operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                  shipped_at, external_send_id, created_at, updated_at`,
+        RETURNING ${ACTION_COLUMNS}`,
       [id, externalSendId],
     );
     const row = result.rows[0];
@@ -363,10 +388,7 @@ export async function markActionFailed(
               decided_at = COALESCE(decided_at, now())
         WHERE id = $1
           AND disposition IN ('approved', 'edited', 'shipped_auto')
-        RETURNING id, tenant_id, proposed_by, action_type, review_class, confidence,
-                  payload, rationale, disposition, payload_final,
-                  operator_id, decided_at, customer_id, conversation_id, correlation_id,
-                  shipped_at, external_send_id, created_at, updated_at`,
+        RETURNING ${ACTION_COLUMNS}`,
       [id, JSON.stringify({ failure_reason: reason, failed_at: new Date().toISOString() })],
     );
     const row = result.rows[0];
@@ -397,10 +419,7 @@ export async function markActionFailed(
 // outside the jobs layer should never call this.
 export async function listShippableActions(limit = 200): Promise<readonly Action[]> {
   const result = await getAuthPool().query<Row>(
-    `SELECT id, tenant_id, proposed_by, action_type, review_class, confidence,
-            payload, rationale, disposition, payload_final,
-            operator_id, decided_at, customer_id, conversation_id, correlation_id,
-            shipped_at, external_send_id, created_at, updated_at
+    `SELECT ${ACTION_COLUMNS}
        FROM actions
       WHERE disposition IN ('approved', 'edited')
         AND shipped_at IS NULL

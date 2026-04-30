@@ -226,7 +226,10 @@ describe('review queue end-to-end', () => {
       method: 'POST',
       headers: { Cookie: b.cookie },
     });
-    expect(approveRes.status).toBe(409); // RLS hides; UPDATE matches no row
+    // 404 because the route now pre-fetches the action and returns
+    // NotFoundFragment when RLS hides it — semantically the same
+    // protection as the GET above (the action does not exist *for B*).
+    expect(approveRes.status).toBe(404);
   });
 });
 

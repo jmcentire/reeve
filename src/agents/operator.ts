@@ -11,7 +11,9 @@
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import type { CustomerId, OperatorId, TenantId } from '../domain/types.js';
+import { type JobMatchInput, rankCandidates } from '../domain/job-routing.js';
+import { canProposePolicyChanges } from '../domain/operator-authority.js';
+import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
 import {
   type ReviewClass,
   classifyAction,
@@ -25,6 +27,7 @@ import { findCustomerByEmail } from '../persistence/customer-emails.js';
 import { type CustomerProfile, getCustomerProfile } from '../persistence/customer-profile.js';
 import { listCustomers } from '../persistence/customers.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../persistence/operator-chat.js';
+import { listActiveOperatorsByRole } from '../persistence/operators.js';
 import type { AgentTool, AgentTransport, AgentTurnResult } from './runtime.js';
 
 const MAX_TURNS = 4; // operator → agent → tool → agent reply
@@ -111,18 +114,67 @@ const PROPOSE_POLICY_TOOL: AgentTool = {
   },
 };
 
+// Logistics-as-tool. v0.5 keeps Logistics inside the operator-facing
+// agent (one chat surface) rather than spinning up a separate role; the
+// kernel below ranks technicians for a job using their skill profiles.
+// When inbound job volume justifies a dedicated agent role, this tool's
+// internals lift into a Logistics agent unchanged.
+const FIND_ELIGIBLE_OPERATORS_TOOL: AgentTool = {
+  name: 'find_eligible_operators',
+  description:
+    "Rank the tenant's technicians for a piece of work. Use when the operator asks who should take a job, who's available for a category, or who fits a particular request. Returns ranked candidates with reasons; the operator decides who gets the work — this tool only proposes the order. The output IS your reply: present the ranking and a short recommendation.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      summary: {
+        type: 'string',
+        description:
+          'One short sentence introducing the ranking. Example: "Here is who fits the drain job for tomorrow afternoon."',
+      },
+      requiredCertifications: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Certifications the job demands (e.g. ["master_plumber_OR"]). Operators missing any are filtered out.',
+      },
+      requiredCategories: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Job categories the work falls under (e.g. ["drain"]). Operators with no overlap are filtered out unless they declared no categories at all.',
+      },
+      timeWindowStart: {
+        type: 'string',
+        description: 'ISO 8601 datetime — start of the time window the job must fit.',
+      },
+      timeWindowEnd: {
+        type: 'string',
+        description: 'ISO 8601 datetime — end of the time window the job must fit.',
+      },
+      durationHours: {
+        type: 'number',
+        description: 'Estimated work duration in hours. Used for capacity scoring.',
+      },
+      locationLat: { type: 'number', description: 'Job site latitude (decimal degrees).' },
+      locationLng: { type: 'number', description: 'Job site longitude (decimal degrees).' },
+    },
+    required: ['summary'],
+  },
+};
+
 const OPERATOR_TOOLS: readonly AgentTool[] = [
   FIND_CUSTOMER_TOOL,
   GET_TIMELINE_TOOL,
   RENDER_CUSTOMER_PROFILE_TOOL,
   PROPOSE_POLICY_TOOL,
+  FIND_ELIGIBLE_OPERATORS_TOOL,
 ];
 
 // Tools whose output IS the agent's reply rather than data fed back
 // into the next turn. When one is called, the loop stops, the chat UI
 // renders the structured payload, and the agent's `summary` argument
 // becomes the turn's prose content.
-const RENDERING_TOOLS = new Set(['render_customer_profile']);
+const RENDERING_TOOLS = new Set(['render_customer_profile', 'find_eligible_operators']);
 
 // Tools that propose a queued action via the hypervisor. The agent's
 // call terminates the loop; the chat turn carries an action_id pointing
@@ -144,6 +196,10 @@ export interface RunOperatorTurnArgs {
   readonly tenantId: TenantId;
   readonly tenantName: string;
   readonly operatorId: OperatorId;
+  // The operator's role is the proposer of any action this turn queues.
+  // The hypervisor's classifier escalates apprentice-proposed actions one
+  // rung up the strictness ladder; non-apprentice roles are no-ops.
+  readonly operatorRole: OperatorRole;
   readonly operatorMessage: string;
 }
 
@@ -206,7 +262,12 @@ export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOpe
     // the request to the review queue. The chat turn carries the
     // action id so the UI can link to it.
     if (PROPOSAL_TOOLS.has(toolUse.toolName)) {
-      const proposal = await runProposalTool(args.tenantId, toolUse.toolName, toolUse.input);
+      const proposal = await runProposalTool(
+        args.tenantId,
+        toolUse.toolName,
+        toolUse.input,
+        args.operatorRole,
+      );
       lastAgentText = proposal.summary;
       proposedActionId = proposal.actionId;
       break;
@@ -354,12 +415,76 @@ async function runRenderingTool(
         },
       };
     }
+    case 'find_eligible_operators':
+      return findEligibleOperators(tenantId, input);
     default:
       return {
         summary: `I tried to render ${name} but I don't know how to render that.`,
         payload: null,
       };
   }
+}
+
+// Logistics-as-tool. Loads the tenant's job-eligible operators (owner,
+// journeyman, apprentice; status=active) and ranks them against the
+// supplied job parameters via rankCandidates. The chat UI shows the
+// ranking; the operator decides who actually gets the work.
+async function findEligibleOperators(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+): Promise<RenderedView> {
+  const summary = readString(input.summary) ?? 'Candidate ranking.';
+  const operators = await listActiveOperatorsByRole(tenantId, [
+    'owner',
+    'journeyman',
+    'apprentice',
+  ]);
+  if (operators.length === 0) {
+    return {
+      summary: 'No active operators on this tenant; nothing to rank.',
+      payload: null,
+    };
+  }
+  // Build JobMatchInput conditionally — exactOptionalPropertyTypes
+  // forbids passing undefined to optional fields, and the kernel treats
+  // an omitted field differently from a present-but-null one.
+  const job: JobMatchInput = {};
+  const requiredCertifications = readStringArray(input.requiredCertifications);
+  if (requiredCertifications) Object.assign(job, { requiredCertifications });
+  const requiredCategories = readStringArray(input.requiredCategories);
+  if (requiredCategories) Object.assign(job, { requiredCategories });
+  const timeWindowStart = readDate(input.timeWindowStart);
+  if (timeWindowStart) Object.assign(job, { timeWindowStart });
+  const timeWindowEnd = readDate(input.timeWindowEnd);
+  if (timeWindowEnd) Object.assign(job, { timeWindowEnd });
+  const durationHours = readNumber(input.durationHours);
+  if (durationHours !== null) Object.assign(job, { durationHours });
+  const locationLat = readNumber(input.locationLat);
+  if (locationLat !== null) Object.assign(job, { locationLat });
+  const locationLng = readNumber(input.locationLng);
+  if (locationLng !== null) Object.assign(job, { locationLng });
+  const ranked = rankCandidates(
+    job,
+    operators.map((o) => ({
+      operatorId: o.id,
+      skillProfile: o.skillProfile,
+    })),
+  );
+  // Build a name lookup so the rendered view shows displayName, not raw ids.
+  const nameById = new Map(operators.map((o) => [o.id, o.displayName]));
+  return {
+    summary,
+    payload: {
+      kind: 'eligible_operators',
+      candidates: ranked.map((r) => ({
+        operatorId: r.operatorId,
+        operatorName: nameById.get(r.operatorId) ?? r.operatorId,
+        eligible: r.eligible,
+        score: Number(r.score.toFixed(3)),
+        reasons: r.reasons,
+      })),
+    },
+  };
 }
 
 // Wire-format serialization for the view payload. Dates become ISO
@@ -405,10 +530,11 @@ async function runProposalTool(
   tenantId: TenantId,
   name: string,
   input: Readonly<Record<string, unknown>>,
+  proposerRole: OperatorRole,
 ): Promise<ProposalResult> {
   switch (name) {
     case 'propose_tenant_policy':
-      return proposeTenantPolicy(tenantId, input);
+      return proposeTenantPolicy(tenantId, input, proposerRole);
     default:
       return {
         summary: `I tried to propose ${name} but I don't know how.`,
@@ -420,7 +546,19 @@ async function runProposalTool(
 async function proposeTenantPolicy(
   tenantId: TenantId,
   input: Readonly<Record<string, unknown>>,
+  proposerRole: OperatorRole,
 ): Promise<ProposalResult> {
+  // Authority gate: only owners may propose policy changes. Non-owners
+  // are refused at the tool boundary so the proposal never reaches the
+  // hypervisor — keeps the review queue free of spam from roles that
+  // can't commit policy anyway.
+  if (!canProposePolicyChanges(proposerRole)) {
+    return {
+      summary: `Policy proposals require the owner role; your account is ${proposerRole}.`,
+      actionId: null,
+    };
+  }
+
   const key = readString(input.key);
   const summary = readString(input.summary) ?? 'Policy proposal queued for your review.';
   const value = readObject(input.value);
@@ -436,7 +574,7 @@ async function proposeTenantPolicy(
   const payload: Record<string, unknown> = { key, value };
   if (notes) payload.notes = notes;
 
-  const reviewClass: ReviewClass = classifyAction({ actionType, payload });
+  const reviewClass: ReviewClass = classifyAction({ actionType, payload, proposerRole });
   const phase = await getCurrentPhase(tenantId, actionType);
   const { decision } = await decideWithPolicies({
     tenantId,
@@ -485,4 +623,17 @@ function readNumber(value: unknown): number | null {
 function readObject(value: unknown): Readonly<Record<string, unknown>> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
+}
+
+function readStringArray(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: string[] = [];
+  for (const item of value) if (typeof item === 'string') out.push(item);
+  return out.length > 0 ? out : null;
+}
+
+function readDate(value: unknown): Date | null {
+  if (typeof value !== 'string') return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
 }

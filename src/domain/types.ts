@@ -38,12 +38,48 @@ export interface Tenant {
 // Operator status. Mirror of the SQL CHECK constraint.
 export type OperatorStatus = 'active' | 'invited' | 'suspended' | 'archived';
 
+// Operator role within a tenant. Determines authority (which actions
+// they may propose), visibility (which review-queue entries they see),
+// and review-class escalation (apprentice-proposed actions queue at a
+// higher class than the same action by a journeyman). Mirror of the
+// SQL CHECK constraint on operators.role.
+//
+//   owner      — full authority. Proposes policies. Sees everything.
+//   journeyman — independent technician. Proposes work actions; cannot
+//                propose policy changes. Sees their own jobs +
+//                operations queue.
+//   apprentice — supervised technician. Proposed actions queue at a
+//                higher review class. Visibility limited to their jobs.
+//   bookkeeper — financial-operations only. Sees collections, invoices,
+//                payment reconciliation. Not customer messages.
+//   read_only  — view-only. Useful for outside accountants or
+//                compliance reviewers.
+export type OperatorRole = 'owner' | 'journeyman' | 'apprentice' | 'bookkeeper' | 'read_only';
+
+// Skill profile shape. JSONB on the operators table. The Logistics
+// agent reads it to score job-tech matches; the Scheduler reads it
+// for capacity planning. NULL means "no constraints" (the operator
+// takes any job, any time, any place — the v0 single-operator
+// default).
+export interface OperatorSkillProfile {
+  readonly certifications?: readonly string[];
+  readonly jobCategories?: readonly string[];
+  readonly dailyCapacityHours?: number;
+  readonly preferredWindows?: ReadonlyArray<{ start: string; end: string }>;
+  readonly serviceRadiusMiles?: number;
+}
+
 export interface Operator {
   readonly id: OperatorId;
   readonly tenantId: TenantId;
   readonly email: string;
   readonly displayName: string;
   readonly status: OperatorStatus;
+  readonly role: OperatorRole;
+  readonly skillProfile: OperatorSkillProfile | null;
+  readonly invitedBy: OperatorId | null;
+  readonly invitedAt: Date | null;
+  readonly joinedAt: Date | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }

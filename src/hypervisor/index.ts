@@ -1,6 +1,6 @@
 // Public surface of the hypervisor module.
 
-export { classifyAction } from './classifier.js';
+export { applyProposerRoleEscalation, classifyAction } from './classifier.js';
 export { CONFIDENCE_THRESHOLDS, meetsConfidenceThreshold } from './confidence.js';
 export type {
   Decision,

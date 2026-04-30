@@ -49,9 +49,12 @@ describe('operator chat persistence', () => {
       email: 'a@example.com',
       displayName: 'A',
     });
+    // Second operator on the same tenant must NOT be 'owner' — the
+    // operators_one_owner_per_tenant unique index enforces single-owner.
     const b = await createOperator(tenant.id, {
       email: 'b@example.com',
       displayName: 'B',
+      role: 'journeyman',
     });
     await appendChatTurn(tenant.id, { operatorId: a.id, role: 'operator', content: 'A msg' });
     await appendChatTurn(tenant.id, { operatorId: b.id, role: 'operator', content: 'B msg' });

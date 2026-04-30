@@ -7,6 +7,7 @@ import {
   type DecisionInput,
   type Phase,
   type ReviewClass,
+  applyProposerRoleEscalation,
   classifyAction,
   decide,
   meetsConfidenceThreshold,
@@ -61,6 +62,71 @@ describe('classifyAction', () => {
     // close_account is 'restricted' baseline; no rule escalates it (already
     // top of the ladder) and no rule downgrades it.
     expect(classifyAction({ actionType: 'close_account', payload: {} })).toBe('restricted');
+  });
+
+  it('escalates one rung when an apprentice proposes the action', () => {
+    // routine → standard
+    expect(
+      classifyAction({
+        actionType: 'send_appointment_confirmation',
+        payload: {},
+        proposerRole: 'apprentice',
+      }),
+    ).toBe('standard');
+    // standard → sensitive
+    expect(
+      classifyAction({
+        actionType: 'send_email_reply',
+        payload: {},
+        proposerRole: 'apprentice',
+      }),
+    ).toBe('sensitive');
+    // sensitive → restricted (apprentice + large quote)
+    expect(
+      classifyAction({
+        actionType: 'send_quote',
+        payload: { amountCents: 600_000 },
+        proposerRole: 'apprentice',
+      }),
+    ).toBe('restricted');
+    // restricted stays restricted
+    expect(
+      classifyAction({
+        actionType: 'close_account',
+        payload: {},
+        proposerRole: 'apprentice',
+      }),
+    ).toBe('restricted');
+  });
+
+  it('does not escalate for non-apprentice proposers', () => {
+    expect(
+      classifyAction({
+        actionType: 'send_email_reply',
+        payload: {},
+        proposerRole: 'owner',
+      }),
+    ).toBe('standard');
+    expect(
+      classifyAction({
+        actionType: 'send_email_reply',
+        payload: {},
+        proposerRole: 'journeyman',
+      }),
+    ).toBe('standard');
+  });
+});
+
+describe('applyProposerRoleEscalation', () => {
+  it('is a no-op for non-apprentice roles', () => {
+    expect(applyProposerRoleEscalation('owner', 'standard')).toBe('standard');
+    expect(applyProposerRoleEscalation('journeyman', 'sensitive')).toBe('sensitive');
+    expect(applyProposerRoleEscalation('bookkeeper', 'routine')).toBe('routine');
+    expect(applyProposerRoleEscalation('read_only', 'restricted')).toBe('restricted');
+  });
+
+  it('caps at restricted for apprentice', () => {
+    expect(applyProposerRoleEscalation('apprentice', 'restricted')).toBe('restricted');
   });
 });
 

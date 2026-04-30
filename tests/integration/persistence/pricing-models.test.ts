@@ -63,9 +63,13 @@ async function createApprovedProposal(
   tenantId: ReturnType<typeof createTestTenant> extends Promise<{ id: infer I }> ? I : never,
   payload: ReturnType<typeof proposalPayload>,
 ): Promise<{ actionId: ActionId; operatorId: string }> {
+  // Helper creates journeyman operators so a single tenant can have
+  // multiple approved proposals without violating
+  // operators_one_owner_per_tenant.
   const operator = await createOperator(tenantId, {
     email: `op-${Math.random()}@example.com`,
     displayName: 'Op',
+    role: 'journeyman',
   });
   const action = await createAction(tenantId, {
     proposedBy: 'pricing',

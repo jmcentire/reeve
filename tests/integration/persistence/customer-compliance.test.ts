@@ -119,9 +119,12 @@ async function seedCustomer(
 
   // Queued action referencing the customer (will need to be anonymized
   // on delete since actions.customer_id has NO ACTION FK).
+  // Seed helpers create journeyman operators so a single tenant can be
+  // seeded multiple times without violating operators_one_owner_per_tenant.
   const operator = await createOperator(tenantId as never, {
     email: `op-${Math.random()}@example.com`,
     displayName: 'Op',
+    role: 'journeyman',
   });
   const action = await createAction(tenantId as never, {
     proposedBy: 'receptionist',

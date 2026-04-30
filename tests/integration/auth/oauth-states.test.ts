@@ -95,10 +95,13 @@ describe('oauth state issue + redeem', () => {
 
   it('rejects redemption from a different operator', async () => {
     const { tenant, operator } = await makeOperator();
+    // Second operator on the same tenant must NOT be 'owner' — the
+    // operators_one_owner_per_tenant unique index enforces single-owner.
     const otherOperator = await createOperator(tenant.id, {
       email: uniqueEmail('other'),
       displayName: 'Other',
       status: 'active',
+      role: 'journeyman',
     });
     const issued = await issueOauthState({
       tenantId: tenant.id,

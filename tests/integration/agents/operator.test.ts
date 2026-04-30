@@ -70,6 +70,7 @@ describe('runOperatorTurn', () => {
       tenantId: tenant.id,
       tenantName: 'Op Plumbing',
       operatorId: op.id,
+      operatorRole: op.role,
       operatorMessage: 'How are things going?',
     });
     expect(result.operatorTurn.role).toBe('operator');
@@ -122,6 +123,7 @@ describe('runOperatorTurn', () => {
       tenantId: tenant.id,
       tenantName: 'Op Plumbing',
       operatorId: op.id,
+      operatorRole: op.role,
       operatorMessage: "what's going on with bob@cust.example?",
     });
 
@@ -148,6 +150,7 @@ describe('runOperatorTurn', () => {
       tenantId: tenant.id,
       tenantName: 'Op',
       operatorId: op.id,
+      operatorRole: op.role,
       operatorMessage: 'go make me coffee',
     });
     expect(result.agentTurn.content).toContain("can't do that");
@@ -170,6 +173,7 @@ describe('runOperatorTurn', () => {
       tenantId: tenant.id,
       tenantName: 'Op',
       operatorId: op.id,
+      operatorRole: op.role,
       operatorMessage: 'loop forever?',
     });
     expect(result.agentTurn.role).toBe('agent');
@@ -217,6 +221,7 @@ describe('runOperatorTurn', () => {
       tenantId: tenant.id,
       tenantName: 'Op Plumbing',
       operatorId: op.id,
+      operatorRole: op.role,
       operatorMessage: "show me bob's account",
     });
 
@@ -253,6 +258,7 @@ describe('runOperatorTurn', () => {
       tenantId: tenant.id,
       tenantName: 'Op',
       operatorId: op.id,
+      operatorRole: op.role,
       operatorMessage: 'show me an unknown customer',
     });
     expect(result.agentTurn.content).toMatch(/couldn[’']t find/);
@@ -280,6 +286,7 @@ describe('runOperatorTurn', () => {
       tenantId: tenant.id,
       tenantName: 'Op Plumbing',
       operatorId: op.id,
+      operatorRole: op.role,
       operatorMessage: 'stop booking Sundays',
     });
 
@@ -322,9 +329,136 @@ describe('runOperatorTurn', () => {
       tenantId: tenant.id,
       tenantName: 'Op',
       operatorId: op.id,
+      operatorRole: op.role,
       operatorMessage: 'change something vague',
     });
     expect(result.agentTurn.content).toMatch(/couldn[’']t queue/);
     expect(result.agentTurn.actionId).toBeNull();
+  });
+
+  it('find_eligible_operators ranks the tenants technicians and renders the card', async () => {
+    const tenant = await createTestTenant();
+    const owner = await createOperator(tenant.id, {
+      email: 'owner@example.com',
+      displayName: 'Owner',
+      status: 'active',
+      skillProfile: {
+        certifications: ['master_plumber_OR'],
+        jobCategories: ['drain', 'water_heater'],
+        dailyCapacityHours: 8,
+      },
+    });
+    const journey = await createOperator(tenant.id, {
+      email: 'journey@example.com',
+      displayName: 'Journey',
+      status: 'active',
+      role: 'journeyman',
+      skillProfile: {
+        certifications: ['journeyman_plumber'],
+        jobCategories: ['drain'],
+        dailyCapacityHours: 8,
+      },
+    });
+    const transport = new ScriptedTransport([
+      toolUseResponse('find_eligible_operators', {
+        summary: 'Here is who fits the drain job.',
+        requiredCertifications: ['master_plumber_OR'],
+        requiredCategories: ['drain'],
+        durationHours: 2,
+      }),
+    ]);
+    const result = await runOperatorTurn({
+      transport,
+      tenantId: tenant.id,
+      tenantName: 'Op Plumbing',
+      operatorId: owner.id,
+      operatorRole: owner.role,
+      operatorMessage: 'who should take the drain job?',
+    });
+    expect(result.agentTurn.content).toBe('Here is who fits the drain job.');
+    const view = (result.agentTurn.payload as { view?: Record<string, unknown> }).view;
+    expect(view).toBeDefined();
+    expect(view?.kind).toBe('eligible_operators');
+    const candidates = view?.candidates as Array<{
+      operatorId: string;
+      operatorName: string;
+      eligible: boolean;
+      reasons: readonly string[];
+    }>;
+    expect(candidates).toHaveLength(2);
+    // Owner is eligible (has cert), journey is not (missing master cert).
+    const ownerCard = candidates.find((c) => c.operatorId === owner.id);
+    const journeyCard = candidates.find((c) => c.operatorId === journey.id);
+    expect(ownerCard?.eligible).toBe(true);
+    expect(ownerCard?.operatorName).toBe('Owner');
+    expect(journeyCard?.eligible).toBe(false);
+    expect(journeyCard?.reasons.join(' ')).toMatch(/missing certifications/);
+    // Eligible candidates appear before ineligible.
+    expect(candidates[0]?.operatorId).toBe(owner.id);
+  });
+
+  it('find_eligible_operators reports cleanly when the tenant has no active operators', async () => {
+    const tenant = await createTestTenant();
+    // Bootstrap operator gets archived so the only remaining row is inactive.
+    const op = await createOperator(tenant.id, {
+      email: 'inactive@example.com',
+      displayName: 'Inactive',
+      status: 'archived',
+    });
+    const transport = new ScriptedTransport([
+      toolUseResponse('find_eligible_operators', {
+        summary: 'Looking for technicians.',
+        requiredCategories: ['drain'],
+      }),
+    ]);
+    const result = await runOperatorTurn({
+      transport,
+      tenantId: tenant.id,
+      tenantName: 'Op',
+      operatorId: op.id,
+      operatorRole: op.role,
+      operatorMessage: 'who can take this?',
+    });
+    expect(result.agentTurn.content).toMatch(/No active operators/);
+    const view = (result.agentTurn.payload as { view?: unknown }).view;
+    expect(view).toBeUndefined();
+  });
+
+  it('refuses propose_tenant_policy when the proposer is not an owner', async () => {
+    const tenant = await createTestTenant();
+    // Bootstrap the owner so the unique-owner-per-tenant index is satisfied.
+    await createOperator(tenant.id, {
+      email: 'op-owner@example.com',
+      displayName: 'Owner',
+      status: 'active',
+    });
+    const apprentice = await createOperator(tenant.id, {
+      email: 'op-app@example.com',
+      displayName: 'Apprentice',
+      status: 'active',
+      role: 'apprentice',
+    });
+    const transport = new ScriptedTransport([
+      toolUseResponse('propose_tenant_policy', {
+        key: 'no_sundays',
+        value: { enabled: true },
+        summary: 'should be refused',
+      }),
+    ]);
+    const result = await runOperatorTurn({
+      transport,
+      tenantId: tenant.id,
+      tenantName: 'Op Plumbing',
+      operatorId: apprentice.id,
+      operatorRole: apprentice.role,
+      operatorMessage: 'stop booking Sundays',
+    });
+    expect(result.agentTurn.content).toMatch(/owner role/);
+    expect(result.agentTurn.actionId).toBeNull();
+
+    // No policy action was created.
+    const { listPendingActions } = await import('../../../src/persistence/actions.js');
+    const pending = await listPendingActions(tenant.id);
+    expect(pending.find((a) => a.actionType === 'set_tenant_policy')).toBeUndefined();
   });
 });

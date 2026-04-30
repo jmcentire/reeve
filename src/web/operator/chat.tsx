@@ -58,6 +58,7 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
         tenantId: auth.tenantId,
         tenantName,
         operatorId: auth.operator.id,
+        operatorRole: auth.operator.role,
         operatorMessage: message,
       });
     } catch (err) {

@@ -1,10 +1,12 @@
 // Hono middleware that validates the session cookie and attaches the
 // authenticated operator + tenant to the request context. Routes that
 // require authentication call `requireAuth` which short-circuits with 401
-// if the request is unauthenticated.
+// if the request is unauthenticated. Routes with a role gate call
+// `requireRole` which short-circuits with 403 when the operator's role
+// is outside the allowed set.
 
 import type { Context, Next } from 'hono';
-import type { Operator, Tenant } from '../../domain/types.js';
+import type { Operator, OperatorRole, Tenant } from '../../domain/types.js';
 import { logger } from '../../observability/logger.js';
 import { getOperatorById } from '../../persistence/operators.js';
 import { type OperatorSession, validateSession } from '../../persistence/sessions.js';
@@ -54,6 +56,26 @@ export function requireAuth(c: Context): AuthContext | Response {
       return c.json({ error: 'unauthenticated' }, 401);
     }
     return c.redirect('/login');
+  }
+  return auth;
+}
+
+// Returns the AuthContext when the operator's role is in `allowed`,
+// otherwise short-circuits with 401 (unauthenticated) or 403 (wrong role).
+// JSON requests get JSON; HTML requests get a redirect to /login on 401
+// and a 403 page on 403.
+export function requireRole(c: Context, allowed: readonly OperatorRole[]): AuthContext | Response {
+  const auth = requireAuth(c);
+  if (!('operator' in auth)) return auth;
+  if (!allowed.includes(auth.operator.role)) {
+    if (c.req.header('Accept')?.includes('application/json')) {
+      return c.json({ error: 'forbidden' }, 403);
+    }
+    return c.html(
+      '<!doctype html><meta charset="utf-8"><title>Forbidden</title>' +
+        '<p>Your role does not have access to this page.</p>',
+      403,
+    );
   }
   return auth;
 }

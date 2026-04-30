@@ -1,12 +1,15 @@
 // Action classifier. Looks up the default review class for an
-// action_type and applies any payload-driven overrides (e.g., a
-// "send_quote" with amount > $5,000 escalates from standard to sensitive).
+// action_type and applies any payload-driven or proposer-driven overrides
+// (e.g., a "send_quote" with amount > $5,000 escalates from standard to
+// sensitive; an apprentice's proposal escalates one rung above what a
+// journeyman would earn for the same action).
 //
-// Each override rule is a pure function on (actionType, payload). Order
-// matters: the *first* matching rule wins, and rules can only escalate
-// (never downgrade). That keeps the classifier monotonically safer —
-// adding a new override never makes an action ship more easily.
+// Each override rule is a pure function. Order matters: the *first*
+// matching rule wins, and rules can only escalate (never downgrade).
+// That keeps the classifier monotonically safer — adding a new override
+// never makes an action ship more easily.
 
+import type { OperatorRole } from '../domain/types.js';
 import { type ReviewClass, defaultReviewClassFor } from './review-classes.js';
 
 const QUOTE_SENSITIVE_THRESHOLD_CENTS = 500_000; // $5,000
@@ -14,6 +17,11 @@ const QUOTE_SENSITIVE_THRESHOLD_CENTS = 500_000; // $5,000
 interface ClassifyArgs {
   readonly actionType: string;
   readonly payload: Readonly<Record<string, unknown>>;
+  // Role of the operator who proposed this action. Optional because some
+  // proposals originate from agent-only flows (no human proposer); those
+  // skip role-based escalation. When set, an apprentice proposer bumps
+  // the review class up the strictness ladder.
+  readonly proposerRole?: OperatorRole;
 }
 
 export function classifyAction(args: ClassifyArgs): ReviewClass {
@@ -33,7 +41,36 @@ export function classifyAction(args: ClassifyArgs): ReviewClass {
       final = escalated;
     }
   }
+
+  // Proposer-role escalation. Applied after payload rules so an
+  // apprentice proposing a $10k quote escalates from sensitive → restricted
+  // (not from standard → sensitive then payload pulls it to sensitive).
+  if (args.proposerRole) {
+    const escalated = applyProposerRoleEscalation(args.proposerRole, final);
+    if (rank(escalated) > rank(final)) final = escalated;
+  }
+
   return final;
+}
+
+// Apprentice escalation: a proposal by an apprentice queues one rung
+// stricter than the same proposal by a journeyman or owner. Capped at
+// 'restricted'.
+export function applyProposerRoleEscalation(
+  role: OperatorRole,
+  baseline: ReviewClass,
+): ReviewClass {
+  if (role !== 'apprentice') return baseline;
+  switch (baseline) {
+    case 'routine':
+      return 'standard';
+    case 'standard':
+      return 'sensitive';
+    case 'sensitive':
+      return 'restricted';
+    case 'restricted':
+      return 'restricted';
+  }
 }
 
 function baselineReviewClass(actionType: string): ReviewClass {

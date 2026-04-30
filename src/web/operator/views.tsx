@@ -12,11 +12,27 @@ import type { FC } from 'hono/jsx';
 
 // Discriminated union of every view kind reeve can render. Add new
 // kinds here when new rendering tools land in operator.ts.
-export type ViewPayload = CustomerProfileViewPayload | UnknownViewPayload;
+export type ViewPayload =
+  | CustomerProfileViewPayload
+  | EligibleOperatorsViewPayload
+  | UnknownViewPayload;
 
 export interface CustomerProfileViewPayload {
   readonly kind: 'customer_profile';
   readonly customerProfile: SerializedCustomerProfile;
+}
+
+export interface EligibleOperatorsViewPayload {
+  readonly kind: 'eligible_operators';
+  readonly candidates: readonly EligibleOperatorCandidate[];
+}
+
+export interface EligibleOperatorCandidate {
+  readonly operatorId: string;
+  readonly operatorName: string;
+  readonly eligible: boolean;
+  readonly score: number;
+  readonly reasons: readonly string[];
 }
 
 interface UnknownViewPayload {
@@ -70,8 +86,59 @@ export const ViewRenderer: FC<{ view: unknown }> = ({ view }) => {
     if (!profile) return <UnknownView />;
     return <CustomerProfileCard profile={profile} />;
   }
+  if (kind === 'eligible_operators') {
+    const candidates = (view as EligibleOperatorsViewPayload).candidates;
+    if (!Array.isArray(candidates)) return <UnknownView />;
+    return <EligibleOperatorsCard candidates={candidates} />;
+  }
   return <UnknownView />;
 };
+
+const EligibleOperatorsCard: FC<{ candidates: readonly EligibleOperatorCandidate[] }> = ({
+  candidates,
+}) => (
+  <article class="mt-2 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+    <header class="flex items-baseline justify-between">
+      <h3 class="text-base font-semibold text-stone-900">Candidate ranking</h3>
+      <span class="text-xs text-stone-500">
+        {candidates.filter((c) => c.eligible).length} eligible · {candidates.length} considered
+      </span>
+    </header>
+    {candidates.length === 0 ? (
+      <p class="mt-3 text-sm text-stone-600">No technicians on this tenant yet.</p>
+    ) : (
+      <ol class="mt-3 flex flex-col gap-2 text-sm">
+        {candidates.map((c, idx) => (
+          <li
+            key={c.operatorId}
+            class={`rounded-md border p-2 ${
+              c.eligible
+                ? 'border-emerald-200 bg-emerald-50'
+                : 'border-stone-200 bg-stone-50 text-stone-500'
+            }`}
+          >
+            <div class="flex items-baseline justify-between">
+              <span class="font-medium text-stone-900">
+                {c.eligible ? `${idx + 1}. ` : ''}
+                {c.operatorName}
+              </span>
+              <span class="font-mono text-xs text-stone-600">
+                {c.eligible ? `score ${(c.score * 100).toFixed(0)}` : 'ineligible'}
+              </span>
+            </div>
+            {c.reasons.length > 0 ? (
+              <ul class="mt-1 list-disc pl-5 text-xs text-stone-600">
+                {c.reasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+    )}
+  </article>
+);
 
 const CustomerProfileCard: FC<{ profile: SerializedCustomerProfile }> = ({ profile }) => (
   <article class="mt-2 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">

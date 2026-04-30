@@ -10,12 +10,14 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
+import { actionCategoryFor, canDecideOnCategory } from '../../domain/operator-authority.js';
+import type { OperatorRole } from '../../domain/types.js';
 import {
   type Action,
   type ActionId,
   decideAction,
   getActionById,
-  listPendingActions,
+  listPendingActionsForRole,
   actionId as toActionId,
 } from '../../persistence/actions.js';
 import { activatePricingModelFromAction } from '../../persistence/pricing-models.js';
@@ -27,8 +29,18 @@ export function reviewQueueRoutes(): Hono {
   app.get('/operator/review-queue', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
-    const pending = await listPendingActions(auth.tenantId);
-    return c.html(<ReviewQueuePage actions={pending} operatorName={auth.operator.displayName} />);
+    const pending = await listPendingActionsForRole(
+      auth.tenantId,
+      auth.operator.role,
+      auth.operator.id,
+    );
+    return c.html(
+      <ReviewQueuePage
+        actions={pending}
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
+      />,
+    );
   });
 
   app.get('/operator/actions/:id', async (c) => {
@@ -37,7 +49,10 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const action = await getActionById(auth.tenantId, id);
     if (!action) return c.html(<NotFoundFragment />, 404);
-    return c.html(<ActionCard action={action} expanded />);
+    if (!isVisibleToRole(action, auth.operator.role)) {
+      return c.html(<NotFoundFragment />, 404);
+    }
+    return c.html(<ActionCard action={action} role={auth.operator.role} expanded />);
   });
 
   app.get('/operator/actions/:id/edit-form', async (c) => {
@@ -46,6 +61,9 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const action = await getActionById(auth.tenantId, id);
     if (!action) return c.html(<NotFoundFragment />, 404);
+    if (!canDecide(action, auth.operator.role)) {
+      return c.html(<ErrorFragment message="Your role cannot edit this action." />, 403);
+    }
     return c.html(<EditFormCard action={action} />);
   });
 
@@ -58,6 +76,11 @@ export function reviewQueueRoutes(): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     const id = toActionId(c.req.param('id'));
+    const existing = await getActionById(auth.tenantId, id);
+    if (!existing) return c.html(<NotFoundFragment />, 404);
+    if (!canDecide(existing, auth.operator.role)) {
+      return c.html(<ErrorFragment message="Your role cannot approve this action." />, 403);
+    }
     try {
       const updated = await decideAction(auth.tenantId, id, {
         disposition: 'approved',
@@ -75,6 +98,11 @@ export function reviewQueueRoutes(): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     const id = toActionId(c.req.param('id'));
+    const existing = await getActionById(auth.tenantId, id);
+    if (!existing) return c.html(<NotFoundFragment />, 404);
+    if (!canDecide(existing, auth.operator.role)) {
+      return c.html(<ErrorFragment message="Your role cannot reject this action." />, 403);
+    }
     try {
       const updated = await decideAction(auth.tenantId, id, {
         disposition: 'rejected',
@@ -101,6 +129,11 @@ export function reviewQueueRoutes(): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     const id = toActionId(c.req.param('id'));
+    const existing = await getActionById(auth.tenantId, id);
+    if (!existing) return c.html(<NotFoundFragment />, 404);
+    if (!canDecide(existing, auth.operator.role)) {
+      return c.html(<ErrorFragment message="Your role cannot edit this action." />, 403);
+    }
     const form = await c.req.formData();
     let payloadFinal: Record<string, unknown> = {};
     const jsonPayload = form.get('_payload_json');
@@ -139,10 +172,11 @@ export function reviewQueueRoutes(): Hono {
   return app;
 }
 
-const ReviewQueuePage: FC<{ actions: readonly Action[]; operatorName: string }> = ({
-  actions,
-  operatorName,
-}) => (
+const ReviewQueuePage: FC<{
+  actions: readonly Action[];
+  operatorName: string;
+  operatorRole: OperatorRole;
+}> = ({ actions, operatorName, operatorRole }) => (
   <html lang="en">
     <head>
       <meta charSet="utf-8" />
@@ -155,17 +189,19 @@ const ReviewQueuePage: FC<{ actions: readonly Action[]; operatorName: string }> 
       <main class="mx-auto max-w-3xl px-4 py-8">
         <header class="flex items-baseline justify-between">
           <h1 class="text-2xl font-semibold">Review queue</h1>
-          <span class="text-sm text-stone-500">Signed in as {operatorName}</span>
+          <span class="text-sm text-stone-500">
+            Signed in as {operatorName} · {operatorRole.replace('_', ' ')}
+          </span>
         </header>
         <p class="mt-1 text-sm text-stone-600">
           {actions.length === 0
-            ? 'Nothing pending. The agent will draft replies as customer messages arrive.'
+            ? 'Nothing pending in your queue.'
             : `${actions.length} pending action${actions.length === 1 ? '' : 's'}.`}
         </p>
         <ul class="mt-6 flex flex-col gap-3" id="queue-list">
           {actions.map((a) => (
             <li key={a.id} id={cardId(a.id)}>
-              <ActionCard action={a} />
+              <ActionCard action={a} role={operatorRole} />
             </li>
           ))}
         </ul>
@@ -174,8 +210,13 @@ const ReviewQueuePage: FC<{ actions: readonly Action[]; operatorName: string }> 
   </html>
 );
 
-const ActionCard: FC<{ action: Action; expanded?: boolean }> = ({ action, expanded }) => {
+const ActionCard: FC<{ action: Action; role: OperatorRole; expanded?: boolean }> = ({
+  action,
+  role,
+  expanded,
+}) => {
   const accent = reviewClassAccent(action.reviewClass);
+  const decidable = canDecide(action, role);
   return (
     <article
       id={cardId(action.id)}
@@ -199,39 +240,59 @@ const ActionCard: FC<{ action: Action; expanded?: boolean }> = ({ action, expand
 
       <Rationale action={action} />
 
-      <footer class="mt-4 flex items-center gap-2">
-        <button
-          type="button"
-          class="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
-          hx-post={`/operator/actions/${action.id}/approve`}
-          hx-target={`#${cardId(action.id)}`}
-          hx-swap="outerHTML"
-        >
-          Approve as-is
-        </button>
-        <button
-          type="button"
-          class="rounded-md bg-stone-200 px-3 py-1.5 text-sm font-medium text-stone-900 hover:bg-stone-300"
-          hx-get={`/operator/actions/${action.id}/edit-form`}
-          hx-target={`#${cardId(action.id)}`}
-          hx-swap="outerHTML"
-        >
-          Edit
-        </button>
-        <button
-          type="button"
-          class="ml-auto rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
-          hx-post={`/operator/actions/${action.id}/reject`}
-          hx-target={`#${cardId(action.id)}`}
-          hx-swap="outerHTML"
-          hx-confirm="Reject this draft? The customer won't receive a reply through reeve."
-        >
-          Reject
-        </button>
-      </footer>
+      {decidable ? (
+        <footer class="mt-4 flex items-center gap-2">
+          <button
+            type="button"
+            class="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
+            hx-post={`/operator/actions/${action.id}/approve`}
+            hx-target={`#${cardId(action.id)}`}
+            hx-swap="outerHTML"
+          >
+            Approve as-is
+          </button>
+          <button
+            type="button"
+            class="rounded-md bg-stone-200 px-3 py-1.5 text-sm font-medium text-stone-900 hover:bg-stone-300"
+            hx-get={`/operator/actions/${action.id}/edit-form`}
+            hx-target={`#${cardId(action.id)}`}
+            hx-swap="outerHTML"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            class="ml-auto rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
+            hx-post={`/operator/actions/${action.id}/reject`}
+            hx-target={`#${cardId(action.id)}`}
+            hx-swap="outerHTML"
+            hx-confirm="Reject this draft? The customer won't receive a reply through reeve."
+          >
+            Reject
+          </button>
+        </footer>
+      ) : (
+        <footer class="mt-4 text-xs italic text-stone-500">
+          View-only — your role can see this but cannot decide on it.
+        </footer>
+      )}
     </article>
   );
 };
+
+function isVisibleToRole(action: Action, role: OperatorRole): boolean {
+  const category = actionCategoryFor(action.actionType);
+  // Visibility uses the same set as decision categories; a role that
+  // can't decide on a category also can't see individual entries by id.
+  // Read-only is the exception: it sees everything but decides nothing,
+  // so we explicitly allow read-only here.
+  if (role === 'read_only') return true;
+  return canDecideOnCategory(role, category);
+}
+
+function canDecide(action: Action, role: OperatorRole): boolean {
+  return canDecideOnCategory(role, actionCategoryFor(action.actionType));
+}
 
 // Edit form is requested via HTMX; replaces the card body with an inline
 // form. Submit posts to /edit, which swaps the resolved card back in.
