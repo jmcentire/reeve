@@ -153,6 +153,123 @@ describe('onboarding HTTP', () => {
     expect(tenant?.name).toBe('Acme Plumbing');
   });
 
+  it('full happy-path: signup → / → /onboarding → all steps → /operator/review-queue', async () => {
+    const auth = await signUpAndAuthenticate('happy');
+
+    // 1. After signup, '/' should redirect to /onboarding (state pending).
+    const home1 = await app.request('/', { headers: { Cookie: auth.cookie } });
+    expect(home1.status).toBe(302);
+    expect(home1.headers.get('Location')).toBe('/onboarding');
+
+    // 2. Step 1: set_business_name.
+    transport.responses = [
+      {
+        toolUses: [
+          {
+            toolName: 'set_business_name',
+            input: { name: 'Acme Plumbing', summary: 'Got it — Acme Plumbing.' },
+          },
+        ],
+        text: null,
+        stopReason: 'tool_use',
+        usage: { inputTokens: 10, outputTokens: 5 },
+      },
+    ];
+    let res = await app.request('/onboarding/turn', {
+      method: 'POST',
+      headers: { Cookie: auth.cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ message: 'Acme Plumbing' }),
+    });
+    expect(res.status).toBe(200);
+
+    // 3. Step 2: record_services.
+    transport.responses = [
+      {
+        toolUses: [
+          {
+            toolName: 'record_services',
+            input: {
+              rawText: 'plumbing and drain cleaning',
+              services: [
+                { name: 'plumbing', description: 'General plumbing.' },
+                { name: 'drain_cleaning', description: 'Drain unclogging.' },
+              ],
+              summary: 'Got plumbing and drains.',
+            },
+          },
+        ],
+        text: null,
+        stopReason: 'tool_use',
+        usage: { inputTokens: 10, outputTokens: 5 },
+      },
+    ];
+    res = await app.request('/onboarding/turn', {
+      method: 'POST',
+      headers: { Cookie: auth.cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ message: 'plumbing and drain cleaning' }),
+    });
+    expect(res.status).toBe(200);
+
+    // 4. Step 3: record_web_presence.
+    transport.responses = [
+      {
+        toolUses: [
+          {
+            toolName: 'record_web_presence',
+            input: {
+              websiteUrl: null,
+              currentPhone: '+15035550199',
+              businessHours: 'M-F 8-5',
+              summary: 'No website is fine.',
+            },
+          },
+        ],
+        text: null,
+        stopReason: 'tool_use',
+        usage: { inputTokens: 10, outputTokens: 5 },
+      },
+    ];
+    res = await app.request('/onboarding/turn', {
+      method: 'POST',
+      headers: { Cookie: auth.cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ message: 'no website, 503-555-0199, M-F 8-5' }),
+    });
+    expect(res.status).toBe(200);
+
+    // 5. Step 8: complete_onboarding (skips 4-7).
+    transport.responses = [
+      {
+        toolUses: [
+          {
+            toolName: 'complete_onboarding',
+            input: { summary: "OK, you're live. Phase 1 is on." },
+          },
+        ],
+        text: null,
+        stopReason: 'tool_use',
+        usage: { inputTokens: 10, outputTokens: 5 },
+      },
+    ];
+    res = await app.request('/onboarding/turn', {
+      method: 'POST',
+      headers: { Cookie: auth.cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ message: "I'm ready" }),
+    });
+    expect(res.status).toBe(200);
+    const finalHtml = await res.text();
+    expect(finalHtml).toMatch(/Phase 1 is on/);
+
+    // 6. After graduation, '/' should redirect to /operator/review-queue.
+    const home2 = await app.request('/', { headers: { Cookie: auth.cookie } });
+    expect(home2.status).toBe(302);
+    expect(home2.headers.get('Location')).toBe('/operator/review-queue');
+
+    // 7. /onboarding should redirect to /operator/chat (already complete).
+    const onboard2 = await app.request('/onboarding', { headers: { Cookie: auth.cookie } });
+    expect(onboard2.status).toBe(302);
+    expect(onboard2.headers.get('Location')).toBe('/operator/chat');
+  });
+
   it('GET /onboarding redirects to /operator/chat when onboarding is already complete', async () => {
     const auth = await signUpAndAuthenticate('done');
     // Force the state to completed by advancing through step 8.
