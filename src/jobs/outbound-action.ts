@@ -337,3 +337,20 @@ registerActionHandler('set_tenant_policy', async (action) => {
   await shipTenantPolicy(action);
   return { kind: 'shipped' };
 });
+
+// Customer-facing email aliases. These action types share the
+// send_email_reply payload shape (to/subject/body); registering them
+// here means the receptionist's send_appointment_confirmation,
+// send_faq_reply, etc. ship through the same email adapter. New
+// types with the same shape can be added to this list.
+for (const aliasType of [
+  'send_appointment_confirmation',
+  'send_faq_reply',
+  'send_quote',
+  'send_payment_reminder',
+] as const) {
+  registerActionHandler(aliasType, async (action, deps) => {
+    await shipEmailReply(action, deps.emailSender);
+    return { kind: 'shipped' };
+  });
+}

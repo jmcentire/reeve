@@ -233,6 +233,47 @@ describe('shipOutboundActions', () => {
     expect(mustBeDefined(await getActionById(tenant.id, pending.id)).shippedAt).toBeNull();
   });
 
+  it('ships customer-facing email aliases through the email handler', async () => {
+    const tenant = await createTestTenant();
+    const operator = await createOperator(tenant.id, {
+      email: 'aliases@example.com',
+      displayName: 'Op',
+    });
+    const aliasTypes = [
+      'send_appointment_confirmation',
+      'send_faq_reply',
+      'send_quote',
+      'send_payment_reminder',
+    ] as const;
+    for (const actionType of aliasTypes) {
+      const action = await createAction(tenant.id, {
+        proposedBy: 'receptionist',
+        actionType,
+        reviewClass: 'standard',
+        confidence: 0.9,
+        payload: {
+          to: `${actionType}@cust.example`,
+          subject: `Subject for ${actionType}`,
+          body: 'Body of the message.',
+        },
+      });
+      await decideAction(tenant.id, action.id, {
+        disposition: 'approved',
+        operatorId: operator.id,
+      });
+    }
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+    expect(result.shipped).toBeGreaterThanOrEqual(aliasTypes.length);
+    const sentForThisTenant = sender.sends.filter((s) => s.tenantId === tenant.id);
+    expect(sentForThisTenant).toHaveLength(aliasTypes.length);
+    for (const actionType of aliasTypes) {
+      expect(sentForThisTenant.some((s) => s.message.subject === `Subject for ${actionType}`)).toBe(
+        true,
+      );
+    }
+  });
+
   it('skips action types it does not know how to ship (counted as unsupported)', async () => {
     const tenant = await createTestTenant();
     const operator = await createOperator(tenant.id, {
