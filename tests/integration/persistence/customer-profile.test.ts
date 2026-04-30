@@ -121,4 +121,56 @@ describe('getCustomerProfile', () => {
     const profile = await getCustomerProfile(tenantB.id, ca.customerId);
     expect(profile).toBeNull();
   });
+
+  it('surfaces phone numbers and pending action count', async () => {
+    const tenant = await createTestTenant();
+    const customer = await findOrCreateCustomerByEmail(
+      tenant.id,
+      'phone@cust.example',
+      'Phone Customer',
+    );
+    // Attach a phone via the persistence helper (matches voice intake path).
+    const { attachPhoneToCustomer } = await import('../../../src/persistence/customer-phones.js');
+    await attachPhoneToCustomer(tenant.id, customer.customerId, '+15035550199');
+    await attachPhoneToCustomer(tenant.id, customer.customerId, '+15035550200');
+
+    // Two pending actions, one decided action — profile counts only pending.
+    const { createAction, decideAction } = await import('../../../src/persistence/actions.js');
+    const op = await (await import('../../../src/persistence/operators.js')).createOperator(
+      tenant.id,
+      { email: 'op@example.com', displayName: 'Op', status: 'active' },
+    );
+    await createAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.9,
+      payload: { to: 'phone@cust.example' },
+      customerId: customer.customerId,
+    });
+    await createAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_sms_reply',
+      reviewClass: 'standard',
+      confidence: 0.9,
+      payload: { to: '+15035550199' },
+      customerId: customer.customerId,
+    });
+    const decided = await createAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.9,
+      payload: { to: 'phone@cust.example' },
+      customerId: customer.customerId,
+    });
+    await decideAction(tenant.id, decided.id, {
+      disposition: 'rejected',
+      operatorId: op.id,
+    });
+
+    const profile = mustBeDefined(await getCustomerProfile(tenant.id, customer.customerId));
+    expect(new Set(profile.phones)).toEqual(new Set(['+15035550199', '+15035550200']));
+    expect(profile.pendingActionCount).toBe(2);
+  });
 });

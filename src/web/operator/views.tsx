@@ -59,8 +59,10 @@ export interface SerializedCustomerProfile {
     readonly createdAt: string;
   };
   readonly emails: readonly string[];
+  readonly phones: readonly string[];
   readonly messageCount: number;
   readonly firstSeenAt: string | null;
+  readonly pendingActionCount: number;
   readonly recentTimeline: readonly SerializedTimelineItem[];
 }
 
@@ -163,7 +165,7 @@ const CustomerProfileCard: FC<{ profile: SerializedCustomerProfile }> = ({ profi
   <article class="mt-2 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
     <header class="flex items-baseline justify-between">
       <h3 class="text-base font-semibold text-stone-900">
-        {profile.customer.displayName || profile.emails[0] || 'Customer'}
+        {profile.customer.displayName || profile.emails[0] || profile.phones[0] || 'Customer'}
       </h3>
       <span class="text-xs text-stone-500">
         {profile.messageCount} message{profile.messageCount === 1 ? '' : 's'}
@@ -171,8 +173,18 @@ const CustomerProfileCard: FC<{ profile: SerializedCustomerProfile }> = ({ profi
       </span>
     </header>
 
-    {profile.emails.length > 0 ? (
-      <p class="mt-1 font-mono text-xs text-stone-600">{profile.emails.join(', ')}</p>
+    {profile.pendingActionCount > 0 ? (
+      <p class="mt-2 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
+        {profile.pendingActionCount} pending action{profile.pendingActionCount === 1 ? '' : 's'} for
+        you
+      </p>
+    ) : null}
+
+    {profile.emails.length > 0 || profile.phones.length > 0 ? (
+      <div class="mt-1 flex flex-wrap gap-x-3 font-mono text-xs text-stone-600">
+        {profile.emails.length > 0 ? <span>✉ {profile.emails.join(', ')}</span> : null}
+        {profile.phones.length > 0 ? <span>☏ {profile.phones.join(', ')}</span> : null}
+      </div>
     ) : null}
     {profile.customer.notes ? (
       <p class="mt-2 text-sm text-stone-700">{profile.customer.notes}</p>

@@ -499,8 +499,10 @@ function serializeCustomerProfile(profile: CustomerProfile): Record<string, unkn
       createdAt: profile.customer.createdAt.toISOString(),
     },
     emails: profile.emails,
+    phones: profile.phones,
     messageCount: profile.messageCount,
     firstSeenAt: profile.firstSeenAt ? profile.firstSeenAt.toISOString() : null,
+    pendingActionCount: profile.pendingActionCount,
     recentTimeline: profile.recentTimeline.map((it) => ({
       type: it.type,
       occurredAt: it.occurredAt.toISOString(),

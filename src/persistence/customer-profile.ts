@@ -15,8 +15,10 @@ import { withTenant } from './tenant-context.js';
 export interface CustomerProfile {
   readonly customer: Customer;
   readonly emails: readonly string[];
+  readonly phones: readonly string[];
   readonly messageCount: number;
   readonly firstSeenAt: Date | null;
+  readonly pendingActionCount: number;
   readonly recentTimeline: readonly TimelineItem[];
 }
 
@@ -67,6 +69,13 @@ export async function getCustomerProfile(
     );
     const emails = emailsResult.rows.map((r) => r.email);
 
+    const phonesResult = await client.query<{ phone_e164: string }>(
+      `SELECT phone_e164 FROM customer_phones
+        WHERE customer_id = $1 ORDER BY created_at ASC`,
+      [customerId],
+    );
+    const phones = phonesResult.rows.map((r) => r.phone_e164);
+
     const summaryResult = await client.query<SummaryRow>(
       `SELECT count(*)::text AS message_count, min(COALESCE(received_at, created_at)) AS first_seen_at
          FROM messages WHERE customer_id = $1`,
@@ -76,6 +85,19 @@ export async function getCustomerProfile(
     const messageCount = summary ? Number.parseInt(summary.message_count, 10) : 0;
     const firstSeenAt = summary ? summary.first_seen_at : null;
 
+    // Pending actions for this customer — what the operator hasn't yet
+    // dispositioned. Surfacing the count on the profile card lets the
+    // operator see "Bob has 2 things waiting" at a glance without
+    // scanning the queue.
+    const pendingResult = await client.query<{ pending_count: string }>(
+      `SELECT count(*)::text AS pending_count FROM actions
+        WHERE customer_id = $1 AND disposition = 'pending'`,
+      [customerId],
+    );
+    const pendingActionCount = pendingResult.rows[0]
+      ? Number.parseInt(pendingResult.rows[0].pending_count, 10)
+      : 0;
+
     const recentTimeline = await getConversationTimeline(tenantId, customerId, {
       limit: options.timelineLimit ?? 10,
       direction: 'desc',
@@ -84,8 +106,10 @@ export async function getCustomerProfile(
     return {
       customer,
       emails,
+      phones,
       messageCount,
       firstSeenAt,
+      pendingActionCount,
       recentTimeline,
     };
   });
