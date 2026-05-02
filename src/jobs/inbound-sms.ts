@@ -15,13 +15,14 @@
 // records, it doesn't run an LLM in the request path.
 
 import type { InboundSmsMessage } from '../adapters/telephony/interface.js';
+import { isStartKeyword, isStopKeyword } from '../compliance/tcpa.js';
 import type { TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
 import {
   createConversation,
   findConversationByExternalThread,
 } from '../persistence/conversations.js';
-import { findOrCreateCustomerByPhone } from '../persistence/customer-phones.js';
+import { findOrCreateCustomerByPhone, recordPhoneConsent } from '../persistence/customer-phones.js';
 import { insertInboundSms } from '../persistence/messages.js';
 import type { Message } from '../persistence/messages.js';
 
@@ -75,6 +76,34 @@ export async function ingestInboundSms(
     );
     return { kind: 'duplicate' };
   }
+
+  // TCPA keyword handling. STOP / UNSUBSCRIBE / etc. revokes consent
+  // unconditionally — applied even when TCPA isn't activated for the
+  // tenant, because the keywords are an industry-standard signal and
+  // revoking when the customer asked is always correct. Reciprocally,
+  // a customer-initiated thread implies consent for transactional
+  // replies; we record 'granted' on first inbound when consent is
+  // unknown (do not overwrite an already-revoked state).
+  if (isStopKeyword(message.body)) {
+    await recordPhoneConsent(tenantId, {
+      phoneE164: message.fromNumber,
+      state: 'revoked',
+      source: 'stop_keyword',
+    });
+  } else if (isStartKeyword(message.body)) {
+    await recordPhoneConsent(tenantId, {
+      phoneE164: message.fromNumber,
+      state: 'granted',
+      source: 'explicit_optin',
+    });
+  }
+  // Note: implied-consent capture on first inbound is intentionally
+  // NOT done here. The customer-initiated nature of this message is
+  // already a signal the agent and shipper can use ("this is a
+  // transactional reply on an active thread"); we don't need to flip
+  // the persistent consent_state to 'granted' on every first ping,
+  // which would overwrite an explicit prior revocation if the
+  // customer texts again later.
 
   return {
     kind: 'inserted',

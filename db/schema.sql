@@ -181,6 +181,9 @@ CREATE TABLE public.actions (
     correlation_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    shipped_at timestamp with time zone,
+    external_send_id text,
+    assigned_operator_id uuid,
     CONSTRAINT actions_confidence_check CHECK (((confidence >= (0)::double precision) AND (confidence <= (1)::double precision))),
     CONSTRAINT actions_disposition_check CHECK ((disposition = ANY (ARRAY['pending'::text, 'approved'::text, 'edited'::text, 'rejected'::text, 'shipped_auto'::text, 'failed'::text]))),
     CONSTRAINT actions_review_class_check CHECK ((review_class = ANY (ARRAY['routine'::text, 'standard'::text, 'sensitive'::text, 'restricted'::text])))
@@ -223,10 +226,18 @@ CREATE TABLE public.bookings (
     notes text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    supplies text[],
     CONSTRAINT bookings_status_check CHECK ((status = ANY (ARRAY['scheduled'::text, 'completed'::text, 'cancelled'::text, 'no_show'::text])))
 );
 
 ALTER TABLE ONLY public.bookings FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: COLUMN bookings.supplies; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.bookings.supplies IS 'Items needed at the appointment (parts, materials). Read by Scheduler agent to plan pickup runs.';
 
 
 --
@@ -340,6 +351,190 @@ CREATE TABLE public.events (
 );
 
 ALTER TABLE ONLY public.events FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: external_calendar_event_customers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.external_calendar_event_customers (
+    event_id uuid NOT NULL,
+    customer_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.external_calendar_event_customers FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: external_calendar_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.external_calendar_events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    external_vendor text NOT NULL,
+    external_calendar_id text NOT NULL,
+    external_id text NOT NULL,
+    summary text,
+    description text,
+    location text,
+    starts_at timestamp with time zone NOT NULL,
+    ends_at timestamp with time zone NOT NULL,
+    is_all_day boolean DEFAULT false NOT NULL,
+    organizer_email public.citext,
+    attendee_emails public.citext[] DEFAULT '{}'::public.citext[] NOT NULL,
+    status text DEFAULT 'confirmed'::text NOT NULL,
+    vendor_updated_at timestamp with time zone,
+    raw jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT external_calendar_events_status_check CHECK ((status = ANY (ARRAY['confirmed'::text, 'tentative'::text, 'cancelled'::text])))
+);
+
+ALTER TABLE ONLY public.external_calendar_events FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: external_invoice_header_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.external_invoice_header_versions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    invoice_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    doc_number text,
+    customer_id uuid,
+    external_customer_id text,
+    txn_date date,
+    due_date date,
+    total_cents bigint NOT NULL,
+    balance_cents bigint NOT NULL,
+    status text NOT NULL,
+    vendor_updated_at timestamp with time zone,
+    raw jsonb,
+    valid_from timestamp with time zone NOT NULL,
+    valid_until timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.external_invoice_header_versions FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: external_invoice_lines; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.external_invoice_lines (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    invoice_id uuid NOT NULL,
+    line_number integer NOT NULL,
+    external_item_id text,
+    external_item_name text,
+    description text,
+    quantity numeric(20,6),
+    unit_price_cents bigint,
+    amount_cents bigint NOT NULL,
+    service_date date,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    valid_from timestamp with time zone DEFAULT now() NOT NULL,
+    valid_until timestamp with time zone
+);
+
+ALTER TABLE ONLY public.external_invoice_lines FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: external_invoices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.external_invoices (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    external_vendor text NOT NULL,
+    external_id text NOT NULL,
+    doc_number text,
+    customer_id uuid,
+    external_customer_id text,
+    txn_date date,
+    due_date date,
+    total_cents bigint NOT NULL,
+    balance_cents bigint DEFAULT 0 NOT NULL,
+    status text DEFAULT 'unknown'::text NOT NULL,
+    vendor_updated_at timestamp with time zone,
+    raw jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT external_invoices_status_check CHECK ((status = ANY (ARRAY['paid'::text, 'partial'::text, 'unpaid'::text, 'void'::text, 'unknown'::text])))
+);
+
+ALTER TABLE ONLY public.external_invoices FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: external_payments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.external_payments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    external_vendor text NOT NULL,
+    external_id text NOT NULL,
+    customer_id uuid,
+    external_customer_id text,
+    amount_cents bigint NOT NULL,
+    currency text NOT NULL,
+    status text NOT NULL,
+    description text,
+    occurred_at timestamp with time zone NOT NULL,
+    refunded_amount_cents bigint DEFAULT 0 NOT NULL,
+    raw jsonb,
+    valid_from timestamp with time zone DEFAULT now() NOT NULL,
+    valid_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT external_payments_status_check CHECK ((status = ANY (ARRAY['succeeded'::text, 'pending'::text, 'failed'::text, 'refunded'::text, 'partially_refunded'::text, 'canceled'::text, 'unknown'::text])))
+);
+
+ALTER TABLE ONLY public.external_payments FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: imported_external_records; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.imported_external_records (
+    tenant_id uuid NOT NULL,
+    source text NOT NULL,
+    external_type text NOT NULL,
+    external_id text NOT NULL,
+    internal_type text NOT NULL,
+    internal_id uuid NOT NULL,
+    imported_at timestamp with time zone DEFAULT now() NOT NULL,
+    raw jsonb
+);
+
+ALTER TABLE ONLY public.imported_external_records FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: inventory_items; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.inventory_items (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    name text NOT NULL,
+    sku text,
+    on_hand integer DEFAULT 0 NOT NULL,
+    default_source text,
+    notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT inventory_items_on_hand_check CHECK ((on_hand >= 0))
+);
+
+ALTER TABLE ONLY public.inventory_items FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -458,6 +653,25 @@ ALTER TABLE ONLY public.oauth_pending_states FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: operator_chat_turns; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.operator_chat_turns (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    operator_id uuid NOT NULL,
+    role text NOT NULL,
+    content text NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    action_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT operator_chat_turns_role_check CHECK ((role = ANY (ARRAY['operator'::text, 'agent'::text, 'system'::text])))
+);
+
+ALTER TABLE ONLY public.operator_chat_turns FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: operator_sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -490,6 +704,12 @@ CREATE TABLE public.operators (
     status text DEFAULT 'invited'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    role text DEFAULT 'owner'::text NOT NULL,
+    skill_profile jsonb,
+    invited_by uuid,
+    invited_at timestamp with time zone,
+    joined_at timestamp with time zone,
+    CONSTRAINT operators_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'journeyman'::text, 'apprentice'::text, 'bookkeeper'::text, 'read_only'::text]))),
     CONSTRAINT operators_status_check CHECK ((status = ANY (ARRAY['active'::text, 'invited'::text, 'suspended'::text, 'archived'::text])))
 );
 
@@ -521,6 +741,27 @@ CREATE TABLE public.payments (
 );
 
 ALTER TABLE ONLY public.payments FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: pricing_models; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pricing_models (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    currency character(3) NOT NULL,
+    entries jsonb NOT NULL,
+    notes text,
+    source_action_id uuid,
+    valid_from timestamp with time zone DEFAULT now() NOT NULL,
+    valid_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT pricing_models_currency_shape CHECK ((currency ~ '^[A-Z]{3}$'::text)),
+    CONSTRAINT pricing_models_validity_order CHECK (((valid_until IS NULL) OR (valid_until > valid_from)))
+);
+
+ALTER TABLE ONLY public.pricing_models FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -617,6 +858,58 @@ ALTER TABLE ONLY public.signet_vault_stub FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: tenant_morning_summaries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_morning_summaries (
+    tenant_id uuid NOT NULL,
+    local_date date NOT NULL,
+    sent_at timestamp with time zone DEFAULT now() NOT NULL,
+    body_text text NOT NULL,
+    sent_to_email text,
+    chat_turn_id uuid,
+    metrics jsonb DEFAULT '{}'::jsonb NOT NULL
+);
+
+ALTER TABLE ONLY public.tenant_morning_summaries FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: tenant_onboarding_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_onboarding_state (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    current_step smallint DEFAULT 1 NOT NULL,
+    step_data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    completed_steps integer[] DEFAULT ARRAY[]::integer[] NOT NULL,
+    completed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tenant_onboarding_state_current_step_check CHECK (((current_step >= 1) AND (current_step <= 8)))
+);
+
+ALTER TABLE ONLY public.tenant_onboarding_state FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: tenant_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_policies (
+    tenant_id uuid NOT NULL,
+    key text NOT NULL,
+    value jsonb NOT NULL,
+    set_by_action_id uuid,
+    set_at timestamp with time zone DEFAULT now() NOT NULL,
+    notes text
+);
+
+ALTER TABLE ONLY public.tenant_policies FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: tenant_polling_state; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -647,7 +940,9 @@ CREATE TABLE public.tenants (
     timezone text DEFAULT 'America/Chicago'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT tenants_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'suspended'::text, 'archived'::text])))
+    voice_mode text DEFAULT 'voicemail'::text NOT NULL,
+    CONSTRAINT tenants_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'suspended'::text, 'archived'::text]))),
+    CONSTRAINT tenants_voice_mode_check CHECK ((voice_mode = ANY (ARRAY['voicemail'::text, 'live'::text])))
 );
 
 ALTER TABLE ONLY public.tenants FORCE ROW LEVEL SECURITY;
@@ -678,6 +973,33 @@ CREATE TABLE public.vendors (
 );
 
 ALTER TABLE ONLY public.vendors FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: voice_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.voice_calls (
+    tenant_id uuid NOT NULL,
+    external_call_id text NOT NULL,
+    external_vendor text DEFAULT 'telnyx'::text NOT NULL,
+    call_control_id text NOT NULL,
+    customer_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    from_number text NOT NULL,
+    to_number text NOT NULL,
+    answered_at timestamp with time zone,
+    recording_saved_at timestamp with time zone,
+    transcribed_at timestamp with time zone,
+    recording_object_key text,
+    recording_format text,
+    recording_duration_seconds integer,
+    message_id uuid,
+    initiated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.voice_calls FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -777,6 +1099,86 @@ ALTER TABLE ONLY public.events
 
 
 --
+-- Name: external_calendar_event_customers external_calendar_event_customers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_calendar_event_customers
+    ADD CONSTRAINT external_calendar_event_customers_pkey PRIMARY KEY (event_id, customer_id);
+
+
+--
+-- Name: external_calendar_events external_calendar_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_calendar_events
+    ADD CONSTRAINT external_calendar_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: external_invoice_header_versions external_invoice_header_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_invoice_header_versions
+    ADD CONSTRAINT external_invoice_header_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: external_invoice_lines external_invoice_lines_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_invoice_lines
+    ADD CONSTRAINT external_invoice_lines_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: external_invoices external_invoices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_invoices
+    ADD CONSTRAINT external_invoices_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: external_payments external_payments_currency_shape; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.external_payments
+    ADD CONSTRAINT external_payments_currency_shape CHECK ((currency ~ '^[A-Za-z]{3}$'::text)) NOT VALID;
+
+
+--
+-- Name: external_payments external_payments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_payments
+    ADD CONSTRAINT external_payments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: imported_external_records imported_external_records_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.imported_external_records
+    ADD CONSTRAINT imported_external_records_pkey PRIMARY KEY (tenant_id, source, external_type, external_id);
+
+
+--
+-- Name: inventory_items inventory_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inventory_items
+    ADD CONSTRAINT inventory_items_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: inventory_items inventory_items_tenant_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inventory_items
+    ADD CONSTRAINT inventory_items_tenant_id_name_key UNIQUE (tenant_id, name);
+
+
+--
 -- Name: invoice_lines invoice_lines_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -833,6 +1235,14 @@ ALTER TABLE ONLY public.oauth_pending_states
 
 
 --
+-- Name: operator_chat_turns operator_chat_turns_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_chat_turns
+    ADD CONSTRAINT operator_chat_turns_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: operator_sessions operator_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -857,11 +1267,27 @@ ALTER TABLE ONLY public.operators
 
 
 --
+-- Name: payments payments_currency_shape; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.payments
+    ADD CONSTRAINT payments_currency_shape CHECK ((currency ~ '^[A-Z]{3}$'::text)) NOT VALID;
+
+
+--
 -- Name: payments payments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.payments
     ADD CONSTRAINT payments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: pricing_models pricing_models_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pricing_models
+    ADD CONSTRAINT pricing_models_pkey PRIMARY KEY (id);
 
 
 --
@@ -913,6 +1339,38 @@ ALTER TABLE ONLY public.signet_vault_stub
 
 
 --
+-- Name: tenant_morning_summaries tenant_morning_summaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_morning_summaries
+    ADD CONSTRAINT tenant_morning_summaries_pkey PRIMARY KEY (tenant_id, local_date);
+
+
+--
+-- Name: tenant_onboarding_state tenant_onboarding_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_onboarding_state
+    ADD CONSTRAINT tenant_onboarding_state_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tenant_onboarding_state tenant_onboarding_state_tenant_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_onboarding_state
+    ADD CONSTRAINT tenant_onboarding_state_tenant_id_key UNIQUE (tenant_id);
+
+
+--
+-- Name: tenant_policies tenant_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_policies
+    ADD CONSTRAINT tenant_policies_pkey PRIMARY KEY (tenant_id, key);
+
+
+--
 -- Name: tenant_polling_state tenant_polling_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -937,10 +1395,32 @@ ALTER TABLE ONLY public.vendors
 
 
 --
+-- Name: voice_calls voice_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_calls
+    ADD CONSTRAINT voice_calls_pkey PRIMARY KEY (tenant_id, external_call_id);
+
+
+--
+-- Name: actions_assigned_operator_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX actions_assigned_operator_idx ON public.actions USING btree (tenant_id, assigned_operator_id) WHERE (assigned_operator_id IS NOT NULL);
+
+
+--
 -- Name: actions_correlation_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX actions_correlation_idx ON public.actions USING btree (correlation_id) WHERE (correlation_id IS NOT NULL);
+
+
+--
+-- Name: actions_shippable_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX actions_shippable_idx ON public.actions USING btree (tenant_id, created_at) WHERE ((disposition = ANY (ARRAY['approved'::text, 'edited'::text])) AND (shipped_at IS NULL));
 
 
 --
@@ -1098,10 +1578,157 @@ CREATE INDEX events_event_type_idx ON public.events USING btree (tenant_id, even
 
 
 --
+-- Name: events_payload_action_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX events_payload_action_id_idx ON public.events USING btree (((payload ->> 'action_id'::text))) WHERE (payload ? 'action_id'::text);
+
+
+--
 -- Name: events_tenant_occurred_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX events_tenant_occurred_idx ON public.events USING btree (tenant_id, occurred_at DESC);
+
+
+--
+-- Name: external_calendar_event_customers_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_calendar_event_customers_customer_idx ON public.external_calendar_event_customers USING btree (tenant_id, customer_id);
+
+
+--
+-- Name: external_calendar_events_attendees_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_calendar_events_attendees_idx ON public.external_calendar_events USING gin (attendee_emails);
+
+
+--
+-- Name: external_calendar_events_external_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX external_calendar_events_external_unique ON public.external_calendar_events USING btree (tenant_id, external_vendor, external_calendar_id, external_id);
+
+
+--
+-- Name: external_calendar_events_tenant_starts_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_calendar_events_tenant_starts_idx ON public.external_calendar_events USING btree (tenant_id, starts_at);
+
+
+--
+-- Name: external_invoice_header_versions_invoice_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_invoice_header_versions_invoice_idx ON public.external_invoice_header_versions USING btree (invoice_id, valid_from DESC);
+
+
+--
+-- Name: external_invoice_header_versions_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_invoice_header_versions_tenant_idx ON public.external_invoice_header_versions USING btree (tenant_id, valid_from DESC);
+
+
+--
+-- Name: external_invoice_lines_invoice_line_current_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX external_invoice_lines_invoice_line_current_unique ON public.external_invoice_lines USING btree (invoice_id, line_number) WHERE (valid_until IS NULL);
+
+
+--
+-- Name: external_invoice_lines_invoice_validity_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_invoice_lines_invoice_validity_idx ON public.external_invoice_lines USING btree (invoice_id, valid_from DESC);
+
+
+--
+-- Name: external_invoice_lines_tenant_item_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_invoice_lines_tenant_item_idx ON public.external_invoice_lines USING btree (tenant_id, external_item_name) WHERE ((valid_until IS NULL) AND (external_item_name IS NOT NULL));
+
+
+--
+-- Name: external_invoices_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_invoices_customer_idx ON public.external_invoices USING btree (tenant_id, customer_id) WHERE (customer_id IS NOT NULL);
+
+
+--
+-- Name: external_invoices_external_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_invoices_external_customer_idx ON public.external_invoices USING btree (tenant_id, external_vendor, external_customer_id) WHERE (external_customer_id IS NOT NULL);
+
+
+--
+-- Name: external_invoices_external_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX external_invoices_external_unique ON public.external_invoices USING btree (tenant_id, external_vendor, external_id);
+
+
+--
+-- Name: external_invoices_tenant_txn_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_invoices_tenant_txn_idx ON public.external_invoices USING btree (tenant_id, txn_date DESC);
+
+
+--
+-- Name: external_payments_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_payments_customer_idx ON public.external_payments USING btree (tenant_id, customer_id, occurred_at DESC) WHERE ((valid_until IS NULL) AND (customer_id IS NOT NULL));
+
+
+--
+-- Name: external_payments_external_current_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX external_payments_external_current_unique ON public.external_payments USING btree (tenant_id, external_vendor, external_id) WHERE (valid_until IS NULL);
+
+
+--
+-- Name: external_payments_external_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_payments_external_customer_idx ON public.external_payments USING btree (tenant_id, external_vendor, external_customer_id) WHERE ((valid_until IS NULL) AND (external_customer_id IS NOT NULL));
+
+
+--
+-- Name: external_payments_validity_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX external_payments_validity_idx ON public.external_payments USING btree (tenant_id, external_vendor, external_id, valid_from DESC);
+
+
+--
+-- Name: imported_external_records_internal_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX imported_external_records_internal_idx ON public.imported_external_records USING btree (tenant_id, internal_type, internal_id);
+
+
+--
+-- Name: inventory_items_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX inventory_items_tenant_idx ON public.inventory_items USING btree (tenant_id);
+
+
+--
+-- Name: inventory_items_tenant_name_lower_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX inventory_items_tenant_name_lower_idx ON public.inventory_items USING btree (tenant_id, lower(name));
 
 
 --
@@ -1161,6 +1788,13 @@ CREATE UNIQUE INDEX messages_external_id_unique ON public.messages USING btree (
 
 
 --
+-- Name: messages_needs_draft_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX messages_needs_draft_idx ON public.messages USING btree (created_at) WHERE ((direction = 'inbound'::text) AND (action_id IS NULL) AND (channel = ANY (ARRAY['email'::text, 'sms'::text, 'voice'::text])));
+
+
+--
 -- Name: messages_tenant_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1179,6 +1813,13 @@ CREATE INDEX oauth_pending_states_operator_idx ON public.oauth_pending_states US
 --
 
 CREATE INDEX oauth_pending_states_unredeemed_idx ON public.oauth_pending_states USING btree (state_hash) WHERE (redeemed_at IS NULL);
+
+
+--
+-- Name: operator_chat_turns_tenant_operator_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operator_chat_turns_tenant_operator_idx ON public.operator_chat_turns USING btree (tenant_id, operator_id, created_at DESC);
 
 
 --
@@ -1203,10 +1844,24 @@ CREATE UNIQUE INDEX operators_email_unique ON public.operators USING btree (emai
 
 
 --
+-- Name: operators_one_owner_per_tenant; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX operators_one_owner_per_tenant ON public.operators USING btree (tenant_id) WHERE (role = 'owner'::text);
+
+
+--
 -- Name: operators_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX operators_tenant_idx ON public.operators USING btree (tenant_id);
+
+
+--
+-- Name: operators_tenant_role_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operators_tenant_role_idx ON public.operators USING btree (tenant_id, role);
 
 
 --
@@ -1221,6 +1876,27 @@ CREATE UNIQUE INDEX payments_stripe_pi_unique ON public.payments USING btree (st
 --
 
 CREATE INDEX payments_tenant_invoice_idx ON public.payments USING btree (tenant_id, invoice_id);
+
+
+--
+-- Name: pricing_models_active_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX pricing_models_active_uq ON public.pricing_models USING btree (tenant_id, currency) WHERE (valid_until IS NULL);
+
+
+--
+-- Name: pricing_models_source_action_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX pricing_models_source_action_idx ON public.pricing_models USING btree (source_action_id) WHERE (source_action_id IS NOT NULL);
+
+
+--
+-- Name: pricing_models_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX pricing_models_tenant_idx ON public.pricing_models USING btree (tenant_id);
 
 
 --
@@ -1259,10 +1935,52 @@ CREATE INDEX signet_vault_stub_tenant_vendor_idx ON public.signet_vault_stub USI
 
 
 --
+-- Name: tenant_morning_summaries_sent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_morning_summaries_sent_idx ON public.tenant_morning_summaries USING btree (tenant_id, sent_at DESC);
+
+
+--
+-- Name: tenant_onboarding_state_incomplete_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_onboarding_state_incomplete_idx ON public.tenant_onboarding_state USING btree (tenant_id) WHERE (completed_at IS NULL);
+
+
+--
+-- Name: tenant_onboarding_state_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_onboarding_state_tenant_idx ON public.tenant_onboarding_state USING btree (tenant_id);
+
+
+--
+-- Name: tenant_policies_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_policies_tenant_idx ON public.tenant_policies USING btree (tenant_id);
+
+
+--
 -- Name: vendors_tenant_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX vendors_tenant_idx ON public.vendors USING btree (tenant_id);
+
+
+--
+-- Name: voice_calls_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX voice_calls_conversation_idx ON public.voice_calls USING btree (tenant_id, conversation_id);
+
+
+--
+-- Name: voice_calls_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX voice_calls_customer_idx ON public.voice_calls USING btree (tenant_id, customer_id);
 
 
 --
@@ -1329,6 +2047,27 @@ CREATE TRIGGER events_no_update BEFORE UPDATE ON public.events FOR EACH STATEMEN
 
 
 --
+-- Name: external_calendar_events external_calendar_events_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER external_calendar_events_set_updated_at BEFORE UPDATE ON public.external_calendar_events FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: external_invoices external_invoices_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER external_invoices_set_updated_at BEFORE UPDATE ON public.external_invoices FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: inventory_items inventory_items_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER inventory_items_set_updated_at BEFORE UPDATE ON public.inventory_items FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
 -- Name: invoices invoices_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -1340,6 +2079,27 @@ CREATE TRIGGER invoices_set_updated_at BEFORE UPDATE ON public.invoices FOR EACH
 --
 
 CREATE TRIGGER messages_update_conversation_last_message_at AFTER INSERT ON public.messages FOR EACH ROW EXECUTE FUNCTION public.update_conversation_last_message_at();
+
+
+--
+-- Name: operator_chat_turns operator_chat_turns_no_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER operator_chat_turns_no_delete BEFORE DELETE ON public.operator_chat_turns FOR EACH STATEMENT EXECUTE FUNCTION public.events_append_only();
+
+
+--
+-- Name: operator_chat_turns operator_chat_turns_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER operator_chat_turns_no_truncate BEFORE TRUNCATE ON public.operator_chat_turns FOR EACH STATEMENT EXECUTE FUNCTION public.events_append_only();
+
+
+--
+-- Name: operator_chat_turns operator_chat_turns_no_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER operator_chat_turns_no_update BEFORE UPDATE ON public.operator_chat_turns FOR EACH STATEMENT EXECUTE FUNCTION public.events_append_only();
 
 
 --
@@ -1385,6 +2145,13 @@ CREATE TRIGGER signet_vault_stub_set_updated_at BEFORE UPDATE ON public.signet_v
 
 
 --
+-- Name: tenant_onboarding_state tenant_onboarding_state_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_onboarding_state_set_updated_at BEFORE UPDATE ON public.tenant_onboarding_state FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
 -- Name: tenant_polling_state tenant_polling_state_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -1406,11 +2173,26 @@ CREATE TRIGGER vendors_set_updated_at BEFORE UPDATE ON public.vendors FOR EACH R
 
 
 --
+-- Name: voice_calls voice_calls_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER voice_calls_set_updated_at BEFORE UPDATE ON public.voice_calls FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: actions actions_assigned_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.actions
+    ADD CONSTRAINT actions_assigned_operator_id_fkey FOREIGN KEY (assigned_operator_id) REFERENCES public.operators(id) ON DELETE SET NULL;
+
+
+--
 -- Name: actions actions_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.actions
-    ADD CONSTRAINT actions_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id);
+    ADD CONSTRAINT actions_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE SET NULL NOT VALID;
 
 
 --
@@ -1418,7 +2200,7 @@ ALTER TABLE ONLY public.actions
 --
 
 ALTER TABLE ONLY public.actions
-    ADD CONSTRAINT actions_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id);
+    ADD CONSTRAINT actions_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE SET NULL NOT VALID;
 
 
 --
@@ -1426,7 +2208,7 @@ ALTER TABLE ONLY public.actions
 --
 
 ALTER TABLE ONLY public.actions
-    ADD CONSTRAINT actions_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES public.operators(id);
+    ADD CONSTRAINT actions_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES public.operators(id) ON DELETE SET NULL NOT VALID;
 
 
 --
@@ -1574,6 +2356,118 @@ ALTER TABLE ONLY public.events
 
 
 --
+-- Name: external_calendar_event_customers external_calendar_event_customers_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_calendar_event_customers
+    ADD CONSTRAINT external_calendar_event_customers_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: external_calendar_event_customers external_calendar_event_customers_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_calendar_event_customers
+    ADD CONSTRAINT external_calendar_event_customers_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.external_calendar_events(id) ON DELETE CASCADE;
+
+
+--
+-- Name: external_calendar_event_customers external_calendar_event_customers_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_calendar_event_customers
+    ADD CONSTRAINT external_calendar_event_customers_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: external_calendar_events external_calendar_events_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_calendar_events
+    ADD CONSTRAINT external_calendar_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: external_invoice_header_versions external_invoice_header_versions_invoice_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_invoice_header_versions
+    ADD CONSTRAINT external_invoice_header_versions_invoice_id_fkey FOREIGN KEY (invoice_id) REFERENCES public.external_invoices(id) ON DELETE CASCADE;
+
+
+--
+-- Name: external_invoice_header_versions external_invoice_header_versions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_invoice_header_versions
+    ADD CONSTRAINT external_invoice_header_versions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: external_invoice_lines external_invoice_lines_invoice_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_invoice_lines
+    ADD CONSTRAINT external_invoice_lines_invoice_id_fkey FOREIGN KEY (invoice_id) REFERENCES public.external_invoices(id) ON DELETE CASCADE;
+
+
+--
+-- Name: external_invoice_lines external_invoice_lines_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_invoice_lines
+    ADD CONSTRAINT external_invoice_lines_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: external_invoices external_invoices_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_invoices
+    ADD CONSTRAINT external_invoices_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE SET NULL;
+
+
+--
+-- Name: external_invoices external_invoices_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_invoices
+    ADD CONSTRAINT external_invoices_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: external_payments external_payments_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_payments
+    ADD CONSTRAINT external_payments_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE SET NULL;
+
+
+--
+-- Name: external_payments external_payments_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.external_payments
+    ADD CONSTRAINT external_payments_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: imported_external_records imported_external_records_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.imported_external_records
+    ADD CONSTRAINT imported_external_records_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: inventory_items inventory_items_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.inventory_items
+    ADD CONSTRAINT inventory_items_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: invoice_lines invoice_lines_invoice_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1634,7 +2528,7 @@ ALTER TABLE ONLY public.messages
 --
 
 ALTER TABLE ONLY public.messages
-    ADD CONSTRAINT messages_author_operator_id_fkey FOREIGN KEY (author_operator_id) REFERENCES public.operators(id);
+    ADD CONSTRAINT messages_author_operator_id_fkey FOREIGN KEY (author_operator_id) REFERENCES public.operators(id) ON DELETE SET NULL NOT VALID;
 
 
 --
@@ -1678,6 +2572,30 @@ ALTER TABLE ONLY public.oauth_pending_states
 
 
 --
+-- Name: operator_chat_turns operator_chat_turns_action_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_chat_turns
+    ADD CONSTRAINT operator_chat_turns_action_id_fkey FOREIGN KEY (action_id) REFERENCES public.actions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: operator_chat_turns operator_chat_turns_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_chat_turns
+    ADD CONSTRAINT operator_chat_turns_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES public.operators(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operator_chat_turns operator_chat_turns_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_chat_turns
+    ADD CONSTRAINT operator_chat_turns_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: operator_sessions operator_sessions_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1691,6 +2609,14 @@ ALTER TABLE ONLY public.operator_sessions
 
 ALTER TABLE ONLY public.operator_sessions
     ADD CONSTRAINT operator_sessions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operators operators_invited_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operators
+    ADD CONSTRAINT operators_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.operators(id) ON DELETE SET NULL;
 
 
 --
@@ -1723,6 +2649,22 @@ ALTER TABLE ONLY public.payments
 
 ALTER TABLE ONLY public.payments
     ADD CONSTRAINT payments_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pricing_models pricing_models_source_action_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pricing_models
+    ADD CONSTRAINT pricing_models_source_action_id_fkey FOREIGN KEY (source_action_id) REFERENCES public.actions(id) ON DELETE SET NULL NOT VALID;
+
+
+--
+-- Name: pricing_models pricing_models_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pricing_models
+    ADD CONSTRAINT pricing_models_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE NOT VALID;
 
 
 --
@@ -1774,6 +2716,38 @@ ALTER TABLE ONLY public.signet_vault_stub
 
 
 --
+-- Name: tenant_morning_summaries tenant_morning_summaries_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_morning_summaries
+    ADD CONSTRAINT tenant_morning_summaries_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_onboarding_state tenant_onboarding_state_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_onboarding_state
+    ADD CONSTRAINT tenant_onboarding_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_policies tenant_policies_set_by_action_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_policies
+    ADD CONSTRAINT tenant_policies_set_by_action_id_fkey FOREIGN KEY (set_by_action_id) REFERENCES public.actions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tenant_policies tenant_policies_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_policies
+    ADD CONSTRAINT tenant_policies_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: tenant_polling_state tenant_polling_state_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1787,6 +2761,38 @@ ALTER TABLE ONLY public.tenant_polling_state
 
 ALTER TABLE ONLY public.vendors
     ADD CONSTRAINT vendors_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: voice_calls voice_calls_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_calls
+    ADD CONSTRAINT voice_calls_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: voice_calls voice_calls_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_calls
+    ADD CONSTRAINT voice_calls_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: voice_calls voice_calls_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_calls
+    ADD CONSTRAINT voice_calls_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: voice_calls voice_calls_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.voice_calls
+    ADD CONSTRAINT voice_calls_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
 
 
 --
@@ -1838,6 +2844,54 @@ ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.events ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: external_calendar_event_customers; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.external_calendar_event_customers ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: external_calendar_events; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.external_calendar_events ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: external_invoice_header_versions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.external_invoice_header_versions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: external_invoice_lines; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.external_invoice_lines ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: external_invoices; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.external_invoices ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: external_payments; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.external_payments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: imported_external_records; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.imported_external_records ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: inventory_items; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.inventory_items ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: invoice_lines; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -1862,6 +2916,12 @@ ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.oauth_pending_states ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: operator_chat_turns; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.operator_chat_turns ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: operator_sessions; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -1878,6 +2938,19 @@ ALTER TABLE public.operators ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: pricing_models; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.pricing_models ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: pricing_models pricing_models_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY pricing_models_tenant_isolation ON public.pricing_models USING ((tenant_id = public.app_current_tenant_id()));
+
 
 --
 -- Name: resources; Type: ROW SECURITY; Schema: public; Owner: -
@@ -1960,6 +3033,62 @@ CREATE POLICY tenant_isolation ON public.events USING ((tenant_id = public.app_c
 
 
 --
+-- Name: external_calendar_event_customers tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.external_calendar_event_customers USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: external_calendar_events tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.external_calendar_events USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: external_invoice_header_versions tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.external_invoice_header_versions USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: external_invoice_lines tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.external_invoice_lines USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: external_invoices tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.external_invoices USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: external_payments tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.external_payments USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: imported_external_records tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.imported_external_records USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: inventory_items tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.inventory_items USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
 -- Name: invoice_lines tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -1985,6 +3114,13 @@ CREATE POLICY tenant_isolation ON public.messages USING ((tenant_id = public.app
 --
 
 CREATE POLICY tenant_isolation ON public.oauth_pending_states USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: operator_chat_turns tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.operator_chat_turns USING ((tenant_id = public.app_current_tenant_id()));
 
 
 --
@@ -2037,6 +3173,27 @@ CREATE POLICY tenant_isolation ON public.signet_vault_stub USING ((tenant_id = p
 
 
 --
+-- Name: tenant_morning_summaries tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.tenant_morning_summaries USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: tenant_onboarding_state tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.tenant_onboarding_state USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: tenant_policies tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.tenant_policies USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
 -- Name: tenant_polling_state tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -2058,6 +3215,24 @@ CREATE POLICY tenant_isolation ON public.vendors USING ((tenant_id = public.app_
 
 
 --
+-- Name: tenant_morning_summaries; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenant_morning_summaries ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: tenant_onboarding_state; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenant_onboarding_state ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: tenant_policies; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenant_policies ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: tenant_polling_state; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -2074,6 +3249,19 @@ ALTER TABLE public.tenants ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.vendors ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: voice_calls; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.voice_calls ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: voice_calls voice_calls_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY voice_calls_tenant_isolation ON public.voice_calls USING ((tenant_id = public.app_current_tenant_id()));
+
 
 --
 -- PostgreSQL database dump complete
@@ -2104,4 +3292,26 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260427211400'),
     ('20260428020000'),
     ('20260428030000'),
-    ('20260428040000');
+    ('20260428040000'),
+    ('20260428180523'),
+    ('20260428184240'),
+    ('20260428203534'),
+    ('20260428211517'),
+    ('20260428221919'),
+    ('20260428225352'),
+    ('20260428230920'),
+    ('20260428234723'),
+    ('20260429001114'),
+    ('20260429005217'),
+    ('20260429010356'),
+    ('20260429015132'),
+    ('20260429020252'),
+    ('20260429023249'),
+    ('20260429025928'),
+    ('20260429050248'),
+    ('20260429054959'),
+    ('20260429143030'),
+    ('20260430043023'),
+    ('20260430062225'),
+    ('20260430065057'),
+    ('20260502215024');

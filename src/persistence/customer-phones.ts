@@ -165,3 +165,85 @@ async function loadCustomer(tenantId: TenantId, id: CustomerId): Promise<Custome
     };
   });
 }
+
+// SMS consent state per customer phone — TCPA compliance.
+// 'unknown' is the default for newly-attached phones (no record); the
+// outbound shipper, when TCPA is active, treats unknown as "needs
+// explicit grant for marketing class" and "implied consent ok for
+// transactional class on a customer-initiated thread."
+export type ConsentState = 'granted' | 'revoked' | 'unknown';
+
+export interface PhoneConsent {
+  readonly phoneE164: string;
+  readonly consentState: ConsentState;
+  readonly consentSource: string | null;
+  readonly consentRecordedAt: Date | null;
+}
+
+interface ConsentRow {
+  readonly phone_e164: string;
+  readonly consent_state: ConsentState;
+  readonly consent_source: string | null;
+  readonly consent_recorded_at: Date | null;
+}
+
+export async function getPhoneConsent(
+  tenantId: TenantId,
+  phoneE164: string,
+): Promise<PhoneConsent | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<ConsentRow>(
+      `SELECT phone_e164, consent_state, consent_source, consent_recorded_at
+         FROM customer_phones
+        WHERE phone_e164 = $1
+        LIMIT 1`,
+      [phoneE164],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      phoneE164: row.phone_e164,
+      consentState: row.consent_state,
+      consentSource: row.consent_source,
+      consentRecordedAt: row.consent_recorded_at,
+    };
+  });
+}
+
+export interface RecordConsentArgs {
+  readonly phoneE164: string;
+  readonly state: ConsentState;
+  // Where the state change came from. Free-form so future sources
+  // don't require migrations: 'inbound_message', 'explicit_optin',
+  // 'stop_keyword', 'operator_recorded'.
+  readonly source: string;
+}
+
+// Updates consent state for an existing phone. Returns null when the
+// phone isn't on file (the caller must attachPhoneToCustomer first).
+// Always stamps consent_recorded_at to now() so the audit trail is
+// preserved even when the same state is recorded twice in a row.
+export async function recordPhoneConsent(
+  tenantId: TenantId,
+  args: RecordConsentArgs,
+): Promise<PhoneConsent | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<ConsentRow>(
+      `UPDATE customer_phones
+          SET consent_state = $2,
+              consent_source = $3,
+              consent_recorded_at = now()
+        WHERE phone_e164 = $1
+        RETURNING phone_e164, consent_state, consent_source, consent_recorded_at`,
+      [args.phoneE164, args.state, args.source],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      phoneE164: row.phone_e164,
+      consentState: row.consent_state,
+      consentSource: row.consent_source,
+      consentRecordedAt: row.consent_recorded_at,
+    };
+  });
+}

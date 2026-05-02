@@ -16,6 +16,7 @@
 
 import type { TenantEmailSender } from '../adapters/email/tenant-sender-interface.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
+import { TCPA_COMPONENT_ID } from '../compliance/tcpa.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { checkPolicies } from '../hypervisor/policies.js';
 import { logger } from '../observability/logger.js';
@@ -28,6 +29,8 @@ import {
 } from '../persistence/actions.js';
 import { cancelBooking, createBooking, rescheduleBooking } from '../persistence/bookings.js';
 import { getConversationById } from '../persistence/conversations.js';
+import { getPhoneConsent } from '../persistence/customer-phones.js';
+import { isComponentActive } from '../persistence/tenant-compliance.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 
 export interface ShipOutboundArgs {
@@ -232,6 +235,7 @@ async function shipSmsReply(action: Action, telephony: Telephony): Promise<void>
   const payload = (action.payloadFinal ?? action.payload) as {
     to?: string;
     body?: string;
+    messageClass?: string;
   };
   const to = readString(payload.to);
   const body = readString(payload.body);
@@ -240,12 +244,44 @@ async function shipSmsReply(action: Action, telephony: Telephony): Promise<void>
       `send_sms_reply payload missing required fields (to, body) for action ${action.id}`,
     );
   }
+
+  // TCPA gate: when the component is active for this tenant, look up
+  // the recipient's consent state. 'revoked' rejects unconditionally
+  // (any text after STOP is a violation). 'unknown' rejects only for
+  // marketing-class messages — transactional replies on an existing
+  // customer-initiated thread carry implied consent. The send_sms_reply
+  // payload is transactional by default; marketing-classed sends carry
+  // messageClass='marketing' explicitly.
+  const tenantId = action.tenantId as TenantId;
+  if (await isComponentActive(tenantId, TCPA_COMPONENT_ID)) {
+    const consent = await getPhoneConsent(tenantId, to);
+    const messageClass = payload.messageClass === 'marketing' ? 'marketing' : 'transactional';
+    if (consent?.consentState === 'revoked') {
+      throw new TcpaConsentError(`recipient ${to} has revoked SMS consent (TCPA); cannot send`);
+    }
+    if (messageClass === 'marketing' && consent?.consentState !== 'granted') {
+      throw new TcpaConsentError(
+        `recipient ${to} has not granted marketing SMS consent (TCPA); current state: ${consent?.consentState ?? 'no record'}`,
+      );
+    }
+  }
+
   const result = await telephony.sendSms({
-    tenantId: action.tenantId as TenantId,
+    tenantId,
     to,
     body,
   });
   await markActionShipped(action.tenantId, action.id, result.externalId);
+}
+
+// Distinguishable error type for TCPA gate violations. Surfaces in
+// the action's failure rationale so the operator can see the reason
+// rather than a generic "shipper failure."
+export class TcpaConsentError extends Error {
+  constructor(reason: string) {
+    super(`tcpa: ${reason}`);
+    this.name = 'TcpaConsentError';
+  }
 }
 
 async function shipTenantPolicy(action: Action): Promise<void> {
