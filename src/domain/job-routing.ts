@@ -19,6 +19,7 @@
 // algorithm over "score and rank" is zero, and the readability cost is
 // real.
 
+import { haversineMiles } from './geo.js';
 import type { OperatorId, OperatorSkillProfile } from './types.js';
 
 export interface JobMatchInput {
@@ -49,8 +50,6 @@ export interface MatchResult {
   readonly score: number;
   readonly reasons: readonly string[];
 }
-
-const EARTH_MILES = 3958.7613;
 
 // Ranks a set of operators against a job. Eligible candidates come first,
 // sorted by descending score. Ineligible candidates are included so the
@@ -222,16 +221,6 @@ function parseHourMin(s: string): number | null {
   const min = Number(m[2]);
   if (!Number.isFinite(h) || !Number.isFinite(min)) return null;
   return h * 60 + min;
-}
-
-function haversineMiles(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 2 * EARTH_MILES * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
 function clamp01(x: number): number {

@@ -16,7 +16,7 @@
 
 import type { TenantEmailSender } from '../adapters/email/tenant-sender-interface.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
-import type { TenantId } from '../domain/types.js';
+import type { CustomerId, TenantId } from '../domain/types.js';
 import { checkPolicies } from '../hypervisor/policies.js';
 import { logger } from '../observability/logger.js';
 import {
@@ -26,6 +26,7 @@ import {
   markActionFailed,
   markActionShipped,
 } from '../persistence/actions.js';
+import { cancelBooking, createBooking, rescheduleBooking } from '../persistence/bookings.js';
 import { getConversationById } from '../persistence/conversations.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 
@@ -353,4 +354,150 @@ for (const aliasType of [
     await shipEmailReply(action, deps.emailSender);
     return { kind: 'shipped' };
   });
+}
+
+// Scheduler action handlers. The Scheduler agent proposes; the
+// operator approves; these handlers execute the codified path
+// against the bookings table. The DB's exclusion constraint is the
+// load-bearing piece of safety — agent judgment is fine, but the DB
+// refuses overlapping scheduled bookings. A handler error
+// (constraint violation, missing booking) propagates up to
+// shipOutboundActions and ends with markActionFailed.
+
+async function shipBookAppointment(action: Action): Promise<void> {
+  const payload = (action.payloadFinal ?? action.payload) as {
+    customerId?: string;
+    resourceId?: string;
+    startsAt?: string;
+    endsAt?: string;
+    supplies?: readonly string[];
+    notes?: string | null;
+  };
+  const customerId = readString(payload.customerId);
+  const resourceId = readString(payload.resourceId);
+  const startsAt = readDate(payload.startsAt);
+  const endsAt = readDate(payload.endsAt);
+  if (!customerId || !resourceId || !startsAt || !endsAt) {
+    throw new Error(
+      `book_appointment payload missing required fields (customerId, resourceId, startsAt, endsAt) for action ${action.id}`,
+    );
+  }
+  if (endsAt.getTime() <= startsAt.getTime()) {
+    throw new Error(`book_appointment endsAt must be after startsAt for action ${action.id}`);
+  }
+  const supplies = Array.isArray(payload.supplies)
+    ? payload.supplies.filter((s): s is string => typeof s === 'string' && s.length > 0)
+    : [];
+  const booking = await createBooking(action.tenantId as TenantId, {
+    customerId: customerId as CustomerId,
+    resourceId,
+    scheduledFrom: startsAt,
+    scheduledUntil: endsAt,
+    supplies,
+    notes: typeof payload.notes === 'string' ? payload.notes : null,
+  });
+  await markActionShipped(action.tenantId as TenantId, action.id, booking.id);
+}
+
+async function shipRescheduleAppointment(action: Action): Promise<void> {
+  const payload = (action.payloadFinal ?? action.payload) as {
+    bookingId?: string;
+    newStartsAt?: string;
+    newEndsAt?: string;
+    reason?: string;
+  };
+  const bookingId = readString(payload.bookingId);
+  const newStartsAt = readDate(payload.newStartsAt);
+  const newEndsAt = readDate(payload.newEndsAt);
+  if (!bookingId || !newStartsAt || !newEndsAt) {
+    throw new Error(
+      `reschedule_appointment payload missing required fields for action ${action.id}`,
+    );
+  }
+  if (newEndsAt.getTime() <= newStartsAt.getTime()) {
+    throw new Error(
+      `reschedule_appointment newEndsAt must be after newStartsAt for action ${action.id}`,
+    );
+  }
+  const reason = typeof payload.reason === 'string' ? payload.reason : null;
+  const booking = await rescheduleBooking(action.tenantId as TenantId, bookingId, {
+    newScheduledFrom: newStartsAt,
+    newScheduledUntil: newEndsAt,
+    notes: reason ? `rescheduled: ${reason}` : null,
+  });
+  await markActionShipped(action.tenantId as TenantId, action.id, booking.id);
+}
+
+async function shipCancelAppointment(action: Action): Promise<void> {
+  const payload = (action.payloadFinal ?? action.payload) as {
+    bookingId?: string;
+    reason?: string;
+  };
+  const bookingId = readString(payload.bookingId);
+  const reason = readString(payload.reason);
+  if (!bookingId || !reason) {
+    throw new Error(
+      `cancel_appointment payload missing required fields (bookingId, reason) for action ${action.id}`,
+    );
+  }
+  const booking = await cancelBooking(action.tenantId as TenantId, bookingId, reason);
+  await markActionShipped(action.tenantId as TenantId, action.id, booking.id);
+}
+
+// Supply pickup runs are advisory in v0.5: shipping the action just
+// records that the operator committed to the worker's pickup detour,
+// with the items and supplier captured in the action payload. v1
+// will bind this to the worker's calendar (a Google Calendar event
+// blocking the window). For now the action's external_send_id is the
+// action id itself — there is no external system being told.
+async function shipSupplyPickupRun(action: Action): Promise<void> {
+  const payload = (action.payloadFinal ?? action.payload) as {
+    pickupStartsAt?: string;
+    pickupEndsAt?: string;
+    supplier?: string;
+    items?: readonly string[];
+  };
+  const pickupStartsAt = readDate(payload.pickupStartsAt);
+  const pickupEndsAt = readDate(payload.pickupEndsAt);
+  const supplier = readString(payload.supplier);
+  const items = Array.isArray(payload.items)
+    ? payload.items.filter((s): s is string => typeof s === 'string' && s.length > 0)
+    : [];
+  if (!pickupStartsAt || !pickupEndsAt || !supplier || items.length === 0) {
+    throw new Error(
+      `propose_supply_pickup_run payload missing required fields for action ${action.id}`,
+    );
+  }
+  if (pickupEndsAt.getTime() <= pickupStartsAt.getTime()) {
+    throw new Error(
+      `propose_supply_pickup_run pickupEndsAt must be after pickupStartsAt for action ${action.id}`,
+    );
+  }
+  await markActionShipped(action.tenantId as TenantId, action.id, action.id);
+}
+
+registerActionHandler('book_appointment', async (action) => {
+  await shipBookAppointment(action);
+  return { kind: 'shipped' };
+});
+
+registerActionHandler('reschedule_appointment', async (action) => {
+  await shipRescheduleAppointment(action);
+  return { kind: 'shipped' };
+});
+
+registerActionHandler('cancel_appointment', async (action) => {
+  await shipCancelAppointment(action);
+  return { kind: 'shipped' };
+});
+
+registerActionHandler('propose_supply_pickup_run', async (action) => {
+  await shipSupplyPickupRun(action);
+  return { kind: 'shipped' };
+});
+
+function readDate(value: unknown): Date | null {
+  if (typeof value !== 'string') return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
 }

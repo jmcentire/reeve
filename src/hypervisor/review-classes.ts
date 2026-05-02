@@ -33,6 +33,11 @@ export type ActionType =
   | 'book_appointment'
   | 'reschedule_appointment'
   | 'cancel_appointment'
+  // Scheduler proposes a worker stop (Home Depot, warehouse, supplier)
+  // on the route between two appointments. Sensitive baseline: it
+  // shifts the day's schedule and commits the worker's time even
+  // though it isn't a customer booking.
+  | 'propose_supply_pickup_run'
   // Pricing
   | 'send_quote'
   | 'propose_pricing_model'
@@ -65,6 +70,7 @@ export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
   book_appointment: 'standard',
   reschedule_appointment: 'standard',
   cancel_appointment: 'standard',
+  propose_supply_pickup_run: 'sensitive',
   send_quote: 'standard',
   // The advertised pricing model affects every future quote and
   // collections decision; an apprentice that learns the wrong model

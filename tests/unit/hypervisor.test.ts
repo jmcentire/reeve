@@ -39,6 +39,16 @@ describe('classifyAction', () => {
     expect(classifyAction({ actionType: 'close_account', payload: {} })).toBe('restricted');
   });
 
+  it('classifies scheduler-shaped actions per the registry', () => {
+    expect(classifyAction({ actionType: 'book_appointment', payload: {} })).toBe('standard');
+    expect(classifyAction({ actionType: 'reschedule_appointment', payload: {} })).toBe('standard');
+    expect(classifyAction({ actionType: 'cancel_appointment', payload: {} })).toBe('standard');
+    // Pickup runs commit the worker's time without a customer; sensitive baseline.
+    expect(classifyAction({ actionType: 'propose_supply_pickup_run', payload: {} })).toBe(
+      'sensitive',
+    );
+  });
+
   it('escalates large quotes to sensitive', () => {
     // $4,999 → still standard
     expect(classifyAction({ actionType: 'send_quote', payload: { amountCents: 499_900 } })).toBe(

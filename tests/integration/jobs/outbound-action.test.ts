@@ -281,11 +281,11 @@ describe('shipOutboundActions', () => {
       displayName: 'Op',
     });
     const action = await createAction(tenant.id, {
-      proposedBy: 'scheduler',
-      actionType: 'book_appointment', // no shipper handler yet
-      reviewClass: 'standard',
+      proposedBy: 'collections',
+      actionType: 'issue_refund', // no shipper handler yet
+      reviewClass: 'sensitive',
       confidence: 0.7,
-      payload: { resourceId: 'fake', startsAt: new Date().toISOString() },
+      payload: { amountCents: 0, customerId: 'fake' },
     });
     await decideAction(tenant.id, action.id, {
       disposition: 'approved',
