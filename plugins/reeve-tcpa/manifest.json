@@ -1,0 +1,38 @@
+{
+  "id": "reeve.tcpa",
+  "name": "TCPA — SMS consent tracking",
+  "description": "First-party reference plugin. Tracks per-customer-phone consent state for SMS. STOP / UNSUBSCRIBE auto-revokes. Outbound to revoked phones is rejected before the vendor call.",
+  "version": "1.0.0",
+  "tier": "T0",
+  "author": {
+    "name": "Reeve",
+    "verifiedId": "reeve-first-party"
+  },
+  "contributions": {
+    "complianceComponents": [
+      {
+        "id": "tcpa",
+        "name": "TCPA — SMS consent tracking",
+        "description": "Tracks per-customer-phone consent state for SMS. STOP / UNSUBSCRIBE auto-revokes. Outbound to revoked phones is rejected before the vendor call.",
+        "version": "1.0.0",
+        "layers": ["capability", "onboarding", "audit"],
+        "requires": [],
+        "conflicts": [],
+        "bundles": [],
+        "detectionQuestions": [
+          {
+            "id": "sends_marketing_sms",
+            "prompt": "Do you send marketing or promotional SMS — appointment reminders, follow-ups, special offers? (Note: simple replies to a customer text are not \"marketing\" — TCPA covers texts you initiate.)"
+          },
+          {
+            "id": "has_existing_optin_records",
+            "prompt": "Do you already have records of which customers have agreed to receive SMS from you? If yes, you can import them; if no, reeve will start tracking from now."
+          }
+        ],
+        "operatorActions": []
+      }
+    ]
+  },
+  "egress": [],
+  "ui": []
+}

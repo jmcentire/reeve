@@ -300,6 +300,14 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   return app;
 }
 
+// Load first-party plugins (TCPA, future ones) before the app picks
+// up route handlers — so by the time a request lands, the compliance
+// registry already knows about every plugin-supplied component. Top-
+// level await keeps the side effect explicit; module consumers see
+// the loaded app, not a half-initialized one.
+const { bootstrapFirstPartyPlugins } = await import('../plugins/bootstrap.js');
+await bootstrapFirstPartyPlugins();
+
 export const app = buildApp();
 
 function defaultOauthProviders(env: ReturnType<typeof loadEnv>): readonly OauthProvider[] {

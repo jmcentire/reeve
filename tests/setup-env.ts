@@ -12,3 +12,10 @@ process.env.DATABASE_URL =
 
 process.env.SIGNET_STUB_ENCRYPTION_KEY =
   process.env.SIGNET_STUB_ENCRYPTION_KEY ?? 'test-encryption-key-not-for-production-use';
+
+// Load first-party plugins (TCPA, future ones) so tests that consult
+// the compliance registry / role catalog see them registered. Dynamic
+// import so the static env vars above are in process.env BEFORE the
+// app modules' loadEnv() runs at their own module-load time.
+const { bootstrapFirstPartyPlugins } = await import('../src/plugins/bootstrap.ts');
+await bootstrapFirstPartyPlugins();
