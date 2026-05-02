@@ -12,6 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { type ScrapeArgs, type ScrapeResult, scrapeWebsite } from '../adapters/web-scrape/index.js';
 import type { PricingEntry, PricingProposal } from '../domain/pricing.js';
+import { type CatalogActionSpec, registerRole } from '../domain/role-catalog.js';
 import type { TenantId } from '../domain/types.js';
 import {
   type Decision,
@@ -94,6 +95,44 @@ const PRICING_BOOTSTRAP_TOOLS: readonly AgentTool[] = [
   PROPOSE_PRICING_MODEL_TOOL,
   FLAG_INSUFFICIENT_EVIDENCE_TOOL,
 ];
+
+const ACTION_CATALOG: readonly CatalogActionSpec[] = [
+  {
+    kind: 'action',
+    type: 'propose_pricing_model',
+    reviewClass: 'sensitive',
+    category: 'financial',
+    // Activated at decide-time by the review-queue route via
+    // activatePricingModelFromAction — there is no vendor to call,
+    // so this is not a 'shipper' dispatch.
+    dispatch: 'on_decide',
+    name: PROPOSE_PRICING_MODEL_TOOL.name,
+    description: PROPOSE_PRICING_MODEL_TOOL.description,
+    inputSchema: PROPOSE_PRICING_MODEL_TOOL.inputSchema,
+  },
+];
+
+registerRole({
+  id: 'pricing',
+  description:
+    "Bootstraps a pricing model from the operator's website + recent invoice samples. Proposes a structured catalog (services, units, amounts, source citations); operator approves or edits in the review queue. Always sensitive — pricing affects every future quote and collections decision.",
+  promptPath: 'src/agents/prompts/pricing-bootstrap.md',
+  tools: [],
+  actions: ACTION_CATALOG,
+  constraints: [
+    {
+      description:
+        'propose_pricing_model is sensitive baseline — never auto-ships, even in Phase 3. The advertised model affects every downstream quote.',
+      enforcement: 'phase',
+    },
+    {
+      description:
+        "Tenant pricing_min_amount policy rejects send_quote proposals below the floor. The pricing agent's proposed prices feed quotes; operators set the floor as a guardrail.",
+      enforcement: 'tenant_policy',
+      key: 'pricing_min_amount',
+    },
+  ],
+});
 
 let cachedPrompt: string | undefined;
 

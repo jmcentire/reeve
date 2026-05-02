@@ -166,6 +166,14 @@ export function __test_clearActionHandlers(): void {
   actionHandlers.clear();
 }
 
+// Returns whether a handler is registered for the given action_type.
+// Used by the role-catalog parity test to assert "every action a
+// role declares has an outbound handler" — without forcing the test
+// to import-and-trigger the shipper module's full machinery.
+export function hasActionHandler(actionType: string): boolean {
+  return actionHandlers.has(actionType);
+}
+
 // Re-check tenant policies at ship time. Policies that were added or
 // changed between propose-time approval and now must still apply —
 // the operator's pricing floor or refund cap should not be bypassed by

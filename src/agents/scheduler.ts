@@ -17,6 +17,11 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { estimateDriveMinutes } from '../domain/geo.js';
+import {
+  type CatalogActionSpec,
+  type CatalogToolSpec,
+  registerRole,
+} from '../domain/role-catalog.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { type Booking, listScheduledBookingsForResource } from '../persistence/bookings.js';
 import { type InventoryItem, getInventoryItemsByNames } from '../persistence/inventory.js';
@@ -213,6 +218,92 @@ const FLAG_FOR_HUMAN_REVIEW_TOOL: AgentTool = {
     required: ['reason'],
   },
 };
+
+// Catalog descriptors for the role-catalog registry. Mirror the
+// AgentTool definitions above; the agent's runtime wiring still uses
+// the AgentTool shape for the LLM transport, while the catalog
+// surfaces the same metadata for operator UI / introspection.
+const READ_TOOL_CATALOG: readonly CatalogToolSpec[] = [
+  { kind: 'read', ...GET_DAY_SCHEDULE_TOOL },
+  { kind: 'read', ...COMPUTE_DRIVE_TIME_TOOL },
+  { kind: 'read', ...GET_APPOINTMENT_SUPPLIES_TOOL },
+  { kind: 'read', ...CHECK_WAREHOUSE_INVENTORY_TOOL },
+];
+
+const ACTION_CATALOG: readonly CatalogActionSpec[] = [
+  {
+    kind: 'action',
+    type: 'book_appointment',
+    reviewClass: 'standard',
+    category: 'work',
+    dispatch: 'shipper',
+    name: BOOK_APPOINTMENT_TOOL.name,
+    description: BOOK_APPOINTMENT_TOOL.description,
+    inputSchema: BOOK_APPOINTMENT_TOOL.inputSchema,
+  },
+  {
+    kind: 'action',
+    type: 'reschedule_appointment',
+    reviewClass: 'standard',
+    category: 'work',
+    dispatch: 'shipper',
+    name: RESCHEDULE_APPOINTMENT_TOOL.name,
+    description: RESCHEDULE_APPOINTMENT_TOOL.description,
+    inputSchema: RESCHEDULE_APPOINTMENT_TOOL.inputSchema,
+  },
+  {
+    kind: 'action',
+    type: 'cancel_appointment',
+    reviewClass: 'standard',
+    category: 'work',
+    dispatch: 'shipper',
+    name: CANCEL_APPOINTMENT_TOOL.name,
+    description: CANCEL_APPOINTMENT_TOOL.description,
+    inputSchema: CANCEL_APPOINTMENT_TOOL.inputSchema,
+  },
+  {
+    kind: 'action',
+    type: 'propose_supply_pickup_run',
+    reviewClass: 'sensitive',
+    category: 'work',
+    dispatch: 'shipper',
+    name: PROPOSE_SUPPLY_PICKUP_RUN_TOOL.name,
+    description: PROPOSE_SUPPLY_PICKUP_RUN_TOOL.description,
+    inputSchema: PROPOSE_SUPPLY_PICKUP_RUN_TOOL.inputSchema,
+  },
+];
+
+registerRole({
+  id: 'scheduler',
+  description:
+    "Plans the operator's day. Slots new bookings, reschedules or cancels existing ones, and proposes supplier pickup runs when the worker needs to grab parts before an appointment. The DB enforces no-overlap; the agent layers route clustering, break honoring, and inventory awareness on top.",
+  promptPath: 'src/agents/prompts/scheduler.md',
+  tools: READ_TOOL_CATALOG,
+  actions: ACTION_CATALOG,
+  constraints: [
+    {
+      description:
+        'Two scheduled bookings on the same (tenant, resource) cannot overlap. EXCLUDE constraint refuses the second insert.',
+      enforcement: 'db',
+    },
+    {
+      description:
+        "Tenant 'no_sundays' policy rejects book_appointment proposals starting on a Sunday.",
+      enforcement: 'tenant_policy',
+      key: 'no_sundays',
+    },
+    {
+      description:
+        'Apprentice-proposed scheduler actions escalate one rung (standard → sensitive, etc.) per the hypervisor classifier.',
+      enforcement: 'phase',
+    },
+    {
+      description:
+        'Tenant context required on every booking read/write — RLS hides cross-tenant rows.',
+      enforcement: 'db',
+    },
+  ],
+});
 
 const SCHEDULER_TOOLS: readonly AgentTool[] = [
   GET_DAY_SCHEDULE_TOOL,

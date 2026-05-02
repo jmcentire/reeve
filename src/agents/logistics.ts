@@ -18,6 +18,7 @@ import {
   type OperatorMatchInput,
   rankCandidates,
 } from '../domain/job-routing.js';
+import { type CatalogToolSpec, registerRole } from '../domain/role-catalog.js';
 import type { OperatorId, TenantId } from '../domain/types.js';
 import type { AgentTool, AgentTransport } from './runtime.js';
 
@@ -62,6 +63,38 @@ const LOGISTICS_TOOLS: readonly AgentTool[] = [
   RECOMMEND_ASSIGNMENT_TOOL,
   FLAG_FOR_HUMAN_REVIEW_TOOL,
 ];
+
+// Logistics's "tools" are advisory — recommend_assignment doesn't go
+// through the hypervisor (the recommendation is in-memory; the
+// caller persists the resulting assignment via actions.assigned_operator_id
+// when it queues the actual work). So both surface as catalog tools,
+// not catalog actions. The role declares no actions in the
+// hypervisor sense.
+const READ_TOOL_CATALOG: readonly CatalogToolSpec[] = [
+  { kind: 'read', ...RECOMMEND_ASSIGNMENT_TOOL },
+  { kind: 'read', ...FLAG_FOR_HUMAN_REVIEW_TOOL },
+];
+
+registerRole({
+  id: 'logistics',
+  description:
+    "Picks the technician for a job. Wraps the routing kernel's hard filters (certifications, categories, distance) with soft signals (customer continuity, operator load, apprentice growth). Recommends an assignment; the caller persists it on the action that triggered the routing.",
+  promptPath: 'src/agents/prompts/logistics.md',
+  tools: READ_TOOL_CATALOG,
+  actions: [],
+  constraints: [
+    {
+      description:
+        'Routing kernel hard filters: candidates failing certifications, categories, or distance/time windows are ineligible — agent cannot override.',
+      enforcement: 'role_permission',
+    },
+    {
+      description:
+        'The recommended operatorId must be in the eligible-candidates list. If the agent picks an ineligible candidate, the wrapper flags for human review.',
+      enforcement: 'role_permission',
+    },
+  ],
+});
 
 let cachedPrompt: string | undefined;
 

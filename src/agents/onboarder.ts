@@ -24,6 +24,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { registerRole } from '../domain/role-catalog.js';
 import type {
   OnboardingStep,
   OperatorId,
@@ -341,6 +342,38 @@ const ONBOARDER_TOOLS: readonly AgentTool[] = [
   SKIP_QUICKBOOKS_TOOL,
   COMPLETE_ONBOARDING_TOOL,
 ];
+
+// The onboarder is the unique role that mutates tenant state directly
+// rather than queueing actions for review — the operator IS the
+// principal during onboarding, so there's no review queue for "did
+// you tell us your business name?". Catalog entry has the tools as
+// metadata and zero actions; the constraints list documents the
+// special status.
+registerRole({
+  id: 'onboarder',
+  description:
+    'Walks a freshly-signed-up operator through the eight-step v0.5 self-serve onboarding flow. Pre-Phase-1: tools mutate tenant state directly rather than queue actions, because the operator is the principal driving the flow.',
+  promptPath: 'src/agents/prompts/onboarder.md',
+  tools: ONBOARDER_TOOLS.map((t) => ({
+    kind: 'read' as const,
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema,
+  })),
+  actions: [],
+  constraints: [
+    {
+      description:
+        'Onboarder runs pre-Phase-1: customer-facing actions are not yet shipping. The hypervisor is bypassed for the onboarder because there are no customer-facing side effects to gate.',
+      enforcement: 'phase',
+    },
+    {
+      description:
+        'Onboarder tools mutate state directly (set tenant name, record services, etc.). The audit trail is the events log + onboarding step_data, not the actions table.',
+      enforcement: 'role_permission',
+    },
+  ],
+});
 
 // Phone provisioning is wrapped behind a small interface so the
 // onboarder doesn't need to know about Telnyx specifics. Tests pass a

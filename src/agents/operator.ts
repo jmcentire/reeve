@@ -13,6 +13,11 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { type JobMatchInput, rankCandidates } from '../domain/job-routing.js';
 import { canProposePolicyChanges } from '../domain/operator-authority.js';
+import {
+  type CatalogActionSpec,
+  type CatalogToolSpec,
+  registerRole,
+} from '../domain/role-catalog.js';
 import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
 import {
   type ReviewClass,
@@ -189,6 +194,54 @@ const OPERATOR_TOOLS: readonly AgentTool[] = [
   FIND_ELIGIBLE_OPERATORS_TOOL,
   REFRESH_PRICING_SCRAPE_TOOL,
 ];
+
+const READ_TOOL_CATALOG: readonly CatalogToolSpec[] = [
+  { kind: 'read', ...FIND_CUSTOMER_TOOL },
+  { kind: 'read', ...GET_TIMELINE_TOOL },
+  { kind: 'read', ...RENDER_CUSTOMER_PROFILE_TOOL },
+  { kind: 'read', ...FIND_ELIGIBLE_OPERATORS_TOOL },
+  // refresh_pricing_scrape is action-only (it triggers a job rather
+  // than producing text the agent reads back) but is not a hypervisor-
+  // gated proposal. Surfacing it as a read tool in the catalog
+  // captures that nuance: the operator-facing role can tell the
+  // system to do something, but the gated proposals (queued for
+  // review) still come through the actions list below.
+  { kind: 'read', ...REFRESH_PRICING_SCRAPE_TOOL },
+];
+
+const ACTION_CATALOG: readonly CatalogActionSpec[] = [
+  {
+    kind: 'action',
+    type: 'set_tenant_policy',
+    reviewClass: 'sensitive',
+    category: 'policy',
+    dispatch: 'shipper',
+    name: PROPOSE_POLICY_TOOL.name,
+    description: PROPOSE_POLICY_TOOL.description,
+    inputSchema: PROPOSE_POLICY_TOOL.inputSchema,
+  },
+];
+
+registerRole({
+  id: 'operator-facing',
+  description:
+    'Talks with the operator. Synchronous chat for lookups (customers, timeline, eligible technicians) and configuration proposals. Mutating actions go through the same hypervisor as customer-facing roles — the operator approves their own proposals, which is the audit trail. Only owners can propose policy changes.',
+  promptPath: 'src/agents/prompts/operator.md',
+  tools: READ_TOOL_CATALOG,
+  actions: ACTION_CATALOG,
+  constraints: [
+    {
+      description:
+        "Only the tenant's owner role can propose policy changes (canProposePolicyChanges). Other operator roles' proposals are rejected before they reach the hypervisor.",
+      enforcement: 'role_permission',
+    },
+    {
+      description:
+        'Policy proposals always queue (sensitive baseline) regardless of phase or confidence — operator reviews their own proposal in the queue, which is the audit trail.',
+      enforcement: 'phase',
+    },
+  ],
+});
 
 // Tools whose output IS the agent's reply rather than data fed back
 // into the next turn. When one is called, the loop stops, the chat UI

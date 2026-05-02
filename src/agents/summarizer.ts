@@ -8,10 +8,29 @@
 // metrics shape. The cycle handler in jobs/morning-summary.ts owns the
 // I/O (read counts, append chat turn, send email).
 
+import { registerRole } from '../domain/role-catalog.js';
 import type { TenantId } from '../domain/types.js';
 import { listPendingActions } from '../persistence/actions.js';
 import { withTenant } from '../persistence/tenant-context.js';
 import { listTenantPolicies } from '../persistence/tenant-policies.js';
+
+// The summarizer is a pure data aggregator with no LLM tool calls and
+// no proposed actions. Catalog entry exists for completeness so the
+// "what roles does reeve have?" inventory is exhaustive.
+registerRole({
+  id: 'summarizer',
+  description:
+    'Builds the morning summary an operator reads at the start of their day: pending action count, new messages since yesterday, active customers in the last week, active tenant policies. Pure data aggregation in v0; LLM polish layers on top once the design partner has enough signal to teach it what matters.',
+  tools: [],
+  actions: [],
+  constraints: [
+    {
+      description:
+        'Read-only across the tenant. Never mutates customer-facing state; never proposes actions.',
+      enforcement: 'role_permission',
+    },
+  ],
+});
 
 export interface MorningSummaryMetrics {
   readonly pendingActions: number;
