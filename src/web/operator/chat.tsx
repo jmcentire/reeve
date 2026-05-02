@@ -33,7 +33,13 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
       direction: 'asc',
       limit: 50,
     });
-    return c.html(<ChatPage operatorName={auth.operator.displayName} turns={turns} />);
+    return c.html(
+      <ChatPage
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
+        turns={turns}
+      />,
+    );
   });
 
   // HTMX endpoint: append operator turn → run agent → append agent turn,
@@ -88,10 +94,11 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
   return app;
 }
 
-const ChatPage: FC<{ operatorName: string; turns: readonly ChatTurn[] }> = ({
-  operatorName,
-  turns,
-}) => (
+const ChatPage: FC<{
+  operatorName: string;
+  operatorRole: string;
+  turns: readonly ChatTurn[];
+}> = ({ operatorName, operatorRole, turns }) => (
   <html lang="en">
     <head>
       <meta charSet="utf-8" />
@@ -104,9 +111,16 @@ const ChatPage: FC<{ operatorName: string; turns: readonly ChatTurn[] }> = ({
       <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
         <header class="flex items-baseline justify-between">
           <h1 class="text-2xl font-semibold">Chat with reeve</h1>
-          <a class="text-sm text-stone-500 hover:underline" href="/operator/review-queue">
-            review queue ↗
-          </a>
+          <nav class="flex items-baseline gap-4">
+            <a class="text-sm text-stone-500 hover:underline" href="/operator/review-queue">
+              review queue ↗
+            </a>
+            {operatorRole === 'owner' ? (
+              <a class="text-sm text-stone-500 hover:underline" href="/operator/roles">
+                roles ↗
+              </a>
+            ) : null}
+          </nav>
         </header>
         <p class="mt-1 text-sm text-stone-600">
           Signed in as {operatorName}. Ask about a customer, look up recent activity, or have a

@@ -36,6 +36,7 @@ import { onboardingRoutes } from './onboarding/routes.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
+import { rolesRoutes } from './operator/roles.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
 const env = loadEnv();
@@ -189,6 +190,7 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   }
 
   app.route('/', reviewQueueRoutes());
+  app.route('/', rolesRoutes());
 
   // Object storage. Activated when all four R2_* env vars are set; the
   // compliance gateway and the voice webhook share it.
