@@ -8,7 +8,7 @@
 //   - Outbound SMS allowed when TCPA is NOT active (no gate)
 
 import { afterAll, describe, expect, it } from 'vitest';
-import type { OutboundSmsResult, Telephony } from '../../../src/adapters/telephony/interface.js';
+import { MemoryTelephony } from '../../../src/adapters/telephony/memory.js';
 import { getComplianceComponent } from '../../../src/compliance/registry.js';
 import { TCPA_COMPONENT_ID } from '../../../src/compliance/tcpa.js';
 import { ingestInboundSms } from '../../../src/jobs/inbound-sms.js';
@@ -41,22 +41,6 @@ afterAll(async () => {
   await closeAllPools();
   await closeAuthPool();
 });
-
-class StubTelephony implements Telephony {
-  readonly vendor = 'telnyx';
-  sends: { to: string; body: string }[] = [];
-  async sendSms(args: {
-    tenantId: string;
-    to: string;
-    body: string;
-  }): Promise<OutboundSmsResult> {
-    this.sends.push({ to: args.to, body: args.body });
-    return { externalId: `stub-sms-${this.sends.length}` };
-  }
-  async provisionNumber(): Promise<never> {
-    throw new Error('not used in tests');
-  }
-}
 
 class NullEmailSender {
   readonly vendor = 'google';
@@ -122,7 +106,7 @@ describe('TCPA — outbound enforcement when active', () => {
       payload: { to: phone, body: 'A reply they did not consent to receive.' },
     });
 
-    const telephony = new StubTelephony();
+    const telephony = new MemoryTelephony();
     await shipOutboundActions({
       emailSender: new NullEmailSender() as never,
       telephony,
@@ -151,7 +135,7 @@ describe('TCPA — outbound enforcement when active', () => {
       },
     });
 
-    const telephony = new StubTelephony();
+    const telephony = new MemoryTelephony();
     await shipOutboundActions({
       emailSender: new NullEmailSender() as never,
       telephony,
@@ -176,7 +160,7 @@ describe('TCPA — outbound enforcement when active', () => {
       // No messageClass — defaults to transactional.
     });
 
-    const telephony = new StubTelephony();
+    const telephony = new MemoryTelephony();
     await shipOutboundActions({
       emailSender: new NullEmailSender() as never,
       telephony,
@@ -208,7 +192,7 @@ describe('TCPA — outbound enforcement when active', () => {
       },
     });
 
-    const telephony = new StubTelephony();
+    const telephony = new MemoryTelephony();
     await shipOutboundActions({
       emailSender: new NullEmailSender() as never,
       telephony,
@@ -239,7 +223,7 @@ describe('TCPA — inactive component is a no-op', () => {
       payload: { to: phone, body: 'reply' },
     });
 
-    const telephony = new StubTelephony();
+    const telephony = new MemoryTelephony();
     await shipOutboundActions({
       emailSender: new NullEmailSender() as never,
       telephony,
@@ -259,6 +243,7 @@ describe('TCPA — inbound STOP keyword auto-revokes consent', () => {
     body,
     receivedAt: new Date(),
     externalId: `ext-${Math.random().toString(36).slice(2, 10)}`,
+    raw: {},
   });
 
   it('STOP message updates consent_state to revoked', async () => {

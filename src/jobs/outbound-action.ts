@@ -16,6 +16,7 @@
 
 import type { TenantEmailSender } from '../adapters/email/tenant-sender-interface.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
+import { HIPAA_COMPONENT_ID, detectPhiKeywords } from '../compliance/hipaa.js';
 import { TCPA_COMPONENT_ID } from '../compliance/tcpa.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { checkPolicies } from '../hypervisor/policies.js';
@@ -266,6 +267,21 @@ async function shipSmsReply(action: Action, telephony: Telephony): Promise<void>
     }
   }
 
+  // HIPAA gate: when the component is active, the body cannot contain
+  // PHI keywords. Clinical content over SMS is a Privacy-Rule
+  // violation regardless of consent. Rejected messages surface in
+  // the action's failure rationale; the operator receives the draft
+  // and can either rewrite it (no clinical content) or handle the
+  // patient interaction in a compliant channel.
+  if (await isComponentActive(tenantId, HIPAA_COMPONENT_ID)) {
+    const phi = detectPhiKeywords(body);
+    if (phi.hasPhi) {
+      throw new HipaaPhiError(
+        `outbound SMS contains PHI keywords (${phi.matchedTerms.join(', ')}); HIPAA mode does not permit clinical content over SMS`,
+      );
+    }
+  }
+
   const result = await telephony.sendSms({
     tenantId,
     to,
@@ -281,6 +297,16 @@ export class TcpaConsentError extends Error {
   constructor(reason: string) {
     super(`tcpa: ${reason}`);
     this.name = 'TcpaConsentError';
+  }
+}
+
+// Distinguishable error type for HIPAA PHI-content violations. Same
+// shape as TcpaConsentError; the message names which keywords
+// triggered the block so the operator knows what to rewrite.
+export class HipaaPhiError extends Error {
+  constructor(reason: string) {
+    super(`hipaa: ${reason}`);
+    this.name = 'HipaaPhiError';
   }
 }
 
@@ -328,6 +354,24 @@ async function shipEmailReply(action: Action, sender: TenantEmailSender): Promis
     throw new Error(
       `send_email_reply payload missing required fields (to, subject, body) for action ${action.id}`,
     );
+  }
+
+  // HIPAA gate: email is technically more flexible than SMS (encrypted
+  // patient portals exist), but plain Gmail is not a HIPAA-compliant
+  // channel for clinical content. Same gate as SMS — if HIPAA active
+  // and PHI keywords present, reject. Both subject and body are
+  // checked; subject is the higher-leakage surface (visible in
+  // notification previews).
+  const tenantId = action.tenantId as TenantId;
+  if (await isComponentActive(tenantId, HIPAA_COMPONENT_ID)) {
+    const subjectPhi = detectPhiKeywords(subject);
+    const bodyPhi = detectPhiKeywords(body);
+    if (subjectPhi.hasPhi || bodyPhi.hasPhi) {
+      const matched = [...new Set([...subjectPhi.matchedTerms, ...bodyPhi.matchedTerms])].sort();
+      throw new HipaaPhiError(
+        `outbound email contains PHI keywords (${matched.join(', ')}); HIPAA mode does not permit clinical content over email`,
+      );
+    }
   }
 
   // Thread reuse: if the action is on a conversation with a Gmail thread
