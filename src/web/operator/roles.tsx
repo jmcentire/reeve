@@ -31,25 +31,46 @@ import {
   type RoleDefinition,
   listRoles,
 } from '../../domain/role-catalog.js';
+import { type VerticalArchetype, getVertical } from '../../domain/vertical-catalog.js';
+import { getOnboardingState } from '../../persistence/tenant-onboarding.js';
 import { requireRole } from '../auth/middleware.js';
 
 export function rolesRoutes(): Hono {
   const app = new Hono();
 
-  app.get('/operator/roles', (c) => {
+  app.get('/operator/roles', async (c) => {
     const auth = requireRole(c, ['owner']);
     if (auth instanceof Response) return auth;
     const roles = listRoles();
-    return c.html(<RolesPage roles={roles} operatorName={auth.operator.displayName} />);
+    const archetype = await loadVerticalArchetype(auth.tenantId);
+    return c.html(
+      <RolesPage roles={roles} operatorName={auth.operator.displayName} archetype={archetype} />,
+    );
   });
 
   return app;
 }
 
+// Looks up the tenant's recorded vertical from onboarding step_data
+// and resolves it against the catalog. Returns null when onboarding
+// step 2 hasn't run or the vertical doesn't match a catalog entry.
+async function loadVerticalArchetype(
+  tenantId: import('../../domain/types.js').TenantId,
+): Promise<VerticalArchetype | null> {
+  const state = await getOnboardingState(tenantId);
+  if (!state) return null;
+  const step2 = state.stepData['2'];
+  if (!step2 || typeof step2 !== 'object') return null;
+  const v = (step2 as Record<string, unknown>).vertical;
+  if (typeof v !== 'string' || v.length === 0) return null;
+  return getVertical(v) ?? null;
+}
+
 const RolesPage: FC<{
   roles: readonly RoleDefinition[];
   operatorName: string;
-}> = ({ roles, operatorName }) => (
+  archetype: VerticalArchetype | null;
+}> = ({ roles, operatorName, archetype }) => (
   <html lang="en">
     <head>
       <meta charSet="utf-8" />
@@ -63,7 +84,8 @@ const RolesPage: FC<{
           <h1 class="text-2xl font-semibold">Agent roles</h1>
           <span class="text-sm text-stone-500">Signed in as {operatorName}</span>
         </header>
-        <p class="mt-2 text-sm text-stone-600">
+        {archetype ? <VerticalBanner archetype={archetype} /> : null}
+        <p class="mt-4 text-sm text-stone-600">
           Each role declares three things: <span class="font-medium">tools</span> it can call to
           read state, <span class="font-medium">actions</span> it can propose for your review, and{' '}
           <span class="font-medium">constraints</span> that categorically limit it. Read actions
@@ -79,6 +101,85 @@ const RolesPage: FC<{
     </body>
   </html>
 );
+
+// Banner block at the top of /operator/roles showing the tenant's
+// vertical archetype: who reeve thinks this business is, the
+// operational shape (multi-resource? route-based? regulated?), and
+// the compliance components the catalog suggests for this kind of
+// business. This is metadata, not active configuration — the
+// compliance components surface here so the operator can ask "what
+// would I need to enable for HIPAA?" before they actually flip a
+// switch.
+const VerticalBanner: FC<{ archetype: VerticalArchetype }> = ({ archetype }) => {
+  const shape = archetype.shape;
+  const flags: string[] = [];
+  if (shape.multiResource) flags.push('multi-resource');
+  if (shape.routeBased) flags.push('route-based');
+  if (shape.recurring) flags.push('recurring');
+  if (shape.emergencyEligible) flags.push('emergency-eligible');
+  if (shape.householdCustomer) flags.push('household-customer');
+  if (shape.regulated) flags.push('regulated');
+  return (
+    <section class="mt-4 rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+      <div class="flex items-baseline justify-between">
+        <h2 class="text-lg font-semibold">Your business profile</h2>
+        <span class="text-xs uppercase tracking-wide text-stone-400">{archetype.id}</span>
+      </div>
+      <p class="mt-1 text-sm text-stone-600">{archetype.description}</p>
+      {archetype.canonicalScenario ? (
+        <p class="mt-1 text-xs text-stone-500">Modeled after: {archetype.canonicalScenario}</p>
+      ) : null}
+
+      {flags.length > 0 ? (
+        <div class="mt-3 flex flex-wrap gap-1">
+          {flags.map((f) => (
+            <span
+              key={f}
+              class="rounded bg-stone-100 px-1.5 py-0.5 text-xs font-medium text-stone-700"
+            >
+              {f}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      {archetype.suggestedComplianceComponents.length > 0 ? (
+        <div class="mt-3">
+          <h3 class="text-xs font-semibold uppercase tracking-wide text-stone-500">
+            Compliance components reeve typically suggests
+          </h3>
+          <div class="mt-1 flex flex-wrap gap-1">
+            {archetype.suggestedComplianceComponents.map((c) => (
+              <span
+                key={c}
+                class="rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800"
+              >
+                {c}
+              </span>
+            ))}
+          </div>
+          <p class="mt-1 text-xs text-stone-500">
+            These are recommendations. Activation is operator-initiated; nothing here is enforced
+            until you opt in.
+          </p>
+        </div>
+      ) : null}
+
+      {archetype.commonOperatorPolicies.length > 0 ? (
+        <details class="mt-3">
+          <summary class="cursor-pointer text-xs font-semibold uppercase tracking-wide text-stone-500">
+            Common policies operators in your space configure
+          </summary>
+          <ul class="mt-2 list-disc pl-5 text-sm text-stone-700">
+            {archetype.commonOperatorPolicies.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </section>
+  );
+};
 
 const RoleCard: FC<{ role: RoleDefinition }> = ({ role }) => (
   <section class="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">

@@ -6,6 +6,10 @@ import { MemoryEmailSender } from '../../src/adapters/email/memory.js';
 import { closeAuthPool } from '../../src/persistence/auth-pool.js';
 import { lookupOperatorByEmail } from '../../src/persistence/operators.js';
 import { withTenant } from '../../src/persistence/tenant-context.js';
+import {
+  ensureOnboardingState,
+  recordStepCompletion,
+} from '../../src/persistence/tenant-onboarding.js';
 import { createAuthFlows } from '../../src/web/auth/flows.js';
 import { buildApp } from '../../src/web/server.js';
 import { mustBeDefined } from '../_helpers/assertions.js';
@@ -113,6 +117,41 @@ describe('GET /operator/roles', () => {
     // Constraint enforcement labels present.
     expect(html).toContain('phase');
     expect(html).toContain('tenant_policy');
+  });
+
+  it("renders a vertical banner with the tenant's archetype after onboarding step 2", async () => {
+    const op = await signUpAndAuthenticate('vban');
+    // Simulate the onboarder's step 2 having run: record vertical='salon'
+    // in step_data so the roles page resolves the archetype.
+    await ensureOnboardingState(op.tenantId);
+    await recordStepCompletion(op.tenantId, {
+      step: 2,
+      stepData: { vertical: 'salon', services: ["Women's haircut"] },
+      nextStep: 3,
+    });
+    const res = await app.request('/operator/roles', {
+      headers: { Cookie: op.cookie },
+    });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('Your business profile');
+    expect(html).toContain('salon');
+    // Multi-resource flag should surface for salon.
+    expect(html).toContain('multi-resource');
+    // Suggested compliance components surface as pills.
+    expect(html).toContain('state_cosmetology_licensing');
+  });
+
+  it('renders the catalog without a banner when onboarding step 2 has not run', async () => {
+    const op = await signUpAndAuthenticate('nob');
+    const res = await app.request('/operator/roles', {
+      headers: { Cookie: op.cookie },
+    });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    // The page renders, but no business-profile banner.
+    expect(html).toMatch(/Agent roles/);
+    expect(html).not.toContain('Your business profile');
   });
 
   it('forbids non-owner roles with 403', async () => {
