@@ -12,6 +12,16 @@ const envSchema = z.object({
   AUTH_DATABASE_URL: z.string().url().optional(),
 
   ANTHROPIC_API_KEY: z.string().optional(),
+
+  // Apprentice integration (v0.5+). The apprentice service is a
+  // separate process running ~/Code/apprentice that routes inference
+  // between local + frontier models per skill. When base URL is set,
+  // reeve's agent loop calls it instead of Anthropic directly. When
+  // unset, the client surfaces a typed error and callers fall back
+  // to the v0 direct-Anthropic path. Auth is HMAC via API key.
+  APPRENTICE_REEVE_BASE_URL: z.string().url().optional(),
+  APPRENTICE_REEVE_API_KEY: z.string().optional(),
+
   // Resend transactional email key. Profile convention is
   // <VENDOR>_REEVE_<ROLE>.
   RESEND_REEVE_API_KEY: z.string().optional(),

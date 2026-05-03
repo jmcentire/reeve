@@ -24,3 +24,14 @@ yarn-error.log*
 # adopt runs). The generated contracts/ and tests/ directories ARE
 # committed as the canonical artifacts.
 .pact/
+
+# Pact also writes parallel TypeScript implementation-skeletons at
+# src/src_<component>/ during adopt — those are pact's working scratch,
+# not source. The real code stays in src/<module>/ where it always was.
+src/src_*/
+
+# Pact also writes smoke tests for those parallel skeletons under
+# tests/smoke/ + tests/src_<component>/. Those reference the
+# gitignored src/src_* paths, so they're equally working-scratch.
+tests/smoke/
+tests/src_*/
