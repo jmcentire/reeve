@@ -106,3 +106,53 @@ export async function emitEventIn(
     occurredAt: row.occurred_at,
   };
 }
+
+export interface ListEventsOptions {
+  // Filter by exact event_type. Omitted = all types.
+  readonly eventType?: string;
+  // Filter by actor prefix (e.g. 'plugin:reeve.tcpa').
+  readonly actorPrefix?: string;
+  readonly limit?: number; // default 200
+}
+
+// Tenant-scoped event read. RLS limits to the current tenant's
+// rows; the optional eventType/actorPrefix filters narrow further.
+// Used by the per-plugin audit dashboard and tests verifying audit
+// emission.
+export async function listEvents(
+  tenantId: TenantId,
+  options: ListEventsOptions = {},
+): Promise<readonly DomainEvent[]> {
+  const limit = options.limit ?? 200;
+  return withTenant(tenantId, async (client) => {
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (options.eventType !== undefined) {
+      params.push(options.eventType);
+      conditions.push(`event_type = $${params.length}`);
+    }
+    if (options.actorPrefix !== undefined) {
+      params.push(`${options.actorPrefix}%`);
+      conditions.push(`actor LIKE $${params.length}`);
+    }
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    params.push(limit);
+    const result = await client.query<EventRow>(
+      `SELECT id, tenant_id, event_type, actor, correlation_id, payload, occurred_at
+         FROM events
+         ${where}
+        ORDER BY occurred_at DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      tenantId: row.tenant_id as TenantId,
+      eventType: row.event_type,
+      actor: row.actor,
+      correlationId: row.correlation_id,
+      payload: row.payload,
+      occurredAt: row.occurred_at,
+    }));
+  });
+}

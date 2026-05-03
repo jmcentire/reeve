@@ -13,6 +13,11 @@
 import { resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { logger } from '../observability/logger.js';
+// Importing for side effect: registers the first-party projections
+// (customers.list, messages.metadata, events.tenant_summary) at
+// module load. Plugins that declare these in their manifest will
+// resolve them through the gated readProjection() path.
+import './projections/builtin.js';
 import { type LoadedPlugin, listLoadedPlugins, loadPluginsFromDirectory } from './loader.js';
 
 let bootstrapped = false;
