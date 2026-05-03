@@ -1,0 +1,245 @@
+{
+  "component_id": "src_persistence_resources",
+  "name": "Persistence Resources",
+  "description": "Minimal CRUD operations for resources (people, vehicles, assets, etc.) being scheduled. Provides database persistence with tenant isolation for Sprint 1 integration tests. Full lifecycle features (operator linkage, multi-resource capacity rules) planned for Sprint 5+.",
+  "version": 1,
+  "types": [
+    {
+      "name": "Resource",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for the resource",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for multi-tenant isolation",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable name of the resource",
+          "validators": []
+        },
+        {
+          "name": "kind",
+          "type_ref": "ResourceKind",
+          "required": true,
+          "default": "",
+          "description": "Type of resource being scheduled",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A schedulable resource entity with tenant isolation",
+      "owner_component": ""
+    },
+    {
+      "name": "ResourceKind",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "person",
+        "vehicle",
+        "asset",
+        "other"
+      ],
+      "inner_types": [],
+      "description": "Categories of schedulable resources",
+      "owner_component": ""
+    },
+    {
+      "name": "ResourceRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Database-generated resource ID",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier in database format",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Resource name",
+          "validators": []
+        },
+        {
+          "name": "kind",
+          "type_ref": "ResourceKind",
+          "required": true,
+          "default": "",
+          "description": "Resource type",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation of a resource with snake_case column names",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "createResource",
+      "description": "Creates a new resource in the database with tenant isolation. Inserts a row into the resources table and returns the created resource with database-generated ID.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant that owns this resource",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the resource to create",
+          "validators": []
+        },
+        {
+          "name": "kind",
+          "type_ref": "ResourceKind",
+          "required": false,
+          "default": "person",
+          "description": "Type of resource (person, vehicle, asset, other)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Resource>",
+      "error_cases": [
+        {
+          "name": "no_row_returned",
+          "condition": "Database INSERT does not return a row (result.rows[0] is undefined/null)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert resource returned no row"
+          }
+        },
+        {
+          "name": "database_error",
+          "condition": "Database query fails (connection error, constraint violation, etc.)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid TenantId",
+        "name must be a non-empty string",
+        "kind must be one of: 'person', 'vehicle', 'asset', 'other'"
+      ],
+      "postconditions": [
+        "A new row is inserted into the resources table",
+        "Returned Resource has a database-generated id",
+        "Returned Resource.tenantId matches input tenantId",
+        "Returned Resource.name matches input name",
+        "Returned Resource.kind matches input kind (or 'person' if not provided)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts a row into the resources table",
+        "Acquires and releases a database connection via withTenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "resources table in database",
+          "description": "INSERT INTO resources (tenant_id, name, kind) VALUES ..."
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "Creates a new resource record"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 100,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All resources are tenant-scoped; tenantId is immutable after creation",
+    "Resource kind must be one of the four allowed values: person, vehicle, asset, other",
+    "Default kind is 'person' when not specified"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "resources table"
+    ],
+    "writes": [
+      "resources table"
+    ],
+    "rationale": "Provides persistence layer for resource entities with tenant isolation",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "insert",
+        "fields": [
+          "tenant_id",
+          "name",
+          "kind"
+        ],
+        "rationale": "Creates new resource records in multi-tenant database"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "resource_persistence"
+    ],
+    "rationale": "Owns the persistence contract for resource CRUD operations within tenant boundaries"
+  }
+}

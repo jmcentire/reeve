@@ -1,0 +1,704 @@
+{
+  "component_id": "src_web_server",
+  "name": "Web Server",
+  "description": "HTTP server entry point for the Reeve application. Builds and configures a Hono web app with health checks, authentication, OAuth providers, onboarding, operator chat, webhooks, marketing endpoints, and admin injection routes. Initializes adapters for email, payments, telephony, storage, and LLM transport. Wires middleware for logging, session management, and error handling. Exports the configured app and starts the HTTP listener when run as main module.",
+  "version": 1,
+  "types": [
+    {
+      "name": "BuildAppOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "emailSender",
+          "type_ref": "EmailSender",
+          "required": false,
+          "default": "",
+          "description": "Email adapter for magic links; defaults to ResendEmailSender or noop",
+          "validators": []
+        },
+        {
+          "name": "baseUrl",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Base URL for magic links and callbacks; defaults to env.REEVE_BASE_URL",
+          "validators": []
+        },
+        {
+          "name": "secureCookies",
+          "type_ref": "boolean",
+          "required": false,
+          "default": "",
+          "description": "Whether to set Secure flag on session cookies; defaults to true except in development",
+          "validators": []
+        },
+        {
+          "name": "authFlows",
+          "type_ref": "AuthFlows",
+          "required": false,
+          "default": "",
+          "description": "Auth flow handlers; defaults to createAuthFlows result",
+          "validators": []
+        },
+        {
+          "name": "paymentsConnect",
+          "type_ref": "PaymentsConnect",
+          "required": false,
+          "default": "",
+          "description": "Payments adapter for Stripe Connect; defaults to StripeConnectAdapter if env.STRIPE_REEVE_SECRET_KEY is set",
+          "validators": []
+        },
+        {
+          "name": "signet",
+          "type_ref": "SignetClient",
+          "required": false,
+          "default": "",
+          "description": "Signet client for secure token operations; defaults to getSignet()",
+          "validators": []
+        },
+        {
+          "name": "oauthProviders",
+          "type_ref": "readonly OauthProvider[]",
+          "required": false,
+          "default": "",
+          "description": "OAuth providers for account linking; defaults to defaultOauthProviders(env)",
+          "validators": []
+        },
+        {
+          "name": "agentTransport",
+          "type_ref": "AgentTransport",
+          "required": false,
+          "default": "",
+          "description": "LLM transport for agent runtime; defaults to AnthropicTransport or noop",
+          "validators": []
+        },
+        {
+          "name": "telephony",
+          "type_ref": "Telephony",
+          "required": false,
+          "default": "",
+          "description": "Telephony adapter for voice webhooks; defaults to TelnyxAdapter if env.TELNYX_REEVE_API_KEY is set",
+          "validators": []
+        },
+        {
+          "name": "greetingProvider",
+          "type_ref": "VoicemailGreetingProvider",
+          "required": false,
+          "default": "",
+          "description": "Voicemail greeting provider; defaults to DefaultGreetingProvider",
+          "validators": []
+        },
+        {
+          "name": "storage",
+          "type_ref": "ObjectStorage",
+          "required": false,
+          "default": "",
+          "description": "Object storage for recordings and exports; defaults to R2Storage if all R2_* env vars set",
+          "validators": []
+        },
+        {
+          "name": "pricingBootstrapEnqueue",
+          "type_ref": "PricingBootstrapEnqueue | undefined",
+          "required": false,
+          "default": "",
+          "description": "Pricing bootstrap job enqueue function; defaults to pg-boss in production or undefined otherwise",
+          "validators": []
+        },
+        {
+          "name": "betaInterestTenantId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Founder tenant ID for beta interest ingestion; defaults to env.REEVE_BETA_INTEREST_TENANT_ID",
+          "validators": []
+        },
+        {
+          "name": "demoChatTenantId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Demo tenant ID for public demo chat; defaults to env.REEVE_DEMO_CHAT_TENANT_ID",
+          "validators": []
+        },
+        {
+          "name": "demoChatTransport",
+          "type_ref": "AgentTransport",
+          "required": false,
+          "default": "",
+          "description": "Agent transport for demo chat; defaults to AnthropicTransport or undefined",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration options for buildApp. All fields are optional to allow test overrides and fallback to environment-based defaults.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "buildApp",
+      "description": "Constructs and configures the Hono web application with all routes, middleware, adapters, and error handling. Registers health checks, auth routes, OAuth providers, onboarding, operator chat, marketing endpoints, and webhooks. Conditionally wires admin inject routes in non-production when ADMIN_INJECT_TOKEN is set.",
+      "inputs": [
+        {
+          "name": "options",
+          "type_ref": "BuildAppOptions",
+          "required": false,
+          "default": "{}",
+          "description": "Configuration options for adapter overrides and test injection",
+          "validators": []
+        }
+      ],
+      "output_type": "Hono",
+      "error_cases": [],
+      "preconditions": [
+        "loadEnv() has been called and env is initialized",
+        "initSentry(env) has been called",
+        "bootstrapFirstPartyPlugins() has completed (module-level await)"
+      ],
+      "postconditions": [
+        "Returns a configured Hono app with all routes registered",
+        "Error handler captures exceptions to Sentry and returns 500 JSON response",
+        "Middleware stack includes requestLogMiddleware and sessionMiddleware",
+        "Admin inject routes are registered only when ADMIN_INJECT_TOKEN is set and NODE_ENV !== 'production'",
+        "OAuth routes are registered for each provider in oauthProviders",
+        "Demo chat routes are registered only when demoTenantId and demoTransport are both available",
+        "Telephony webhook routes are registered only when telephony adapter is configured",
+        "Compliance customer routes are registered only when storage is configured",
+        "Root route (/) redirects unauthenticated users to /login, redirects incomplete onboarding to /onboarding, otherwise redirects to /operator/review-queue"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Logs warning if admin inject routes are registered",
+        "Logs error if ADMIN_INJECT_TOKEN is set in production",
+        "Logs warning if demo-chat surface is skipped due to missing transport or API key",
+        "Calls initSentry(env) at module level",
+        "Queries database for onboarding state on root route access"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs admin inject route warnings, demo-chat skip warnings"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "Hono app",
+          "description": "Registers routes and middleware on the Hono instance"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "defaultOauthProviders",
+      "description": "Constructs the default list of OAuth providers based on environment variables. Returns GoogleOauthProvider if GCP_REEVE_OAUTH_CLIENT_ID and GCP_REEVE_OAUTH_CLIENT_SECRET are set; returns IntuitOauthProvider if INTUIT_REEVE_CLIENT_ID and INTUIT_REEVE_CLIENT_SECRET are set.",
+      "inputs": [
+        {
+          "name": "env",
+          "type_ref": "ReturnType<typeof loadEnv>",
+          "required": true,
+          "default": "",
+          "description": "Environment configuration object",
+          "validators": []
+        }
+      ],
+      "output_type": "readonly OauthProvider[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns an array of OauthProvider instances",
+        "Array is empty if no OAuth credentials are configured",
+        "Array contains GoogleOauthProvider if GCP OAuth credentials are set",
+        "Array contains IntuitOauthProvider if Intuit OAuth credentials are set"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "defaultGreetingProvider",
+      "description": "Constructs the default VoicemailGreetingProvider that resolves tenant ID to tenant name and voice mode. Falls back to neutral greeting if tenant lookup fails.",
+      "inputs": [],
+      "output_type": "VoicemailGreetingProvider",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a DefaultGreetingProvider instance",
+        "Provider's resolver function queries getTenantById(tenantId)",
+        "Provider returns { name: tenant.name, voiceMode: tenant.voiceMode } on success",
+        "Provider returns { name: 'this business', voiceMode: 'voicemail' } if tenant lookup fails"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "noopEmailSender",
+      "description": "Returns a no-op EmailSender that logs a warning instead of sending emails. Used when RESEND_REEVE_API_KEY is not configured.",
+      "inputs": [],
+      "output_type": "EmailSender",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns an EmailSender object with a send method",
+        "send method logs a warning with recipient and subject",
+        "send method does not send actual emails"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs warning when send is called, indicating no email sender is configured"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "buildPhoneProvisioner",
+      "description": "Constructs a PhoneProvisioner function that provisions a phone number for a tenant via Telnyx REST API. Wraps provisionTenantNumber with a RestTelnyxProvisioningClient.",
+      "inputs": [
+        {
+          "name": "apiKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Telnyx API key",
+          "validators": []
+        },
+        {
+          "name": "baseUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Base URL for webhook callbacks",
+          "validators": []
+        },
+        {
+          "name": "signet",
+          "type_ref": "SignetClient",
+          "required": true,
+          "default": "",
+          "description": "Signet client for secure token operations",
+          "validators": []
+        }
+      ],
+      "output_type": "PhoneProvisioner",
+      "error_cases": [
+        {
+          "name": "ProvisioningError",
+          "condition": "If provisionTenantNumber fails (Telnyx API error, validation error)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns an async function that provisions a phone number",
+        "Returned function accepts { tenantId, areaCode? }",
+        "Returned function returns { phoneNumber: string, alreadyProvisioned: boolean }"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Telnyx REST API",
+          "description": "Calls Telnyx API to provision phone number"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "buildPricingBootstrapEnqueue",
+      "description": "Constructs a PricingBootstrapEnqueue function that sends pricing-bootstrap jobs to pg-boss. Lazily initializes a PgBoss instance on first call, caching the promise. Clears cache on start failure to allow retry.",
+      "inputs": [
+        {
+          "name": "databaseUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "PostgreSQL connection URL",
+          "validators": []
+        }
+      ],
+      "output_type": "PricingBootstrapEnqueue",
+      "error_cases": [
+        {
+          "name": "PgBossStartError",
+          "condition": "If PgBoss.start() fails (database connection error)",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "EnqueueError",
+          "condition": "If makeBossEnqueue(boss)(data) fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns an async function that enqueues pricing-bootstrap jobs",
+        "PgBoss instance is started on first invocation",
+        "PgBoss instance is cached in module-level cachedPricingBoss",
+        "Cache is cleared if boss.start() fails"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Initializes and starts PgBoss instance",
+        "Registers error handler on PgBoss instance"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "cachedPricingBoss module-level variable",
+          "description": "Caches PgBoss promise on first call"
+        },
+        {
+          "kind": "network_call",
+          "target": "PostgreSQL database",
+          "description": "Connects to database and sends pg-boss jobs"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs error if PgBoss emits error event"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "noopAgentTransport",
+      "description": "Returns a no-op AgentTransport that logs a warning and returns a stub response. Used when ANTHROPIC_API_KEY is not configured.",
+      "inputs": [],
+      "output_type": "AgentTransport",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns an AgentTransport object with a run method",
+        "run method logs a warning",
+        "run method returns { toolUses: [], text: '...stub response...', stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0 } }"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs warning when run is called, indicating no agent transport is configured"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "pingDatabase",
+      "description": "Lightweight database liveness check for readiness probe. Executes 'SELECT 1' against the auth pool with a 1500ms timeout. Clears timeout on success to avoid unhandled rejection noise in Sentry.",
+      "inputs": [],
+      "output_type": "Promise<boolean>",
+      "error_cases": [],
+      "preconditions": [
+        "getAuthPool() returns a valid pg.Pool instance"
+      ],
+      "postconditions": [
+        "Returns true if database responds within HEALTH_DB_TIMEOUT_MS (1500ms)",
+        "Returns false if database query fails or times out",
+        "Timeout timer is cleared before function returns"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "PostgreSQL auth pool",
+          "description": "Executes SELECT 1 query"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs warning if database ping fails or times out"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readinessHandler",
+      "description": "HTTP handler for /health/ready and /health endpoints. Returns 200 with status 'ok' if database is reachable, or 503 with status 'degraded' if database is unreachable or admin inject 'health.db_unreachable' is active. Public response body is identical for real vs injected failures; logs distinguish them.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Response>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns JSON response with { status, version, env, checks: { db } }",
+        "Returns 200 if database is reachable and no injected failure",
+        "Returns 503 if database is unreachable or 'health.db_unreachable' is injected",
+        "Logs warning if readiness probe fails (real or injected)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls isInjectedFailure('health.db_unreachable')",
+        "Calls pingDatabase() if not injected",
+        "Logs warning if probe is degraded"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "PostgreSQL database",
+          "description": "Checks database liveness via pingDatabase()"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs warning if readiness probe fails (real or injected)"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "@hono/node-server",
+    "hono",
+    "pg-boss",
+    "../adapters/email/interface.js",
+    "../adapters/email/resend.js",
+    "../adapters/llm/anthropic.js",
+    "../adapters/oauth/google.js",
+    "../adapters/oauth/interface.js",
+    "../adapters/oauth/intuit.js",
+    "../adapters/payments/interface.js",
+    "../adapters/payments/stripe-connect.js",
+    "../adapters/telephony/interface.js",
+    "../adapters/telephony/telnyx.js",
+    "../agents/runtime.js",
+    "../agents/onboarder.js",
+    "../config/env.js",
+    "../jobs/inbound-voice.js",
+    "../jobs/pricing-bootstrap-from-onboarding.js",
+    "../jobs/provision-tenant.js",
+    "../observability/logger.js",
+    "../observability/sentry.js",
+    "../persistence/auth-pool.js",
+    "../persistence/tenant-onboarding.js",
+    "../persistence/tenants.js",
+    "../signet/interface.js",
+    "../signet/stub.js",
+    "../storage/r2.js",
+    "./admin/inject.js",
+    "./auth/flows.js",
+    "./auth/middleware.js",
+    "./auth/oauth-routes.js",
+    "./auth/routes.js",
+    "./auth/stripe-routes.js",
+    "./marketing/beta-interest.js",
+    "./marketing/demo-chat.js",
+    "./middleware/request-log.js",
+    "./onboarding/routes.js",
+    "./operator/chat.js",
+    "./operator/customers.js",
+    "./operator/review-queue.js",
+    "./operator/roles.js",
+    "./webhooks/telnyx.js",
+    "../plugins/bootstrap.js"
+  ],
+  "dependency_contracts": {
+    "@hono/node-server": [
+      "serve"
+    ],
+    "hono": [
+      "Hono",
+      "Context"
+    ],
+    "pg-boss": [
+      "PgBoss"
+    ],
+    "../config/env.js": [
+      "loadEnv"
+    ],
+    "../observability/sentry.js": [
+      "initSentry",
+      "captureException"
+    ],
+    "../observability/logger.js": [
+      "logger"
+    ],
+    "../persistence/auth-pool.js": [
+      "getAuthPool"
+    ],
+    "../persistence/tenant-onboarding.js": [
+      "getOnboardingState"
+    ],
+    "../persistence/tenants.js": [
+      "getTenantById"
+    ],
+    "../adapters/email/resend.js": [
+      "ResendEmailSender"
+    ],
+    "../adapters/llm/anthropic.js": [
+      "AnthropicTransport"
+    ],
+    "../adapters/oauth/google.js": [
+      "GoogleOauthProvider"
+    ],
+    "../adapters/oauth/intuit.js": [
+      "IntuitOauthProvider"
+    ],
+    "../adapters/payments/stripe-connect.js": [
+      "StripeConnectAdapter"
+    ],
+    "../adapters/telephony/telnyx.js": [
+      "TelnyxAdapter"
+    ],
+    "../signet/stub.js": [
+      "getSignet"
+    ],
+    "../storage/r2.js": [
+      "R2Storage"
+    ],
+    "../jobs/inbound-voice.js": [
+      "DefaultGreetingProvider"
+    ],
+    "../jobs/pricing-bootstrap-from-onboarding.js": [
+      "makeBossEnqueue"
+    ],
+    "../jobs/provision-tenant.js": [
+      "RestTelnyxProvisioningClient",
+      "provisionTenantNumber"
+    ],
+    "./admin/inject.js": [
+      "adminInjectRoutes",
+      "isInjectedFailure"
+    ],
+    "./auth/flows.js": [
+      "createAuthFlows"
+    ],
+    "./auth/middleware.js": [
+      "sessionMiddleware"
+    ],
+    "./auth/oauth-routes.js": [
+      "oauthRoutes"
+    ],
+    "./auth/routes.js": [
+      "authRoutes"
+    ],
+    "./auth/stripe-routes.js": [
+      "stripeRoutes"
+    ],
+    "./marketing/beta-interest.js": [
+      "betaInterestRoutes"
+    ],
+    "./marketing/demo-chat.js": [
+      "demoChatRoutes"
+    ],
+    "./middleware/request-log.js": [
+      "requestLogMiddleware"
+    ],
+    "./onboarding/routes.js": [
+      "onboardingRoutes"
+    ],
+    "./operator/chat.js": [
+      "operatorChatRoutes"
+    ],
+    "./operator/customers.js": [
+      "customerRoutes"
+    ],
+    "./operator/review-queue.js": [
+      "reviewQueueRoutes"
+    ],
+    "./operator/roles.js": [
+      "rolesRoutes"
+    ],
+    "./webhooks/telnyx.js": [
+      "telnyxWebhookRoutes"
+    ],
+    "../plugins/bootstrap.js": [
+      "bootstrapFirstPartyPlugins"
+    ]
+  },
+  "invariants": [
+    "SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000 (90 days in milliseconds)",
+    "HEALTH_DB_TIMEOUT_MS = 1500 (database ping timeout)",
+    "env is initialized at module level via loadEnv()",
+    "initSentry(env) is called at module level before any request handling",
+    "bootstrapFirstPartyPlugins() is awaited at module level before app is exported",
+    "cachedPricingBoss is a module-level promise cache for PgBoss instance",
+    "Admin inject routes are never registered in production (NODE_ENV === 'production')",
+    "Error handler always returns 500 JSON response and captures to Sentry",
+    "Root route (/) always redirects: unauthenticated → /login, incomplete onboarding → /onboarding, otherwise → /operator/review-queue"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "environment_variables",
+      "tenant_onboarding_state",
+      "tenant_records",
+      "database_auth_pool"
+    ],
+    "writes": [],
+    "rationale": "Reads environment configuration, queries tenant onboarding state for root route redirect, checks database liveness for health probes. Does not write data; configuration only.",
+    "side_effects": [
+      {
+        "type": "module_initialization",
+        "classification": "startup",
+        "fields": [
+          "env",
+          "sentry",
+          "plugins"
+        ],
+        "rationale": "Calls loadEnv(), initSentry(env), and bootstrapFirstPartyPlugins() at module level"
+      },
+      {
+        "type": "http_server_start",
+        "classification": "startup",
+        "fields": [
+          "port"
+        ],
+        "rationale": "Starts HTTP server via serve() when run as main module"
+      },
+      {
+        "type": "adapter_initialization",
+        "classification": "startup",
+        "fields": [
+          "emailSender",
+          "paymentsConnect",
+          "telephony",
+          "agentTransport",
+          "storage",
+          "oauthProviders",
+          "pricingBootstrapEnqueue"
+        ],
+        "rationale": "Instantiates adapters (ResendEmailSender, StripeConnectAdapter, TelnyxAdapter, AnthropicTransport, R2Storage, OAuth providers, PgBoss) based on environment configuration"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "web_server_lifecycle",
+      "http_routing",
+      "health_checks"
+    ],
+    "rationale": "Owns the HTTP server entry point, route registration, health check endpoints, and application lifecycle initialization"
+  }
+}

@@ -1,0 +1,551 @@
+{
+  "component_id": "src_plugins_loader",
+  "name": "Plugin Loader",
+  "description": "Reads plugin manifests from disk, validates them, resolves handler references against the plugin's directory, and registers each contribution (compliance components, action types, policy rules) with the appropriate core registries. Runs at process startup to bootstrap first-party plugins. Maintains a global loaded-plugin registry used by the operator UI.",
+  "version": 1,
+  "types": [
+    {
+      "name": "LoadedPlugin",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "manifest",
+          "type_ref": "PluginManifest",
+          "required": true,
+          "default": "",
+          "description": "The validated plugin manifest",
+          "validators": []
+        },
+        {
+          "name": "pluginDir",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Absolute path to the plugin directory, resolved at load time. Used by projection layer and egress wrapper to attribute reads/fetches back to the right manifest",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A successfully loaded plugin record containing the validated manifest and the absolute directory path",
+      "owner_component": ""
+    },
+    {
+      "name": "PluginLoadError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "pluginDir",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The directory path where loading failed",
+          "validators": []
+        },
+        {
+          "name": "cause",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable cause of the failure",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error name, always 'PluginLoadError'",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Formatted error message: 'plugin load failed [pluginDir]: cause'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Error thrown when plugin loading fails due to validation or registration failure. Extends Error with structured error message format.",
+      "owner_component": ""
+    },
+    {
+      "name": "ContributionsSummary",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "actionTypes",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of action type contributions",
+          "validators": []
+        },
+        {
+          "name": "policyRules",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of policy rule contributions",
+          "validators": []
+        },
+        {
+          "name": "complianceComponents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of compliance component contributions",
+          "validators": []
+        },
+        {
+          "name": "projections",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of projection contributions",
+          "validators": []
+        },
+        {
+          "name": "egressHosts",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of egress hosts declared",
+          "validators": []
+        },
+        {
+          "name": "scheduledWork",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of scheduled work entries",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Count summary of each contribution type in a plugin manifest",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "loadPlugin",
+      "description": "Loads a single plugin from a directory containing manifest.json. Reads the manifest, validates it, resolves all handler references, registers contributions in order (compliance components, action types, policy rules), adds to the loaded registry, and logs success. Throws PluginLoadError on any failure to prevent silent degradation.",
+      "inputs": [
+        {
+          "name": "pluginDir",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Path to the directory containing manifest.json (can be relative or absolute)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<LoadedPlugin>",
+      "error_cases": [
+        {
+          "name": "ManifestReadError",
+          "condition": "Cannot read manifest.json from the computed path",
+          "error_type": "PluginLoadError",
+          "error_data": {
+            "cause": "cannot read manifest at {manifestPath}: {originalError}"
+          }
+        },
+        {
+          "name": "InvalidJSON",
+          "condition": "manifest.json contains invalid JSON",
+          "error_type": "PluginLoadError",
+          "error_data": {
+            "cause": "manifest is not valid JSON: {parseError}"
+          }
+        },
+        {
+          "name": "ValidationError",
+          "condition": "validateManifest throws ManifestValidationError",
+          "error_type": "PluginLoadError",
+          "error_data": {
+            "cause": "{validationError.message}"
+          }
+        },
+        {
+          "name": "DuplicatePluginID",
+          "condition": "manifest.id already exists in the loaded registry",
+          "error_type": "PluginLoadError",
+          "error_data": {
+            "cause": "plugin '{manifest.id}' already loaded; duplicate ids are not permitted"
+          }
+        },
+        {
+          "name": "HandlerResolutionError",
+          "condition": "resolveHandler fails for any handler reference",
+          "error_type": "PluginLoadError",
+          "error_data": {
+            "cause": "{resolveHandler error message}"
+          }
+        },
+        {
+          "name": "UnknownValidationError",
+          "condition": "validateManifest throws an error that is not ManifestValidationError",
+          "error_type": "Error",
+          "error_data": {
+            "cause": "Re-thrown original error"
+          }
+        }
+      ],
+      "preconditions": [
+        "pluginDir must point to a directory containing manifest.json",
+        "manifest.json must be valid JSON and pass validateManifest",
+        "manifest.id must not already be in the loaded registry"
+      ],
+      "postconditions": [
+        "Plugin is added to the loaded registry with manifest.id as key",
+        "All compliance components are registered via registerComplianceComponent",
+        "All action types are registered via registerActionTypeReviewClass and registerActionHandler",
+        "All policy rules are registered via registerPolicyRule",
+        "A logger.info entry is emitted with plugin metadata and contribution summary",
+        "LoadedPlugin.pluginDir is the absolute resolved path"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads manifest.json from filesystem",
+        "Mutates global loaded registry (Map)",
+        "Calls registerComplianceComponent for each compliance component",
+        "Calls registerActionTypeReviewClass for each action type",
+        "Dynamically imports '../jobs/outbound-action.js' and calls registerActionHandler",
+        "Dynamically imports '../hypervisor/policies.js' and calls registerPolicyRule",
+        "Logs to logger.info with structured plugin metadata"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "{pluginDir}/manifest.json",
+          "description": "Reads manifest from disk"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "loaded Map",
+          "description": "Adds LoadedPlugin to global registry"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.info",
+          "description": "Emits plugin loaded event with metadata"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "loadPluginsFromDirectory",
+      "description": "Loads every plugin from subdirectories under a parent directory. Each subdirectory containing manifest.json is treated as a plugin; subdirectories without manifest.json are silently skipped. Used at process startup to bootstrap first-party plugins. Reads directory entries, sorts them alphabetically, filters to directories with manifest.json, and calls loadPlugin for each.",
+      "inputs": [
+        {
+          "name": "parentDir",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Path to the parent directory containing plugin subdirectories",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly LoadedPlugin[]>",
+      "error_cases": [
+        {
+          "name": "DirectoryReadError",
+          "condition": "Cannot read the parentDir",
+          "error_type": "Error",
+          "error_data": {
+            "message": "cannot read plugins directory {parentDir}: {originalError}"
+          }
+        },
+        {
+          "name": "PluginLoadError",
+          "condition": "Any subdirectory's loadPlugin call fails",
+          "error_type": "PluginLoadError",
+          "error_data": {
+            "cause": "Propagated from loadPlugin"
+          }
+        }
+      ],
+      "preconditions": [
+        "parentDir must be a readable directory"
+      ],
+      "postconditions": [
+        "Returns array of LoadedPlugin records for all successfully loaded plugins",
+        "Plugins are loaded in alphabetical order by subdirectory name",
+        "Subdirectories without manifest.json are silently ignored",
+        "All loaded plugins are registered in the global loaded registry"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads directory entries from parentDir",
+        "Calls stat on each entry to determine if it's a directory",
+        "Calls stat on {subdir}/manifest.json to check existence",
+        "Calls loadPlugin for each valid plugin directory (which has all loadPlugin side effects)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "parentDir",
+          "description": "Reads directory listing and stats"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "loaded Map",
+          "description": "Indirectly via loadPlugin calls"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.info",
+          "description": "Indirectly via loadPlugin calls"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "resolveHandler",
+      "description": "Resolves a handler reference of the form 'modulePath#exportName' against the plugin's directory. Splits the reference, resolves the module path relative to pluginDir, dynamically imports it, and extracts the named export. Validates that the export is a function. Returns the function for registration.",
+      "inputs": [
+        {
+          "name": "pluginDir",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Absolute path to the plugin directory",
+          "validators": []
+        },
+        {
+          "name": "ref",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Handler reference in format 'modulePath#exportName'",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<unknown>",
+      "error_cases": [
+        {
+          "name": "InvalidHandlerFormat",
+          "condition": "ref does not contain '#' or either modulePath or exportName is empty",
+          "error_type": "PluginLoadError",
+          "error_data": {
+            "cause": "handler reference '{ref}' must be 'modulePath#exportName'"
+          }
+        },
+        {
+          "name": "ModuleImportError",
+          "condition": "Dynamic import of the module fails",
+          "error_type": "PluginLoadError",
+          "error_data": {
+            "cause": "cannot import {ref}: {importError}"
+          }
+        },
+        {
+          "name": "NotAFunction",
+          "condition": "The exported value is not a function",
+          "error_type": "PluginLoadError",
+          "error_data": {
+            "cause": "handler '{ref}' did not export a function (got {typeof fn})"
+          }
+        }
+      ],
+      "preconditions": [
+        "ref must be in format 'modulePath#exportName' (contain exactly one '#')",
+        "modulePath must resolve to an importable module relative to pluginDir",
+        "exportName must exist in the imported module",
+        "exportName must be a function"
+      ],
+      "postconditions": [
+        "Returns the function exported as exportName from the resolved module"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Dynamically imports a module from the filesystem",
+        "Appends '.js' to modulePath if not already present"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "{pluginDir}/{modulePath}.js",
+          "description": "Dynamically imports module"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "summarizeContributions",
+      "description": "Creates a summary object counting each contribution type in a plugin manifest. Returns counts for actionTypes, policyRules, complianceComponents, projections, egressHosts, and scheduledWork, with 0 for any undefined arrays.",
+      "inputs": [
+        {
+          "name": "manifest",
+          "type_ref": "PluginManifest",
+          "required": true,
+          "default": "",
+          "description": "The plugin manifest to summarize",
+          "validators": []
+        }
+      ],
+      "output_type": "Record<string, number>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns an object with exactly 6 numeric fields",
+        "All counts are non-negative integers",
+        "egressHosts count is always manifest.egress.length (not optional)",
+        "Other fields use ?? 0 for undefined arrays"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "listLoadedPlugins",
+      "description": "Returns all loaded plugins sorted alphabetically by manifest.id. Reads from the global loaded registry and returns a read-only array.",
+      "inputs": [],
+      "output_type": "readonly LoadedPlugin[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a sorted array of all LoadedPlugin records in the loaded registry",
+        "Plugins are sorted by manifest.id using localeCompare",
+        "Array is a copy (spread from Map.values()), not a reference to internal state"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "getLoadedPlugin",
+      "description": "Retrieves a loaded plugin by its manifest ID. Returns undefined if not found.",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The plugin manifest ID to look up",
+          "validators": []
+        }
+      ],
+      "output_type": "LoadedPlugin | undefined",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns the LoadedPlugin if id exists in the loaded registry",
+        "Returns undefined if id does not exist in the loaded registry"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "__test_clearLoadedPlugins",
+      "description": "Test-only function that clears the global loaded plugin registry. Used to reset state between tests.",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "The loaded registry is empty"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Clears the global loaded Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "loaded Map",
+          "description": "Clears all entries"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "pluginPathRelativeToRoot",
+      "description": "Helper for tests that constructs a path relative to the project root. Uses import.meta.url to locate the current file (src/plugins/loader.ts), navigates up three directories to reach the project root, then resolves the provided path segments.",
+      "inputs": [
+        {
+          "name": "segments",
+          "type_ref": "string[]",
+          "required": true,
+          "default": "",
+          "description": "Variable number of path segments to join relative to project root",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "import.meta.url is defined and points to this module",
+        "The module is located at src/plugins/loader.ts relative to project root"
+      ],
+      "postconditions": [
+        "Returns an absolute path constructed from project root and provided segments"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:fs/promises",
+    "node:path",
+    "node:url",
+    "../compliance/registry.js",
+    "../hypervisor/review-classes.js",
+    "../observability/logger.js",
+    "./manifest.js",
+    "../jobs/outbound-action.js",
+    "../hypervisor/policies.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "loaded Map maintains uniqueness: each manifest.id appears at most once",
+    "Plugin registration order is deterministic: compliance components → action types → policy rules",
+    "loadPlugin is atomic: either fully succeeds and registers all contributions, or throws PluginLoadError",
+    "pluginDir is always stored as an absolute path in LoadedPlugin records",
+    "Handler modules are always resolved with .js extension regardless of source extension",
+    "Subdirectories without manifest.json are silently skipped in loadPluginsFromDirectory",
+    "The project root is computed as three directories up from src/plugins/loader.ts"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "filesystem"
+    ],
+    "writes": [
+      "loaded_registry",
+      "logger"
+    ],
+    "rationale": "Reads manifest.json files and plugin handler modules from disk. Mutates global loaded Map and writes structured logs. Delegates actual contribution registration to other modules (compliance/registry, hypervisor/review-classes, jobs/outbound-action, hypervisor/policies).",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "plugin_lifecycle",
+      "plugin_registry"
+    ],
+    "rationale": "Owns the loaded plugin registry and the plugin loading lifecycle. Authoritative for which plugins are loaded process-wide and how they are validated/registered."
+  }
+}

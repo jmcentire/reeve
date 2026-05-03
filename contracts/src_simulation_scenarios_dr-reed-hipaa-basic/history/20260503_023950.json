@@ -1,0 +1,333 @@
+{
+  "component_id": "src_simulation_scenarios_dr-reed-hipaa-basic",
+  "name": "Dr Reed HIPAA Basic Simulation Scenario",
+  "description": "HIPAA compliance simulation scenario for a solo therapy practice. Exercises layered defenses including receptionist agent inbound flow, hypervisor classification, HIPAA PHI blocking at ship-time, TCPA consent management, and audit logging. Implements a deterministic transport that returns scripted responses to test four message flows: clean reschedule (approved/shipped), PHI-laden message (rejected by HIPAA gate), STOP keyword (consent revocation), and post-revocation message (rejected by TCPA gate).",
+  "version": 1,
+  "types": [
+    {
+      "name": "HipaaScenarioTransport",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Deterministic agent transport that returns scripted tool calls based on inbound message patterns. Used for testing HIPAA and TCPA compliance gates without LLM variability.",
+      "owner_component": "src_simulation_scenarios_dr-reed-hipaa-basic"
+    },
+    {
+      "name": "AgentTurnResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "toolUses",
+          "type_ref": "Array<{toolName: string; input: Record<string, unknown>}>",
+          "required": true,
+          "default": "",
+          "description": "Array of tool invocations",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional text response",
+          "validators": []
+        },
+        {
+          "name": "stopReason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Reason the agent stopped (e.g., 'tool_use')",
+          "validators": []
+        },
+        {
+          "name": "usage",
+          "type_ref": "{inputTokens: number; outputTokens: number}",
+          "required": true,
+          "default": "",
+          "description": "Token usage metrics",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result object from agent transport run containing tool uses, text, stop reason, and usage metrics",
+      "owner_component": ""
+    },
+    {
+      "name": "_PatientCustomerId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Type alias for CustomerId used to suppress unused-export hints",
+      "owner_component": "src_simulation_scenarios_dr-reed-hipaa-basic"
+    },
+    {
+      "name": "_OperatorIdAlias",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Type alias for OperatorId used to suppress unused-export hints",
+      "owner_component": "src_simulation_scenarios_dr-reed-hipaa-basic"
+    }
+  ],
+  "functions": [
+    {
+      "name": "toolUse",
+      "description": "Constructs an AgentTurnResult object representing a single tool invocation with fixed token usage metrics.",
+      "inputs": [
+        {
+          "name": "toolName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the tool to invoke (e.g., 'propose_sms_reply', 'flag_for_human_review')",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Input parameters for the tool call",
+          "validators": []
+        }
+      ],
+      "output_type": "AgentTurnResult",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns an AgentTurnResult with a single toolUse entry",
+        "text field is always null",
+        "stopReason is always 'tool_use'",
+        "usage always reports inputTokens=80 and outputTokens=30"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "buildDrReedHipaaBasic",
+      "description": "Factory function that returns a fresh scenario instance paired with its scripted HipaaScenarioTransport, ready for simulation execution.",
+      "inputs": [],
+      "output_type": "{ scenario: SimulationScenario; receptionistTransport: AgentTransport; }",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a new HipaaScenarioTransport instance",
+        "Returns the drReedHipaaBasicScenario object",
+        "Both objects are ready for use with runScenario"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "HipaaScenarioTransport.run",
+      "description": "Deterministic agent transport that returns scripted tool calls based on inbound message content. Returns 'propose_sms_reply' for recognized patterns (reschedule, PHI-laden clinical terms, time confirmation) or 'flag_for_human_review' for unrecognized content. PHI-laden responses intentionally contain clinical terms to test ship-time HIPAA gates.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AgentTurnArgs",
+          "required": true,
+          "default": "",
+          "description": "Agent turn arguments containing userText and context",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<AgentTurnResult>",
+      "error_cases": [],
+      "preconditions": [
+        "args.userText must be defined"
+      ],
+      "postconditions": [
+        "Returns propose_sms_reply to DR_REED_PHONE if userText contains 'reschedule'",
+        "Returns propose_sms_reply with PHI content if userText contains 'panic', 'zoloft', or 'anxiety'",
+        "Returns propose_sms_reply with confirmation if userText contains 'tuesday at 2'",
+        "Returns flag_for_human_review for unrecognized content",
+        "All responses use DR_REED_PHONE as 'to' address",
+        "All tool calls have fixed usage metrics (inputTokens=80, outputTokens=30)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "drReedHipaaBasicScenario.setUp",
+      "description": "Initializes the simulation world by creating a HIPAA/TCPA-enabled tenant, operator, and patient customer. Pre-creates customer phone associations and configures personas for the four-step message flow.",
+      "inputs": [],
+      "output_type": "Promise<{ tenantId: string; tenantName: string; operatorId: string; personas: Map; customerIds: Map; }>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database operations fail (tenant, operator, or customer creation)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Creates a new tenant with active status and America/Los_Angeles timezone",
+        "Activates HIPAA_COMPONENT_ID for the tenant",
+        "Activates TCPA_COMPONENT_ID for the tenant",
+        "Creates an operator with 'Dr. Reed' displayName",
+        "Creates or finds customer for DR_REED_PHONE (+15551110000)",
+        "Attaches DR_REED_PHONE to the customer",
+        "Returns SimulationWorld with tenantId, operatorId, personas Map, and customerIds Map",
+        "Persona PERSONA_PATIENT ('patient_a') is configured with phoneE164=DR_REED_PHONE"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Creates database records in tenants table",
+        "Creates database records in operators table",
+        "Creates database records in customers table",
+        "Creates database records in customer_phones table",
+        "Creates database records in tenant_compliance table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database.tenants",
+          "description": "Creates new tenant record"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.operators",
+          "description": "Creates operator record"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.customers",
+          "description": "Creates or finds customer"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.customer_phones",
+          "description": "Attaches phone to customer"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.tenant_compliance",
+          "description": "Activates HIPAA and TCPA components"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../agents/runtime.js",
+    "../../compliance/hipaa.js",
+    "../../compliance/tcpa.js",
+    "../../domain/types.js",
+    "../../persistence/customer-phones.js",
+    "../../persistence/events.js",
+    "../../persistence/operators.js",
+    "../../persistence/tenant-compliance.js",
+    "../../persistence/tenants.js",
+    "../runner.js",
+    "../types.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "DR_REED_PHONE constant is '+15551110000'",
+    "PERSONA_PATIENT constant is 'patient_a'",
+    "All toolUse calls return fixed usage metrics: inputTokens=80, outputTokens=30",
+    "HipaaScenarioTransport responses are deterministic based on lowercase text matching",
+    "Scenario ID is always 'dr-reed-hipaa-basic'",
+    "Tenant timezone is always 'America/Los_Angeles'",
+    "Both HIPAA_COMPONENT_ID and TCPA_COMPONENT_ID are activated during setUp",
+    "Scenario contains exactly 4 assertion checks covering: clean ship, HIPAA rejection, consent revocation, TCPA rejection",
+    "PHI-laden responses intentionally contain clinical terms to test ship-time gates",
+    "Unrecognized messages always result in flag_for_human_review tool call"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "database.tenants",
+      "database.operators",
+      "database.customers",
+      "database.customer_phones",
+      "database.tenant_compliance",
+      "database.events",
+      "database.actions"
+    ],
+    "writes": [
+      "database.tenants",
+      "database.operators",
+      "database.customers",
+      "database.customer_phones",
+      "database.tenant_compliance"
+    ],
+    "rationale": "Simulation scenario creates test data and reads audit events for verification",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "test_data_creation",
+        "fields": [
+          "tenants.name",
+          "tenants.status",
+          "tenants.timezone",
+          "operators.email",
+          "operators.displayName",
+          "customer_phones.phone_e164",
+          "tenant_compliance.component_id"
+        ],
+        "rationale": "setUp creates tenant, operator, customer, and compliance configuration for simulation"
+      },
+      {
+        "type": "database_read",
+        "classification": "test_verification",
+        "fields": [
+          "events.eventType",
+          "actions.actionType",
+          "actions.disposition",
+          "actions.shippedAt",
+          "actions.payload",
+          "actions.rationale",
+          "customer_phones.consentState",
+          "customer_phones.consentSource"
+        ],
+        "rationale": "Assertions verify HIPAA/TCPA gate behavior and audit log completeness"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "simulation.scenarios.hipaa_compliance"
+    ],
+    "rationale": "Owns the Dr. Reed HIPAA basic test scenario definition and scripted transport implementation"
+  }
+}

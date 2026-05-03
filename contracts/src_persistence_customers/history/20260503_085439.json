@@ -1,0 +1,372 @@
+{
+  "component_id": "src_persistence_customers",
+  "name": "Customer Persistence Layer",
+  "description": "Minimal CRUD operations for customer entities with tenant isolation. Provides building blocks for creating, retrieving, and listing customers. Channel adapters in later sprints add deduplication logic on top of these primitives.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CreateCustomerInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "displayName",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Optional display name for the customer",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Optional notes about the customer",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input parameters for creating a new customer",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Customer UUID as string",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant UUID as string",
+          "validators": []
+        },
+        {
+          "name": "display_name",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer display name or null",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer notes or null",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "CustomerStatus",
+          "required": true,
+          "default": "",
+          "description": "Current customer status enum value",
+          "validators": []
+        },
+        {
+          "name": "merged_into_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "ID of customer this record was merged into, or null",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when customer was created",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when customer was last updated",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation of a customer record",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToCustomer",
+      "description": "Transforms a database CustomerRow into a domain Customer object. Applies type conversions for IDs and handles nullable merged_into_id field.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "CustomerRow",
+          "required": true,
+          "default": "",
+          "description": "Database row containing customer data",
+          "validators": []
+        }
+      ],
+      "output_type": "Customer",
+      "error_cases": [],
+      "preconditions": [
+        "row must be a valid CustomerRow with all required fields"
+      ],
+      "postconditions": [
+        "Returns Customer with id and tenantId converted to branded types",
+        "mergedIntoId is null if row.merged_into_id is null, otherwise converted to CustomerId",
+        "All other fields are copied directly from row"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "createCustomer",
+      "description": "Creates a new customer record in the database for the specified tenant. Inserts with optional displayName and notes, returning the full customer record with database-generated fields.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the customer",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "CreateCustomerInput",
+          "required": false,
+          "default": "{}",
+          "description": "Optional customer attributes (displayName, notes)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Customer>",
+      "error_cases": [
+        {
+          "name": "InsertReturnedNoRow",
+          "condition": "Database INSERT returns zero rows",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert customer returned no row"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (connection, constraint violation, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid and exist in the system",
+        "Database connection must be available"
+      ],
+      "postconditions": [
+        "A new customer row is inserted into the customers table",
+        "Returns Customer with database-generated id, timestamps, and default status",
+        "displayName defaults to null if not provided",
+        "notes defaults to null if not provided"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts row into customers table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "customers table",
+          "description": "Inserts new customer record"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getCustomerById",
+      "description": "Retrieves a single customer by ID within the specified tenant context. Returns null if the customer does not exist.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for isolation",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer ID to retrieve",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Customer | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "Database connection must be available"
+      ],
+      "postconditions": [
+        "Returns Customer if found with matching id",
+        "Returns null if no customer with given id exists",
+        "Tenant isolation is enforced via withTenant context"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customers table",
+          "description": "Queries customer by ID"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listCustomers",
+      "description": "Retrieves all customers for the specified tenant, ordered by creation date descending (newest first).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for isolation",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Customer[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "Database connection must be available"
+      ],
+      "postconditions": [
+        "Returns array of all customers for the tenant",
+        "Results are ordered by created_at DESC",
+        "Returns empty array if tenant has no customers",
+        "Tenant isolation is enforced via withTenant context"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customers table",
+          "description": "Queries all customers for tenant"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types.js",
+    "./tenant-context.js"
+  ],
+  "dependency_contracts": {
+    "../domain/types.js": [
+      "Customer",
+      "CustomerId",
+      "CustomerStatus",
+      "TenantId",
+      "customerId (converter)",
+      "tenantId (converter)"
+    ],
+    "./tenant-context.js": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All database operations are scoped to a single tenant via withTenant wrapper",
+    "Customer IDs are UUIDs represented as branded CustomerId types",
+    "Tenant IDs are UUIDs represented as branded TenantId types",
+    "CustomerRow database schema matches the customers table structure",
+    "Nullable fields (display_name, notes, merged_into_id) default to null when not provided"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "customers table"
+    ],
+    "writes": [
+      "customers table"
+    ],
+    "rationale": "Provides foundational CRUD operations for customer persistence with tenant isolation. All operations run within tenant-scoped database transactions.",
+    "side_effects": [
+      {
+        "type": "database_insert",
+        "classification": "write",
+        "fields": [
+          "tenant_id",
+          "display_name",
+          "notes"
+        ],
+        "rationale": "createCustomer inserts new customer records"
+      },
+      {
+        "type": "database_select",
+        "classification": "read",
+        "fields": [
+          "id",
+          "tenant_id",
+          "display_name",
+          "notes",
+          "status",
+          "merged_into_id",
+          "created_at",
+          "updated_at"
+        ],
+        "rationale": "getCustomerById and listCustomers query customer records"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "customer_data"
+    ],
+    "rationale": "This module owns the persistence layer for customer entities within the tenant-isolated architecture. It is the authoritative source for customer CRUD operations in Sprint 1."
+  }
+}

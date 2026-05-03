@@ -1,0 +1,972 @@
+{
+  "component_id": "src_adapters_telephony_interface",
+  "name": "Telephony Adapter Interface",
+  "description": "Interface contract for telephony vendor adapters (Telnyx primary, Twilio fallback). Defines SMS sending/receiving with signature verification and voice event handling (voicemail flow). Implementations normalize vendor-specific webhook formats into consistent domain types. Sprint 3 part 3a surface for SMS; 3c adds voice events and voicemail call control.",
+  "version": 1,
+  "types": [
+    {
+      "name": "SendSmsArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier. Adapter retrieves sender_number from signet vault using (vendor, 'sender_number') key.",
+          "validators": []
+        },
+        {
+          "name": "to",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "E.164 destination phone number (e.g. '+15551234567'). Adapter does not normalize; caller is responsible. Production paths get this from customer records normalized at ingest time.",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Message text content.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for sending an outbound SMS from a tenant's reeve number to a customer.",
+      "owner_component": ""
+    },
+    {
+      "name": "SendSmsResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor's message ID (UUID for Telnyx, SMxx... for Twilio). Round-tripped to messages.external_id for delivery-status reconciliation.",
+          "validators": []
+        },
+        {
+          "name": "fromNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The sender number the message was actually dispatched from. Useful for audit when a tenant has multiple numbers; for v0 every tenant has one.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of SMS send operation. Contains vendor message ID for delivery-status reconciliation.",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundSmsRequest",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "body",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "HTTP body — raw bytes or string. Implementations parse the vendor's specific JSON shape.",
+          "validators": []
+        },
+        {
+          "name": "headers",
+          "type_ref": "Record<string, string>",
+          "required": true,
+          "default": "",
+          "description": "Lowercased header map, with multi-valued headers folded comma-separated. Caller normalizes before calling so signature verification can find the headers it needs.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Raw inbound SMS webhook request from telephony vendor. Contains HTTP body and normalized headers for signature verification.",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundSmsMessage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor's message identifier.",
+          "validators": []
+        },
+        {
+          "name": "fromNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Sender (the customer). E.164 if the vendor delivers it that way.",
+          "validators": []
+        },
+        {
+          "name": "toNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Receiver (the tenant's reeve number).",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Message text content.",
+          "validators": []
+        },
+        {
+          "name": "receivedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when message was received.",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Vendor passthrough for round-tripping anything not modeled explicitly — encoding type, segment count, etc.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Normalized inbound SMS message. Vendor-agnostic representation after webhook parsing.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundSmsResult",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "ParseInboundSmsMessage",
+        "ParseInboundSmsInvalidSignature",
+        "ParseInboundSmsUnsupportedEvent",
+        "ParseInboundSmsMalformed"
+      ],
+      "description": "Discriminated union result from parsing inbound SMS webhook. Handles message extraction, signature verification failures, unsupported events, and malformed payloads.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundSmsMessage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'message'.",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "InboundSmsMessage",
+          "required": true,
+          "default": "",
+          "description": "Parsed and normalized SMS message.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Successfully parsed inbound SMS message variant.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundSmsInvalidSignature",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'invalid_signature'.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Signature verification failed variant. Indicates potential spoofed traffic.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundSmsUnsupportedEvent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'unsupported_event'.",
+          "validators": []
+        },
+        {
+          "name": "event",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The unsupported event type identifier.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Vendor event type not supported variant.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundSmsMalformed",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'malformed'.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Malformed request payload variant.",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundVoiceCallInitiated",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'call_initiated'.",
+          "validators": []
+        },
+        {
+          "name": "callId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor call identifier.",
+          "validators": []
+        },
+        {
+          "name": "callControlId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Opaque handle for control API to answer/record/hangup.",
+          "validators": []
+        },
+        {
+          "name": "fromNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Caller phone number (customer).",
+          "validators": []
+        },
+        {
+          "name": "toNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Callee phone number (tenant's reeve number).",
+          "validators": []
+        },
+        {
+          "name": "initiatedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when call was initiated.",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Vendor passthrough for additional event metadata.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Voice event: customer dialed the tenant's number. Adapter should answer + play greeting + record + hangup (Sprint 3c).",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundVoiceRecordingSaved",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'recording_saved'.",
+          "validators": []
+        },
+        {
+          "name": "callId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor call identifier.",
+          "validators": []
+        },
+        {
+          "name": "recordingId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor recording identifier.",
+          "validators": []
+        },
+        {
+          "name": "recordingUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "URL to download recording file.",
+          "validators": []
+        },
+        {
+          "name": "format",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Audio format ('mp3' or 'wav').",
+          "validators": []
+        },
+        {
+          "name": "durationSeconds",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Recording duration in seconds.",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Vendor passthrough for additional event metadata.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Voice event: Telnyx finished writing a recording. Includes URL to fetch for upload to R2.",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundVoiceTranscriptionSaved",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'transcription_saved'.",
+          "validators": []
+        },
+        {
+          "name": "callId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor call identifier.",
+          "validators": []
+        },
+        {
+          "name": "transcriptionId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor transcription identifier.",
+          "validators": []
+        },
+        {
+          "name": "transcript",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Transcribed text content.",
+          "validators": []
+        },
+        {
+          "name": "language",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Detected language code or null if unknown.",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Vendor passthrough for additional event metadata.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Voice event: Telnyx finished transcribing. Includes transcript text and link to transcribed call.",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundVoiceEvent",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "InboundVoiceCallInitiated",
+        "InboundVoiceRecordingSaved",
+        "InboundVoiceTranscriptionSaved"
+      ],
+      "description": "Discriminated union of all voice events for Sprint 3c voicemail flow. Live conversation adds more variants in Sprint 3f.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundVoiceResult",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "ParseInboundVoiceEvent",
+        "ParseInboundVoiceInvalidSignature",
+        "ParseInboundVoiceUnsupportedEvent",
+        "ParseInboundVoiceMalformed"
+      ],
+      "description": "Discriminated union result from parsing inbound voice webhook. Handles event extraction, signature verification failures, unsupported events, and malformed payloads.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundVoiceEvent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'event'.",
+          "validators": []
+        },
+        {
+          "name": "event",
+          "type_ref": "InboundVoiceEvent",
+          "required": true,
+          "default": "",
+          "description": "Parsed and normalized voice event.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Successfully parsed voice event variant.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundVoiceInvalidSignature",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'invalid_signature'.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Signature verification failed variant for voice webhooks.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundVoiceUnsupportedEvent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'unsupported_event'.",
+          "validators": []
+        },
+        {
+          "name": "event",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The unsupported event type identifier.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Unsupported voice event type variant.",
+      "owner_component": ""
+    },
+    {
+      "name": "ParseInboundVoiceMalformed",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator value 'malformed'.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Malformed voice webhook payload variant.",
+      "owner_component": ""
+    },
+    {
+      "name": "AnswerWithVoicemailArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "callControlId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Opaque handle from call_initiated event for control API operations.",
+          "validators": []
+        },
+        {
+          "name": "greeting",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Greeting played to the caller before recording begins. Plain text; adapter wraps with TTS. Keep it short — operators usually want 'Hi, this is {operator_name}, please leave a message.'",
+          "validators": []
+        },
+        {
+          "name": "maxLengthSeconds",
+          "type_ref": "number",
+          "required": false,
+          "default": "120",
+          "description": "Maximum recording length in seconds. Defaults to 120.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for composite voicemail operation (answer + greeting + record + hangup). Simplifies caller logic by avoiding sequential vendor calls and partial-failure states.",
+      "owner_component": ""
+    },
+    {
+      "name": "Telephony",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor identifier string (e.g., 'telnyx', 'twilio').",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Telephony adapter interface. Implementations normalize vendor-specific behavior (Telnyx primary, Twilio fallback, memory for tests). Sprint 3a: SMS surface. Sprint 3c: voice/voicemail surface.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "sendSms",
+      "description": "Send outbound SMS from a tenant's reeve number to a customer. Retrieves sender number from signet vault using (vendor, 'sender_number') key. Returns vendor message ID for delivery-status reconciliation.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "SendSmsArgs",
+          "required": true,
+          "default": "",
+          "description": "SMS send arguments including tenantId, E.164 destination (not normalized by adapter), and message body.",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<SendSmsResult>",
+      "error_cases": [
+        {
+          "name": "vault_lookup_failure",
+          "condition": "Sender number not found in signet vault for tenantId",
+          "error_type": "VaultError",
+          "error_data": {}
+        },
+        {
+          "name": "vendor_api_failure",
+          "condition": "Vendor API rejects request (invalid credentials, rate limit, invalid destination)",
+          "error_type": "VendorApiError",
+          "error_data": {}
+        },
+        {
+          "name": "network_failure",
+          "condition": "Network connectivity issues reaching vendor API",
+          "error_type": "NetworkError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.to must be valid E.164 format (caller's responsibility; adapter does not normalize)",
+        "args.tenantId must have a sender_number provisioned in signet vault under (vendor, 'sender_number')",
+        "args.body must not be empty"
+      ],
+      "postconditions": [
+        "Returns SendSmsResult with vendor's externalId for round-trip to messages.external_id",
+        "Returns actual fromNumber used for dispatch (useful for audit when tenant has multiple numbers)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads sender_number from signet vault for (vendor, 'sender_number') key",
+        "Sends SMS via vendor API (network call to Telnyx/Twilio)",
+        "May create billable event at vendor"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Vendor SMS API (Telnyx/Twilio)",
+          "description": "Outbound SMS dispatch"
+        },
+        {
+          "kind": "reads_file",
+          "target": "signet vault",
+          "description": "Retrieves per-tenant sender_number"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseInboundSms",
+      "description": "Parse raw vendor webhook (HTTP body + headers) into normalized InboundSmsMessage. Verifies vendor's signature to prevent processing spoofed traffic. Returns discriminated union for message/invalid_signature/unsupported_event/malformed cases.",
+      "inputs": [
+        {
+          "name": "req",
+          "type_ref": "InboundSmsRequest",
+          "required": true,
+          "default": "",
+          "description": "Raw webhook request with body (vendor-specific JSON) and lowercased headers (multi-valued headers folded comma-separated).",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ParseInboundSmsResult>",
+      "error_cases": [
+        {
+          "name": "signature_verification_failed",
+          "condition": "Webhook signature does not match computed signature (potential spoofed traffic)",
+          "error_type": "ParseInboundSmsResult with kind='invalid_signature'",
+          "error_data": {
+            "returns_discriminated_union": "true"
+          }
+        },
+        {
+          "name": "unsupported_event_type",
+          "condition": "Vendor webhook event type not in supported list (e.g., delivery receipt when only inbound message expected)",
+          "error_type": "ParseInboundSmsResult with kind='unsupported_event'",
+          "error_data": {
+            "returns_discriminated_union": "true"
+          }
+        },
+        {
+          "name": "malformed_payload",
+          "condition": "JSON parse failure or missing required fields in vendor payload",
+          "error_type": "ParseInboundSmsResult with kind='malformed'",
+          "error_data": {
+            "returns_discriminated_union": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "req.headers must be lowercased with multi-valued headers comma-separated (caller normalizes)",
+        "req.body must contain vendor-specific JSON payload",
+        "Signature verification headers must be present for vendor (e.g., Telnyx-Signature-Ed25519)"
+      ],
+      "postconditions": [
+        "Returns {kind: 'message', message: InboundSmsMessage} on successful parse and signature verification",
+        "Returns {kind: 'invalid_signature'} if signature verification fails (spoofed traffic)",
+        "Returns {kind: 'unsupported_event', event: string} if vendor event type not handled",
+        "Returns {kind: 'malformed'} if payload cannot be parsed"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "May read vendor signing keys/secrets for signature verification"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "Vendor signing keys",
+          "description": "Retrieves keys for webhook signature verification"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseInboundVoice",
+      "description": "Parse raw vendor voice webhook (HTTP body + headers) into normalized InboundVoiceEvent. Verifies vendor's signature. Handles call_initiated, recording_saved, and transcription_saved events for Sprint 3c voicemail flow.",
+      "inputs": [
+        {
+          "name": "req",
+          "type_ref": "InboundSmsRequest",
+          "required": true,
+          "default": "",
+          "description": "Raw webhook request with body (vendor-specific JSON) and lowercased headers. Reuses InboundSmsRequest type for consistency.",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ParseInboundVoiceResult>",
+      "error_cases": [
+        {
+          "name": "signature_verification_failed",
+          "condition": "Webhook signature does not match computed signature",
+          "error_type": "ParseInboundVoiceResult with kind='invalid_signature'",
+          "error_data": {
+            "returns_discriminated_union": "true"
+          }
+        },
+        {
+          "name": "unsupported_event_type",
+          "condition": "Voice event type not in supported list (call_initiated, recording_saved, transcription_saved)",
+          "error_type": "ParseInboundVoiceResult with kind='unsupported_event'",
+          "error_data": {
+            "returns_discriminated_union": "true"
+          }
+        },
+        {
+          "name": "malformed_payload",
+          "condition": "JSON parse failure or missing required fields in vendor voice webhook",
+          "error_type": "ParseInboundVoiceResult with kind='malformed'",
+          "error_data": {
+            "returns_discriminated_union": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "req.headers must be lowercased with multi-valued headers comma-separated (caller normalizes)",
+        "req.body must contain vendor-specific voice event JSON payload",
+        "Signature verification headers must be present for vendor"
+      ],
+      "postconditions": [
+        "Returns {kind: 'event', event: InboundVoiceEvent} on successful parse and signature verification",
+        "Returns {kind: 'invalid_signature'} if signature verification fails",
+        "Returns {kind: 'unsupported_event', event: string} if voice event type not in [call_initiated, recording_saved, transcription_saved]",
+        "Returns {kind: 'malformed'} if payload cannot be parsed"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "May read vendor signing keys/secrets for signature verification"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "Vendor signing keys",
+          "description": "Retrieves keys for webhook signature verification"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "answerWithVoicemail",
+      "description": "Composite voicemail operation: answer call + play TTS greeting + start recording + hangup. Avoids caller needing to issue four sequential vendor API calls or handle partial-failure states. Designed for Sprint 3c voicemail flow; live conversation control (Sprint 3f) gets finer-grained surface.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AnswerWithVoicemailArgs",
+          "required": true,
+          "default": "",
+          "description": "Arguments including callControlId from call_initiated event, plain-text greeting for TTS, and optional maxLengthSeconds (default 120).",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "invalid_call_control_id",
+          "condition": "callControlId does not reference an active call",
+          "error_type": "VendorApiError",
+          "error_data": {}
+        },
+        {
+          "name": "call_already_terminated",
+          "condition": "Call was hung up by customer before answer operation completes",
+          "error_type": "VendorApiError",
+          "error_data": {}
+        },
+        {
+          "name": "vendor_api_failure",
+          "condition": "Vendor API rejects control command (rate limit, account issue)",
+          "error_type": "VendorApiError",
+          "error_data": {}
+        },
+        {
+          "name": "network_failure",
+          "condition": "Network connectivity issues reaching vendor call control API",
+          "error_type": "NetworkError",
+          "error_data": {}
+        },
+        {
+          "name": "partial_failure",
+          "condition": "One of the composite steps fails (e.g., answer succeeds but recording start fails)",
+          "error_type": "VendorApiError",
+          "error_data": {
+            "note": "Implementations should attempt cleanup (hangup) on partial failure"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.callControlId must be valid control handle from a call_initiated event",
+        "args.greeting must not be empty (typically 'Hi, this is {operator_name}, please leave a message.')",
+        "Call must still be active (not already hung up or failed)"
+      ],
+      "postconditions": [
+        "Call is answered",
+        "TTS greeting is played to caller",
+        "Recording is started with maxLengthSeconds limit",
+        "Call is hung up after recording completes or timeout",
+        "recording_saved event will be delivered asynchronously via webhook"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Answers call via vendor call control API",
+        "Plays TTS greeting via vendor API",
+        "Starts recording via vendor API",
+        "Hangs up call via vendor API",
+        "May create billable events at vendor (TTS, recording, call minutes)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Vendor call control API (Telnyx/Twilio)",
+          "description": "Composite call control: answer + play + record + hangup"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "Active call state",
+          "description": "Transitions call through answered -> playing greeting -> recording -> hung up"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../domain/types"
+  ],
+  "dependency_contracts": {
+    "../../domain/types": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "All phone numbers in E.164 format are caller's responsibility; adapter does not normalize",
+    "Per-tenant sender_number is stored in signet vault under (vendor, 'sender_number') key",
+    "Webhook signature verification is mandatory to prevent processing spoofed traffic",
+    "Headers must be lowercased with multi-valued headers comma-separated before calling parse methods",
+    "maxLengthSeconds defaults to 120 for voicemail recordings",
+    "Vendor externalId round-trips to messages.external_id for delivery-status reconciliation",
+    "Sprint 3a surface: SMS only; Sprint 3c adds voice/voicemail; Sprint 3e defers provisionNumber; Sprint 3f adds live conversation control"
+  ],
+  "requires": [
+    "Implementations must verify vendor webhook signatures before returning parsed events",
+    "Implementations must normalize vendor-specific JSON into consistent domain types",
+    "Implementations must support both Telnyx (primary) and Twilio (fallback) vendors",
+    "answerWithVoicemail must handle partial-failure cleanup (hangup on error)",
+    "Raw vendor payloads must be preserved in 'raw' fields for round-tripping vendor-specific metadata"
+  ],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "signet vault (sender_number lookup)",
+      "vendor signing keys (signature verification)"
+    ],
+    "writes": [],
+    "rationale": "Adapter reads per-tenant sender numbers from vault and vendor keys for webhook verification. Does not write; state mutations happen via vendor APIs (network side effects).",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "vendor_api",
+        "fields": [
+          "sendSms",
+          "answerWithVoicemail"
+        ],
+        "rationale": "Outbound calls to Telnyx/Twilio for SMS dispatch and call control operations"
+      },
+      {
+        "type": "reads_file",
+        "classification": "vault_access",
+        "fields": [
+          "sendSms",
+          "parseInboundSms",
+          "parseInboundVoice"
+        ],
+        "rationale": "Retrieves sender numbers and signing keys from signet vault"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "telephony_vendor_integration",
+      "sms_messaging",
+      "voice_call_control"
+    ],
+    "rationale": "Owns the integration contract between reeve and telephony vendors (Telnyx/Twilio). Authoritative for SMS/voice event normalization and webhook signature verification. Does not own tenant/customer data; reads vault for sender numbers."
+  }
+}

@@ -1,0 +1,386 @@
+{
+  "component_id": "src_jobs_calendar-ingest",
+  "name": "Calendar Ingest Job",
+  "description": "Fetches events from vendor calendars, upserts them into external_calendar_events, and links attendees to customers via email deduplication. Does NOT project events into bookings table (downstream work).",
+  "version": 1,
+  "types": [
+    {
+      "name": "IngestCalendarResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetched",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of events fetched from vendor",
+          "validators": []
+        },
+        {
+          "name": "inserted",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new events inserted",
+          "validators": []
+        },
+        {
+          "name": "updated",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of existing events updated",
+          "validators": []
+        },
+        {
+          "name": "customersLinked",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total customer-event links created",
+          "validators": []
+        },
+        {
+          "name": "customersCreated",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new customers created from attendee emails",
+          "validators": []
+        },
+        {
+          "name": "nextCursor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Pagination cursor for next fetch",
+          "validators": []
+        },
+        {
+          "name": "hasMore",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether more events are available to fetch",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result object returned from calendar ingestion cycle",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestCalendarArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for multi-tenant isolation",
+          "validators": []
+        },
+        {
+          "name": "fetcher",
+          "type_ref": "CalendarFetcher",
+          "required": true,
+          "default": "",
+          "description": "Calendar adapter implementing vendor-specific fetch logic",
+          "validators": []
+        },
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Optional limit on number of events to fetch per cycle",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for calendar ingestion function",
+      "owner_component": ""
+    },
+    {
+      "name": "LinkOutcome",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "linked",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of customers linked to event",
+          "validators": []
+        },
+        {
+          "name": "created",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new customers created during linking",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal result tracking customer linking for a single event",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "ingestCalendar",
+      "description": "Main ingestion flow: fetches calendar events from vendor, upserts into database, links attendees to customers, and records polling state",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IngestCalendarArgs",
+          "required": true,
+          "default": "",
+          "description": "Tenant ID, calendar fetcher adapter, and optional fetch limit",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestCalendarResult>",
+      "error_cases": [
+        {
+          "name": "FetcherError",
+          "condition": "fetcher.fetch() throws (network failure, auth error, rate limit, etc.)",
+          "error_type": "Error",
+          "error_data": {
+            "behavior": "Records polling failure with error message, then re-throws original exception"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Any persistence operation fails (upsertExternalCalendarEvent, findOrCreateCustomerByEmail, linkCustomerToCalendarEvent, recordPollingSuccess)",
+          "error_type": "Error",
+          "error_data": {
+            "behavior": "Exception propagates; polling state may be inconsistent (partial success not rolled back)"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be a valid tenant identifier",
+        "args.fetcher must implement CalendarFetcher interface with .fetch() and .vendor property"
+      ],
+      "postconditions": [
+        "All fetched events are upserted into external_calendar_events table",
+        "All non-organizer attendees are linked to customer records (created if necessary)",
+        "Polling state is updated with nextCursor on success",
+        "Polling failure is recorded if fetcher.fetch() throws",
+        "Returns statistics: fetched, inserted, updated, customersLinked, customersCreated, nextCursor, hasMore"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads polling state from tenant_polling_state table",
+        "Writes/updates records in external_calendar_events table",
+        "Writes records to external_calendar_event_customers link table",
+        "Creates customer records via findOrCreateCustomerByEmail",
+        "Updates tenant_polling_state with success or failure",
+        "Logs debug message on completion"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant_polling_state table",
+          "description": "Fetches previous cursor via getPollingState"
+        },
+        {
+          "kind": "network_call",
+          "target": "vendor calendar API",
+          "description": "Calls fetcher.fetch() to retrieve events from external vendor"
+        },
+        {
+          "kind": "writes_file",
+          "target": "external_calendar_events table",
+          "description": "Upserts event records via upsertExternalCalendarEvent"
+        },
+        {
+          "kind": "writes_file",
+          "target": "customers table",
+          "description": "Creates customer records via findOrCreateCustomerByEmail"
+        },
+        {
+          "kind": "writes_file",
+          "target": "external_calendar_event_customers table",
+          "description": "Links customers to events via linkCustomerToCalendarEvent"
+        },
+        {
+          "kind": "writes_file",
+          "target": "tenant_polling_state table",
+          "description": "Records success/failure state via recordPollingSuccess or recordPollingFailure"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.debug",
+          "description": "Logs ingestion cycle completion metrics"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "linkAttendeesToCustomers",
+      "description": "Internal helper: for each non-organizer attendee email, finds or creates customer record and links to event. Skips organizer to avoid self-link.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "eventDbId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Database ID of external_calendar_events record",
+          "validators": []
+        },
+        {
+          "name": "event",
+          "type_ref": "CalendarEvent",
+          "required": true,
+          "default": "",
+          "description": "Calendar event with attendeeEmails and organizerEmail",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<LinkOutcome>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "findOrCreateCustomerByEmail or linkCustomerToCalendarEvent fails",
+          "error_type": "Error",
+          "error_data": {
+            "behavior": "Exception propagates; partial links may exist (not transactional across attendees)"
+          }
+        }
+      ],
+      "preconditions": [
+        "eventDbId must be a valid database identifier for an existing external_calendar_events record",
+        "event.attendeeEmails must be an array (may be empty)"
+      ],
+      "postconditions": [
+        "All attendee emails (excluding organizer) are normalized to lowercase",
+        "Each non-organizer attendee has a customer record (created if not exists)",
+        "Each non-organizer attendee is linked to eventDbId in external_calendar_event_customers",
+        "Returns count of customers linked and count of new customers created"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Creates customer records for unknown attendee emails",
+        "Writes link records to external_calendar_event_customers table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "customers table",
+          "description": "Creates customer records via findOrCreateCustomerByEmail for each attendee"
+        },
+        {
+          "kind": "writes_file",
+          "target": "external_calendar_event_customers table",
+          "description": "Links each customer to the calendar event"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/calendar/inbound-interface",
+    "../domain/types",
+    "../observability/logger",
+    "../persistence/customer-emails",
+    "../persistence/external-calendar-event-customers",
+    "../persistence/external-calendar-events",
+    "../persistence/tenant-polling-state"
+  ],
+  "dependency_contracts": {
+    "../persistence/customer-emails": [
+      "findOrCreateCustomerByEmail"
+    ],
+    "../persistence/external-calendar-event-customers": [
+      "linkCustomerToCalendarEvent"
+    ],
+    "../persistence/external-calendar-events": [
+      "upsertExternalCalendarEvent"
+    ],
+    "../persistence/tenant-polling-state": [
+      "getPollingState",
+      "recordPollingFailure",
+      "recordPollingSuccess"
+    ],
+    "../observability/logger": [
+      "logger.debug"
+    ],
+    "../adapters/calendar/inbound-interface": [
+      "CalendarEvent",
+      "CalendarFetcher"
+    ],
+    "../domain/types": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "CALENDAR_CHANNEL constant is 'calendar' and used for all polling state operations",
+    "Organizer email is never linked as a customer (assumed to be the operator)",
+    "Email normalization is case-insensitive (toLowerCase() applied)",
+    "Polling state is updated atomically: success with cursor, or failure with error message"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenant_polling_state"
+    ],
+    "writes": [
+      "external_calendar_events",
+      "customers",
+      "external_calendar_event_customers",
+      "tenant_polling_state"
+    ],
+    "rationale": "Reads previous polling cursor, writes event data and customer links, updates polling state for incremental sync",
+    "side_effects": [
+      {
+        "type": "network",
+        "classification": "external_api_call",
+        "fields": [
+          "vendor calendar API"
+        ],
+        "rationale": "Fetches calendar events from third-party vendor via CalendarFetcher adapter"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "tenantId",
+          "vendor",
+          "inserted",
+          "updated",
+          "customersLinked",
+          "customersCreated"
+        ],
+        "rationale": "Debug-level metrics logged on successful ingestion cycle completion"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "calendar_ingestion",
+      "customer_email_deduplication"
+    ],
+    "rationale": "Owns the job logic for polling vendor calendars and cross-channel customer identity resolution via email"
+  }
+}

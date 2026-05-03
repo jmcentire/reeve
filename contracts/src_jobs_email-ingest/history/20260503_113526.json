@@ -1,0 +1,486 @@
+{
+  "component_id": "src_jobs_email-ingest",
+  "name": "Email Ingestion Pipeline",
+  "description": "Email ingestion pipeline that fetches inbound emails from a vendor (currently Gmail) and persists them as customer, conversation, and message rows. Provides deduplication safety under concurrent runs. Scoped per tenant with dependency-injected fetcher and token refresh. This module handles the business logic of processing messages, not the mechanics of fetching them.",
+  "version": 1,
+  "types": [
+    {
+      "name": "IngestEmailResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetched",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total number of messages fetched from vendor",
+          "validators": []
+        },
+        {
+          "name": "inserted",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new messages successfully inserted",
+          "validators": []
+        },
+        {
+          "name": "duplicates",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of messages skipped as duplicates",
+          "validators": []
+        },
+        {
+          "name": "customersCreated",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new customer records created",
+          "validators": []
+        },
+        {
+          "name": "conversationsCreated",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new conversation records created",
+          "validators": []
+        },
+        {
+          "name": "nextCursor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Cursor for the next fetch operation",
+          "validators": []
+        },
+        {
+          "name": "hasMore",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether more messages are available from vendor",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of an email ingestion run, containing counts and cursor state",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestEmailArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Identifier for the tenant scope",
+          "validators": []
+        },
+        {
+          "name": "fetcher",
+          "type_ref": "InboundEmailFetcher",
+          "required": true,
+          "default": "",
+          "description": "Dependency-injected email fetcher implementation",
+          "validators": []
+        },
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Optional limit on number of messages to fetch",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for the ingestEmail function",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestOneOutcome",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "duplicate",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether the message was a duplicate",
+          "validators": []
+        },
+        {
+          "name": "customerCreated",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether a new customer record was created",
+          "validators": []
+        },
+        {
+          "name": "conversationCreated",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether a new conversation record was created",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of ingesting a single email message",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "ingestEmail",
+      "description": "Main entry point for email ingestion. Fetches emails from vendor via injected fetcher, processes each message (creating customers/conversations/messages as needed), handles deduplication, and records polling state. Returns detailed statistics about the ingestion run.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IngestEmailArgs",
+          "required": true,
+          "default": "",
+          "description": "Configuration containing tenantId, fetcher, and optional limit",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestEmailResult>",
+      "error_cases": [
+        {
+          "name": "FetchError",
+          "condition": "When fetcher.fetch() throws an error",
+          "error_type": "Error",
+          "error_data": {
+            "behavior": "Records polling failure and re-throws the error"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "args.fetcher must implement InboundEmailFetcher interface with vendor and fetch method"
+      ],
+      "postconditions": [
+        "Polling state is updated on both success (recordPollingSuccess) and failure (recordPollingFailure)",
+        "All fetched messages are processed sequentially",
+        "fetched count equals result.messages.length",
+        "inserted + duplicates equals fetched count",
+        "Returns cursor and hasMore flag from vendor response"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads polling state from database via getPollingState",
+        "Writes polling failure record on fetch error via recordPollingFailure",
+        "Writes polling success record after processing via recordPollingSuccess",
+        "May create customer records via findOrCreateCustomerByEmail",
+        "May create conversation records via createConversation",
+        "May insert message records via insertInboundEmail",
+        "Logs debug messages for duplicate emails via logger.debug"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "database:tenant_polling_state",
+          "description": "Reads previous cursor state"
+        },
+        {
+          "kind": "writes_file",
+          "target": "database:tenant_polling_state",
+          "description": "Updates polling state on success or failure"
+        },
+        {
+          "kind": "writes_file",
+          "target": "database:customers",
+          "description": "Creates customer records as needed"
+        },
+        {
+          "kind": "writes_file",
+          "target": "database:conversations",
+          "description": "Creates conversation records as needed"
+        },
+        {
+          "kind": "writes_file",
+          "target": "database:messages",
+          "description": "Inserts inbound email messages"
+        },
+        {
+          "kind": "network_call",
+          "target": "fetcher.fetch",
+          "description": "Calls vendor API to fetch emails"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Debug logs for duplicates"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "ingestOne",
+      "description": "Processes a single inbound email message. Finds or creates customer by from-address, finds or creates conversation by external thread ID, and inserts the message. Relies on unique database index for deduplication. Returns outcome indicating whether records were created or duplicated.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant scope identifier",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email vendor identifier (e.g., 'gmail')",
+          "validators": []
+        },
+        {
+          "name": "msg",
+          "type_ref": "InboundEmailMessage",
+          "required": true,
+          "default": "",
+          "description": "Email message to ingest",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestOneOutcome>",
+      "error_cases": [],
+      "preconditions": [
+        "tenantId must be valid",
+        "vendor must be non-empty string",
+        "msg.from must be parseable RFC5322 address",
+        "msg.fromAddress must be valid email",
+        "msg.externalThreadId must be non-empty",
+        "msg.externalId must be unique per vendor"
+      ],
+      "postconditions": [
+        "Customer record exists for msg.fromAddress after execution",
+        "Conversation record exists for (vendor, externalThreadId) after execution",
+        "If duplicate=false, message was inserted",
+        "If duplicate=true, message was not inserted but customer/conversation may have been created",
+        "Customer and conversation creation flags reflect actual creation, not find"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Parses display name from msg.from via parseDisplayName",
+        "May create customer via findOrCreateCustomerByEmail",
+        "May create conversation via findOrCreateConversationByThread",
+        "Attempts to insert message via insertInboundEmail",
+        "Logs debug message if duplicate detected"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "database:customers",
+          "description": "Find or create customer by email"
+        },
+        {
+          "kind": "writes_file",
+          "target": "database:conversations",
+          "description": "Find or create conversation by thread"
+        },
+        {
+          "kind": "writes_file",
+          "target": "database:messages",
+          "description": "Insert inbound email if not duplicate"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.debug",
+          "description": "Logs duplicate detection"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findOrCreateConversationByThread",
+      "description": "Finds an existing conversation by (vendor, externalThreadId) or creates a new one linked to the customer. Returns the conversation and a flag indicating whether it was newly created.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant scope identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "Customer['id']",
+          "required": true,
+          "default": "",
+          "description": "ID of the customer owning the conversation",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email vendor identifier",
+          "validators": []
+        },
+        {
+          "name": "externalThreadId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor's thread/conversation identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<{conversation: Conversation, conversationCreated: boolean}>",
+      "error_cases": [],
+      "preconditions": [
+        "tenantId must be valid",
+        "customerId must reference existing customer",
+        "vendor must be non-empty",
+        "externalThreadId must be non-empty"
+      ],
+      "postconditions": [
+        "Returns existing conversation if found",
+        "Returns newly created conversation if not found",
+        "conversationCreated is true only when new conversation was created",
+        "Returned conversation belongs to specified tenant and customer"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Queries database via findConversationByExternalThread",
+        "May create conversation via createConversation"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "database:conversations",
+          "description": "Lookup by external thread ID"
+        },
+        {
+          "kind": "writes_file",
+          "target": "database:conversations",
+          "description": "Create conversation if not found"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseDisplayName",
+      "description": "Extracts display name from RFC5322-formatted email address string. Returns null if no display name is present. Handles quoted and unquoted display names.",
+      "inputs": [
+        {
+          "name": "rfc5322",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "RFC5322-formatted email address (e.g., 'Bob Customer <bob@example.com>')",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns trimmed display name if match found",
+        "Returns null if no display name pattern matches",
+        "Handles both quoted and unquoted display names",
+        "Removes surrounding quotes if present"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/email/inbound-interface.js",
+    "../domain/types.js",
+    "../observability/logger.js",
+    "../persistence/conversations.js",
+    "../persistence/customer-emails.js",
+    "../persistence/messages.js",
+    "../persistence/tenant-polling-state.js"
+  ],
+  "dependency_contracts": {
+    "../persistence/tenant-polling-state.js": [
+      "getPollingState",
+      "recordPollingFailure",
+      "recordPollingSuccess"
+    ],
+    "../persistence/customer-emails.js": [
+      "findOrCreateCustomerByEmail"
+    ],
+    "../persistence/conversations.js": [
+      "findConversationByExternalThread",
+      "createConversation"
+    ],
+    "../persistence/messages.js": [
+      "insertInboundEmail"
+    ],
+    "../observability/logger.js": [
+      "logger"
+    ],
+    "../adapters/email/inbound-interface.js": [
+      "InboundEmailFetcher",
+      "InboundEmailMessage"
+    ],
+    "../domain/types.js": [
+      "Customer",
+      "TenantId",
+      "Conversation"
+    ]
+  },
+  "invariants": [
+    "VENDOR_TO_CHANNEL constant is always 'gmail_inbound'",
+    "fetched count always equals inserted + duplicates",
+    "Customer and conversation find-or-create operations are idempotent",
+    "Message deduplication relies on unique database index on (externalId, externalVendor)",
+    "Polling state is always updated after fetch attempt (success or failure)",
+    "Messages are processed sequentially in the order returned by fetcher"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "database:tenant_polling_state",
+      "database:customers",
+      "database:conversations"
+    ],
+    "writes": [
+      "database:tenant_polling_state",
+      "database:customers",
+      "database:conversations",
+      "database:messages"
+    ],
+    "rationale": "Reads previous polling state and existing customer/conversation records; writes new polling state, customers, conversations, and messages",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "email-ingestion",
+      "polling-state-management"
+    ],
+    "rationale": "Owns the business logic for ingesting inbound emails and tracking vendor polling state per tenant"
+  }
+}

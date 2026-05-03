@@ -1,0 +1,431 @@
+{
+  "component_id": "src_hypervisor_decision",
+  "name": "Hypervisor Decision Engine",
+  "description": "Pure decision function for action proposals in the autonomous hypervisor. Routes actions to ship/queue/reject based on phase, review class, confidence threshold, Signet capability preflight, and tenant policies. Phase 1 (drafting) queues all; Phase 2 (shadow) ships all; Phase 3 (autonomous) applies review-class and confidence rules. Restricted actions never auto-ship; failed Signet preflight always rejects.",
+  "version": 1,
+  "types": [
+    {
+      "name": "Phase",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "1",
+        "2",
+        "3"
+      ],
+      "description": "Deployment phase: 1=drafting (queue all), 2=shadow (ship all), 3=autonomous (rule-based)",
+      "owner_component": ""
+    },
+    {
+      "name": "Decision",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "ShipDecision",
+        "QueueDecision",
+        "RejectDecision"
+      ],
+      "description": "Result of decision function: ship, queue for review, or reject",
+      "owner_component": ""
+    },
+    {
+      "name": "ShipDecision",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Always 'ship'",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Explanation for shipping",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Action approved to execute immediately",
+      "owner_component": ""
+    },
+    {
+      "name": "QueueDecision",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Always 'queue'",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Explanation for queueing",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Action queued for human review",
+      "owner_component": ""
+    },
+    {
+      "name": "RejectDecision",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Always 'reject'",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Explanation for rejection",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Action rejected (policy or capability denial)",
+      "owner_component": ""
+    },
+    {
+      "name": "SignetPreflight",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "allowed",
+          "type_ref": "bool",
+          "required": true,
+          "default": "",
+          "description": "Whether action has required capabilities",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "str",
+          "required": false,
+          "default": "",
+          "description": "Denial reason if not allowed",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of Signet capability preflight check",
+      "owner_component": ""
+    },
+    {
+      "name": "DecisionInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "actionType",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Type identifier for the action",
+          "validators": []
+        },
+        {
+          "name": "reviewClass",
+          "type_ref": "ReviewClass",
+          "required": true,
+          "default": "",
+          "description": "Classification: routine, standard, sensitive, or restricted",
+          "validators": []
+        },
+        {
+          "name": "confidence",
+          "type_ref": "float",
+          "required": true,
+          "default": "",
+          "description": "Confidence score in range [0, 1]",
+          "validators": []
+        },
+        {
+          "name": "phase",
+          "type_ref": "Phase",
+          "required": true,
+          "default": "",
+          "description": "Current deployment phase",
+          "validators": []
+        },
+        {
+          "name": "signetPreflight",
+          "type_ref": "SignetPreflight",
+          "required": true,
+          "default": "",
+          "description": "Capability preflight result",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input to pure decide function",
+      "owner_component": ""
+    },
+    {
+      "name": "DecideWithPoliciesInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "actionType",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Type identifier for the action",
+          "validators": []
+        },
+        {
+          "name": "reviewClass",
+          "type_ref": "ReviewClass",
+          "required": true,
+          "default": "",
+          "description": "Classification: routine, standard, sensitive, or restricted",
+          "validators": []
+        },
+        {
+          "name": "confidence",
+          "type_ref": "float",
+          "required": true,
+          "default": "",
+          "description": "Confidence score in range [0, 1]",
+          "validators": []
+        },
+        {
+          "name": "phase",
+          "type_ref": "Phase",
+          "required": true,
+          "default": "",
+          "description": "Current deployment phase",
+          "validators": []
+        },
+        {
+          "name": "signetPreflight",
+          "type_ref": "SignetPreflight",
+          "required": true,
+          "default": "",
+          "description": "Capability preflight result",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for policy lookup",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "dict",
+          "required": true,
+          "default": "",
+          "description": "Action payload for policy evaluation",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Extended input for I/O-aware decision function including tenant context",
+      "owner_component": ""
+    },
+    {
+      "name": "DecideWithPoliciesResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "decision",
+          "type_ref": "Decision",
+          "required": true,
+          "default": "",
+          "description": "Final routing decision",
+          "validators": []
+        },
+        {
+          "name": "policyViolations",
+          "type_ref": "list[PolicyViolation]",
+          "required": true,
+          "default": "",
+          "description": "List of tenant policies violated (empty if none)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of I/O-aware decision including policy violations",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "decide",
+      "description": "Pure decision function. Routes action proposal to ship/queue/reject based on phase, review class, confidence, and Signet preflight. No I/O, no side effects.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "DecisionInput",
+          "required": true,
+          "default": "",
+          "description": "Action proposal with phase, class, confidence, and preflight",
+          "validators": []
+        }
+      ],
+      "output_type": "Decision",
+      "error_cases": [],
+      "preconditions": [
+        "input.confidence is in range [0, 1]",
+        "input.phase is 1, 2, or 3",
+        "input.reviewClass is one of: routine, standard, sensitive, restricted"
+      ],
+      "postconditions": [
+        "Returns reject if signetPreflight.allowed is False",
+        "Returns queue if reviewClass is 'restricted' (regardless of phase)",
+        "Returns queue if phase is 1 (regardless of class or confidence)",
+        "Returns ship if phase is 2 (regardless of class or confidence)",
+        "In phase 3: returns queue if reviewClass is 'sensitive'",
+        "In phase 3: returns ship if reviewClass is 'routine'",
+        "In phase 3 with reviewClass 'standard': returns ship if confidence meets threshold, else queue",
+        "Always returns a Decision with kind and reason fields populated"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "decideWithPolicies",
+      "description": "I/O-aware wrapper around decide. Fetches active tenant policies, rejects if any vote against the action, otherwise delegates to pure decide function.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "DecideWithPoliciesInput",
+          "required": true,
+          "default": "",
+          "description": "Action proposal with tenant context and payload for policy evaluation",
+          "validators": []
+        }
+      ],
+      "output_type": "DecideWithPoliciesResult",
+      "error_cases": [
+        {
+          "name": "policy_check_failure",
+          "condition": "checkPolicies throws exception during policy evaluation",
+          "error_type": "Exception",
+          "error_data": {
+            "source": "checkPolicies"
+          }
+        }
+      ],
+      "preconditions": [
+        "input.confidence is in range [0, 1]",
+        "input.phase is 1, 2, or 3",
+        "input.reviewClass is one of: routine, standard, sensitive, restricted",
+        "input.tenantId is a valid TenantId"
+      ],
+      "postconditions": [
+        "Returns reject decision if any policy violations found, with policyViolations list populated",
+        "If no policy violations, returns result of decide(input) with empty policyViolations list",
+        "policyViolations always contains zero or more PolicyViolation objects",
+        "Reject reason format is 'policy denied — {policyKey}: {reason}; ...' when policies violated"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls checkPolicies to fetch and evaluate tenant policies for this action"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "checkPolicies",
+          "description": "Fetches active tenant policies from policy engine"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./confidence",
+    "./policies",
+    "./review-classes"
+  ],
+  "dependency_contracts": {
+    "./confidence": [
+      "meetsConfidenceThreshold"
+    ],
+    "./policies": [
+      "PolicyViolation",
+      "checkPolicies"
+    ],
+    "./review-classes": [
+      "ReviewClass"
+    ],
+    "../domain/types": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "Signet preflight denial always short-circuits to reject, regardless of phase or class",
+    "Restricted review class never ships in any phase",
+    "Phase 1 always queues all actions",
+    "Phase 2 always ships all non-restricted actions that pass Signet preflight",
+    "Phase 3 sensitive class always queues",
+    "Phase 3 routine class always ships (if Signet allowed)",
+    "Phase 3 standard class ships only if confidence meets threshold",
+    "Policy violations always cause reject decision",
+    "decide function is pure (no I/O, no external state mutation)",
+    "decideWithPolicies checks policies before calling decide"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "This module performs decision logic only. It does not directly read or write persistent data tiers. Policy checks are delegated to ./policies module.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "action_routing",
+      "hypervisor_decision_logic"
+    ],
+    "rationale": "Owns the core decision logic for routing action proposals through ship/queue/reject paths based on phase, review class, confidence, and capability gates."
+  }
+}

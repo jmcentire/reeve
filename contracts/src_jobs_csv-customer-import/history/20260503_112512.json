@@ -1,0 +1,442 @@
+{
+  "component_id": "src_jobs_csv-customer-import",
+  "name": "CSV Customer Import Job",
+  "description": "Imports customer records from CSV files (Squarespace exports, Excel files, Google Sheets downloads). Parses CSV content, applies field mappings, deduplicates by email, records provenance in imported_external_records ledger, and returns per-row statistics. Idempotent when re-run with the same importLabel; treats different labels as distinct sources.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ImportCsvCustomersArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant context for the import",
+          "validators": []
+        },
+        {
+          "name": "csvContent",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Raw CSV file content to import",
+          "validators": []
+        },
+        {
+          "name": "mapping",
+          "type_ref": "CsvCustomerMapping",
+          "required": true,
+          "default": "",
+          "description": "Column-to-field mapping configuration",
+          "validators": []
+        },
+        {
+          "name": "importLabel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Namespacing label for synthetic external_ids. Same label on re-run = idempotent; new label = fresh ingest. Must be non-empty after trimming.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for the CSV customer import job",
+      "owner_component": ""
+    },
+    {
+      "name": "ImportCsvCustomersResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetched",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total number of customer rows successfully parsed from CSV",
+          "validators": []
+        },
+        {
+          "name": "created",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new customer records created",
+          "validators": []
+        },
+        {
+          "name": "linked",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of existing customers linked (email matched)",
+          "validators": []
+        },
+        {
+          "name": "skippedAlreadyImported",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of rows skipped due to idempotency (already imported)",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "Array<ErrorDetail>",
+          "required": true,
+          "default": "",
+          "description": "Per-row errors encountered during import",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result statistics from CSV customer import",
+      "owner_component": ""
+    },
+    {
+      "name": "ErrorDetail",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "lineNumber",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "CSV line number where error occurred",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message describing the failure",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Details of a single import error",
+      "owner_component": ""
+    },
+    {
+      "name": "ParsedCustomerForIngest",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "External identifier (from CSV or synthetic based on importLabel)",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Customer email address (used for deduplication)",
+          "validators": []
+        },
+        {
+          "name": "displayName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer display name (optional)",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer notes (optional)",
+          "validators": []
+        },
+        {
+          "name": "lineNumber",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Source CSV line number for error reporting",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, string>",
+          "required": true,
+          "default": "",
+          "description": "Raw CSV row data as key-value pairs",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal representation of a parsed CSV customer row ready for ingestion",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestOutcome",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "created",
+        "linked",
+        "skipped_already_imported"
+      ],
+      "inner_types": [],
+      "description": "Result of ingesting a single customer row",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier (imported from domain types)",
+      "owner_component": ""
+    },
+    {
+      "name": "CsvCustomerMapping",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "CSV column mapping configuration (imported from csv adapter)",
+      "owner_component": ""
+    },
+    {
+      "name": "Customer",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Internal customer identifier",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer domain entity (imported from domain types)",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "importCsvCustomers",
+      "description": "Imports customer records from CSV content. Parses CSV, applies field mapping, deduplicates by email, records provenance, and returns statistics. Idempotent when re-run with same importLabel.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ImportCsvCustomersArgs",
+          "required": true,
+          "default": "",
+          "description": "Import configuration including tenantId, csvContent, mapping, and importLabel",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ImportCsvCustomersResult>",
+      "error_cases": [
+        {
+          "name": "empty_import_label",
+          "condition": "importLabel is empty or whitespace-only after trimming",
+          "error_type": "Error",
+          "error_data": {
+            "message": "importCsvCustomers: importLabel is required and must be non-empty"
+          }
+        },
+        {
+          "name": "csv_parse_failure",
+          "condition": "parseCsv throws an exception parsing csvContent",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "mapping_application_failure",
+          "condition": "applyCustomerMapping throws an exception",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.importLabel must be non-empty after trimming whitespace"
+      ],
+      "postconditions": [
+        "Returns result with fetched = number of successfully parsed customer rows",
+        "Returns result with created + linked + skippedAlreadyImported <= fetched",
+        "Each error in result.errors corresponds to a failed row with lineNumber and error message",
+        "All successfully ingested rows have provenance recorded in imported_external_records"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Parses CSV content via parseCsv",
+        "Applies customer mapping via applyCustomerMapping",
+        "Creates or links customer records via findOrCreateCustomerByEmail",
+        "Records import provenance via recordImport",
+        "Logs warnings for per-row failures via logger.warn"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "customer records (via findOrCreateCustomerByEmail)",
+          "description": "Creates new customer records or links to existing ones by email"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "imported_external_records ledger (via recordImport)",
+          "description": "Records provenance for each imported row"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Logs per-row import failures with tenantId, lineNumber, and error details"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "ingestOne",
+      "description": "Ingests a single parsed customer row. Checks for existing import (idempotency), finds or creates customer by email, records import provenance, and returns outcome (created/linked/skipped).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the import",
+          "validators": []
+        },
+        {
+          "name": "parsed",
+          "type_ref": "ParsedCustomerForIngest",
+          "required": true,
+          "default": "",
+          "description": "Parsed customer data from CSV row",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestOutcome>",
+      "error_cases": [
+        {
+          "name": "find_imported_record_failure",
+          "condition": "findImportedRecord throws an exception",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "find_or_create_customer_failure",
+          "condition": "findOrCreateCustomerByEmail throws an exception",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "record_import_failure",
+          "condition": "recordImport throws an exception",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "parsed.externalId must be valid for lookup in imported_external_records",
+        "parsed.email must be a valid email string"
+      ],
+      "postconditions": [
+        "Returns 'skipped_already_imported' if (tenantId, source='csv', externalType='customer', externalId) exists in imported_external_records",
+        "Returns 'created' if new customer was created via findOrCreateCustomerByEmail",
+        "Returns 'linked' if existing customer was found via findOrCreateCustomerByEmail",
+        "Import record is created in imported_external_records with source='csv', externalType='customer', internalType='customer', and raw data including _line field"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Queries imported_external_records via findImportedRecord",
+        "Creates or finds customer via findOrCreateCustomerByEmail (displayName/notes only applied at create time)",
+        "Records import in imported_external_records via recordImport"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "customer records",
+          "description": "May create new customer record if email not found"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "imported_external_records",
+          "description": "Always records import provenance with source='csv', externalType='customer', and raw row data"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/imports/csv",
+    "../domain/types",
+    "../observability/logger",
+    "../persistence/customer-emails",
+    "../persistence/imported-records"
+  ],
+  "dependency_contracts": {
+    "../adapters/imports/csv": [
+      "parseCsv(csvContent: string): parsed CSV representation",
+      "applyCustomerMapping(parsed, mapping, importLabel): { customers: ParsedCustomerForIngest[], errors: MappingError[] }"
+    ],
+    "../domain/types": [
+      "TenantId type",
+      "Customer type with id field"
+    ],
+    "../observability/logger": [
+      "logger.warn(context, message): void - logs warnings with structured context"
+    ],
+    "../persistence/customer-emails": [
+      "findOrCreateCustomerByEmail(tenantId, email, displayName?, notes?): Promise<{ customer: Customer, created: boolean }>"
+    ],
+    "../persistence/imported-records": [
+      "findImportedRecord(tenantId, source, externalType, externalId): Promise<ImportedRecord | null>",
+      "recordImport(tenantId, importData): Promise<void>"
+    ]
+  },
+  "invariants": [
+    "Import provenance always uses source='csv', externalType='customer', internalType='customer'",
+    "Email-based deduplication: multiple CSV rows with same email collapse to one customer record",
+    "First-seen-wins policy: displayName and notes from later imports are discarded for existing customers",
+    "Idempotency keyed on (tenantId, source='csv', externalType='customer', externalId)",
+    "Different importLabel values are treated as distinct import sources",
+    "Raw CSV data is preserved in imported_external_records with _line metadata"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "imported_external_records (for idempotency checks)",
+      "customer records (for email-based deduplication)"
+    ],
+    "writes": [
+      "customer records (creates new customers)",
+      "imported_external_records (records import provenance)"
+    ],
+    "rationale": "Reads existing import records to ensure idempotency. Reads customer records to deduplicate by email. Writes new customer records and import provenance records.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

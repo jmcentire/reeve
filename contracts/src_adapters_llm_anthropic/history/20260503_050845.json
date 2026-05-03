@@ -1,0 +1,388 @@
+{
+  "component_id": "src_adapters_llm_anthropic",
+  "name": "Anthropic LLM Transport Adapter",
+  "description": "Anthropic SDK transport adapter for the agent runtime. Implements AgentTransport interface to route agent requests to Anthropic's Claude API. Lives in adapters/ per module-boundary rule: vendor SDKs do not live in agents/. Handles message creation, tool use extraction, and token usage tracking.",
+  "version": 1,
+  "types": [
+    {
+      "name": "AnthropicTransportConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "apiKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Anthropic API key for authentication",
+          "validators": []
+        },
+        {
+          "name": "defaultModel",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Default Claude model to use (falls back to claude-sonnet-4-6)",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "function",
+          "required": false,
+          "default": "",
+          "description": "Override fetch implementation for tests that want HTTP-level interception",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for AnthropicTransport adapter",
+      "owner_component": ""
+    },
+    {
+      "name": "AnthropicTransport",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "client",
+          "type_ref": "Anthropic",
+          "required": true,
+          "default": "",
+          "description": "Anthropic SDK client instance",
+          "validators": []
+        },
+        {
+          "name": "defaultModel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Default model string resolved from config or constant",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Transport implementation that routes agent requests to Anthropic Claude API",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentTurnArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "model",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Model override for this turn",
+          "validators": []
+        },
+        {
+          "name": "maxTokens",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Max tokens override for this turn",
+          "validators": []
+        },
+        {
+          "name": "systemPrompt",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "System prompt for the conversation",
+          "validators": []
+        },
+        {
+          "name": "tools",
+          "type_ref": "list",
+          "required": true,
+          "default": "",
+          "description": "Available tools for this turn",
+          "validators": []
+        },
+        {
+          "name": "userText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "User message text",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for agent turn (imported from runtime)",
+      "owner_component": "agents.runtime"
+    },
+    {
+      "name": "AgentTurnResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "toolUses",
+          "type_ref": "list",
+          "required": true,
+          "default": "",
+          "description": "Extracted tool use blocks from response",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Joined text blocks from response, null if no text blocks",
+          "validators": []
+        },
+        {
+          "name": "stopReason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stop reason from API or 'unknown'",
+          "validators": []
+        },
+        {
+          "name": "usage",
+          "type_ref": "UsageStats",
+          "required": true,
+          "default": "",
+          "description": "Token usage statistics",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result from agent turn (imported from runtime)",
+      "owner_component": "agents.runtime"
+    },
+    {
+      "name": "AgentToolUse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "toolName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the tool to invoke",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Input parameters for the tool",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Represents a tool invocation from the model",
+      "owner_component": "agents.runtime"
+    },
+    {
+      "name": "UsageStats",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "inputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Input tokens consumed",
+          "validators": []
+        },
+        {
+          "name": "outputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Output tokens generated",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Token usage statistics",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "constructor",
+      "description": "Initializes AnthropicTransport with API credentials and optional configuration. Creates Anthropic SDK client with provided apiKey and optional fetch override. Sets default model from config or falls back to DEFAULT_MODEL constant.",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "AnthropicTransportConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration object containing apiKey, optional defaultModel, and optional fetchImpl",
+          "validators": []
+        }
+      ],
+      "output_type": "AnthropicTransport",
+      "error_cases": [
+        {
+          "name": "InvalidApiKey",
+          "condition": "Anthropic SDK constructor throws if apiKey is invalid format",
+          "error_type": "AnthropicError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "config.apiKey must be a non-empty string"
+      ],
+      "postconditions": [
+        "this.client is initialized with Anthropic SDK instance",
+        "this.defaultModel is set to config.defaultModel ?? 'claude-sonnet-4-6'",
+        "If config.fetchImpl is provided, it is passed to Anthropic client constructor"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Creates new Anthropic SDK client instance"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this.client",
+          "description": "Initializes Anthropic SDK client"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "this.defaultModel",
+          "description": "Sets default model string"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "run",
+      "description": "Executes a single agent turn by calling Anthropic messages.create API. Transforms AgentTurnArgs to Anthropic API format, sends request, parses response content blocks (tool_use and text), and returns structured AgentTurnResult with tool uses, text, stop reason, and token usage.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AgentTurnArgs",
+          "required": true,
+          "default": "",
+          "description": "Agent turn arguments including model, maxTokens, systemPrompt, tools, and userText",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<AgentTurnResult>",
+      "error_cases": [
+        {
+          "name": "AnthropicAPIError",
+          "condition": "Anthropic API returns error (auth failure, rate limit, invalid request, etc.)",
+          "error_type": "AnthropicError",
+          "error_data": {
+            "status": "HTTP status code",
+            "message": "API error message"
+          }
+        },
+        {
+          "name": "NetworkError",
+          "condition": "Network request fails (timeout, connection error)",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "ParseError",
+          "condition": "Response content blocks have unexpected structure (missing fields)",
+          "error_type": "TypeError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.userText must be provided",
+        "args.tools must be an array",
+        "Each tool in args.tools must have name, description, and inputSchema"
+      ],
+      "postconditions": [
+        "Returns AgentTurnResult with toolUses array (may be empty)",
+        "Returns text as joined string if text blocks exist, null otherwise",
+        "Returns stopReason as response.stop_reason or 'unknown'",
+        "Returns usage with inputTokens and outputTokens from API response"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP request to Anthropic API via client.messages.create"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Anthropic API (messages.create)",
+          "description": "Sends message creation request to Claude API"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(n) where n is number of content blocks in response"
+      }
+    }
+  ],
+  "dependencies": [
+    "@anthropic-ai/sdk",
+    "../../agents/runtime.js"
+  ],
+  "dependency_contracts": {
+    "@anthropic-ai/sdk": [
+      "Anthropic.messages.create",
+      "Anthropic.Tool.InputSchema"
+    ],
+    "../../agents/runtime.js": [
+      "AgentToolUse",
+      "AgentTransport",
+      "AgentTurnArgs",
+      "AgentTurnResult"
+    ]
+  },
+  "invariants": [
+    "DEFAULT_MODEL = 'claude-sonnet-4-6'",
+    "DEFAULT_MAX_TOKENS = 1024",
+    "this.client is immutable after construction",
+    "this.defaultModel is immutable after construction",
+    "All API requests create exactly one message with role='user'",
+    "Text blocks are always joined with empty string separator",
+    "Empty textParts array results in null text, not empty string"
+  ],
+  "requires": [
+    "AgentTransport interface from agents/runtime"
+  ],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "This module makes network calls to external Anthropic API but does not directly read/write any data tiers or storage",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "apiKey",
+          "model",
+          "systemPrompt",
+          "tools",
+          "userText",
+          "maxTokens"
+        ],
+        "rationale": "Sends requests to Anthropic Claude API with sensitive API key and user content"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": "Adapter module owns no data domains; it is a transport layer for external LLM API calls"
+  }
+}

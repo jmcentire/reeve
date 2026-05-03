@@ -1,0 +1,118 @@
+{
+  "component_id": "src_hypervisor_confidence",
+  "name": "Confidence Threshold Decision Logic",
+  "description": "Defines confidence thresholds per review class and provides decision logic for the hypervisor's Phase 3 auto-ship vs. queue determination. Routine actions ship unconditionally (threshold 0), standard actions require 0.75 confidence, and sensitive/restricted use an unreachable threshold (1.01) to force queueing.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ReviewClass",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "routine",
+        "standard",
+        "sensitive",
+        "restricted"
+      ],
+      "inner_types": [],
+      "description": "Review classification categories used by the hypervisor to determine handling requirements",
+      "owner_component": "src_hypervisor_review_classes"
+    },
+    {
+      "name": "number",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Floating-point number, used for confidence scores and thresholds",
+      "owner_component": ""
+    },
+    {
+      "name": "boolean",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Boolean true/false value",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "meetsConfidenceThreshold",
+      "description": "Determines whether a given confidence score meets the minimum threshold for a review class. Returns true if confidence >= threshold, false otherwise. For sensitive and restricted classes, the threshold is 1.01 (unreachable), so this always returns false.",
+      "inputs": [
+        {
+          "name": "reviewClass",
+          "type_ref": "ReviewClass",
+          "required": true,
+          "default": "",
+          "description": "The review classification category (routine, standard, sensitive, or restricted)",
+          "validators": []
+        },
+        {
+          "name": "confidence",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Confidence score, expected to be in range [0, 1]",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [
+        "reviewClass must be a valid ReviewClass value ('routine', 'standard', 'sensitive', or 'restricted')",
+        "confidence is expected to be in range [0, 1] per domain invariant"
+      ],
+      "postconditions": [
+        "Returns true if confidence >= CONFIDENCE_THRESHOLDS[reviewClass]",
+        "Returns false otherwise",
+        "For 'routine', returns true when confidence >= 0 (always true for valid confidence)",
+        "For 'standard', returns true when confidence >= 0.75",
+        "For 'sensitive' and 'restricted', returns false (threshold 1.01 is unreachable)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./review-classes.js"
+  ],
+  "dependency_contracts": {
+    "src_hypervisor_review_classes": [
+      "ReviewClass"
+    ]
+  },
+  "invariants": [
+    "CONFIDENCE_THRESHOLDS is a constant mapping: routine=0, standard=0.75, sensitive=1.01, restricted=1.01",
+    "NEVER_AUTOSHIPS constant is 1.01, designed to be unreachable since valid confidence values are in [0, 1]",
+    "Confidence scores are domain-constrained to [0, 1] range",
+    "Sensitive and restricted review classes never auto-ship (threshold > 1)",
+    "Routine review class always auto-ships (threshold 0)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

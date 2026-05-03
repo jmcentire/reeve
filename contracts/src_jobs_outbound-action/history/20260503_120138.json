@@ -1,0 +1,1344 @@
+{
+  "component_id": "src_jobs_outbound-action",
+  "name": "Outbound Action Shipper",
+  "description": "Bridge between operator decisions (review queue approvals) and external vendor mutations (email sends, SMS, booking changes). Retrieves approved actions from the database, routes them to vendor adapters by action_type via a pluggable handler registry, enforces ship-time policies (TCPA, HIPAA, tenant-specific rules), and records success/failure state. Implements per-action backoff to avoid retry storms when database writes fail.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ShipOutboundArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "emailSender",
+          "type_ref": "TenantEmailSender",
+          "required": true,
+          "default": "",
+          "description": "Required email adapter for sending tenant emails",
+          "validators": []
+        },
+        {
+          "name": "telephony",
+          "type_ref": "Telephony",
+          "required": false,
+          "default": "",
+          "description": "Optional telephony adapter; send_sms_reply actions marked unsupported if absent",
+          "validators": []
+        },
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": false,
+          "default": "200",
+          "description": "Soft cap on actions per cycle; defaults to 200",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for shipOutboundActions: vendor adapters and batch limit",
+      "owner_component": ""
+    },
+    {
+      "name": "ShipOutboundResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "considered",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total actions retrieved from listShippableActions",
+          "validators": []
+        },
+        {
+          "name": "shipped",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Actions successfully dispatched and marked shipped",
+          "validators": []
+        },
+        {
+          "name": "failed",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Actions that threw errors during shipping",
+          "validators": []
+        },
+        {
+          "name": "skippedUnsupported",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Actions with no registered handler or missing telephony adapter",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "ReadonlyArray<{actionId: ActionId; error: string}>",
+          "required": true,
+          "default": "",
+          "description": "Detailed error list for failed actions",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result counters and error details from a shipOutboundActions cycle",
+      "owner_component": ""
+    },
+    {
+      "name": "ShipOneOutcome",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Either 'shipped' (success) or 'unsupported' (no handler or missing adapter)",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "kind === 'shipped' || kind === 'unsupported'",
+              "error_message": ""
+            }
+          ]
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result discriminator for single action shipping attempt",
+      "owner_component": ""
+    },
+    {
+      "name": "ShipOneDeps",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "emailSender",
+          "type_ref": "TenantEmailSender",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "telephony",
+          "type_ref": "Telephony",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Vendor adapter dependencies passed to action handlers",
+      "owner_component": ""
+    },
+    {
+      "name": "ActionHandler",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Function signature for pluggable action handlers: (action, deps) => Promise<ShipOneOutcome>",
+      "owner_component": ""
+    },
+    {
+      "name": "PolicyViolationError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "'PolicyViolationError'",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Formatted as 'policy denied at ship time — <reason>'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Error subclass for ship-time policy violations; logged at info level as expected behavior",
+      "owner_component": ""
+    },
+    {
+      "name": "TcpaConsentError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "'TcpaConsentError'",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Formatted as 'tcpa: <reason>'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Error subclass for TCPA compliance gate violations (revoked or absent SMS consent)",
+      "owner_component": ""
+    },
+    {
+      "name": "HipaaPhiError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "'HipaaPhiError'",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Formatted as 'hipaa: <reason>' with matched keyword list",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Error subclass for HIPAA PHI-keyword violations in outbound messages",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "shipOutboundActions",
+      "description": "Main entry point: fetches approved actions, ships each via registered handlers with backoff retry logic, and returns aggregated results. Runs once per scheduler tick.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ShipOutboundArgs",
+          "required": true,
+          "default": "",
+          "description": "Vendor adapters and optional batch limit",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ShipOutboundResult>",
+      "error_cases": [
+        {
+          "name": "DatabaseReadFailure",
+          "condition": "listShippableActions throws",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        },
+        {
+          "name": "ShipOneFailure",
+          "condition": "shipOne throws (policy violation, vendor error, validation error)",
+          "error_type": "Error",
+          "error_data": {
+            "caught": "true",
+            "increments_failed_counter": "true",
+            "logged": "true"
+          }
+        },
+        {
+          "name": "MarkActionFailedFailure",
+          "condition": "markActionFailed throws (DB write failure)",
+          "error_type": "Error",
+          "error_data": {
+            "caught": "true",
+            "triggers_backoff": "true",
+            "logged_at_error_level": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.emailSender is a valid TenantEmailSender instance",
+        "args.limit >= 1 if provided, else defaults to 200"
+      ],
+      "postconditions": [
+        "Returns result.considered === number of actions retrieved from listShippableActions",
+        "result.shipped + result.failed + result.skippedUnsupported <= result.considered (backoff-skipped actions excluded from all counters)",
+        "Actions in backoff window (retryAfter map) are skipped without incrementing any result counter except internal skippedBackoff log",
+        "Successful actions are marked shipped in database via markActionShipped",
+        "Failed actions are marked failed in database via markActionFailed (unless markActionFailed itself throws, triggering backoff)",
+        "retryAfter map updated with Date.now() + 60000 for actions where markActionFailed threw"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads: listShippableActions database query",
+        "Writes: markActionShipped, markActionFailed database mutations",
+        "Mutates global retryAfter Map (in-memory backoff state)",
+        "Vendor API calls via shipOne handlers (email sends, SMS, booking mutations)",
+        "Logs via logger.info/warn/error"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "retryAfter in-memory Map",
+          "description": ""
+        },
+        {
+          "kind": "writes_file",
+          "target": "retryAfter in-memory Map",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "Database (listShippableActions, markActionShipped, markActionFailed)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "Vendor adapters (emailSender, telephony)",
+          "description": ""
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(n) where n = min(limit, shippable_actions_count)"
+      }
+    },
+    {
+      "name": "registerActionHandler",
+      "description": "Registers a handler function for a given action_type in the global actionHandlers map. Called at module load time for first-party handlers; future plugin SDK will expose this for third-party handlers.",
+      "inputs": [
+        {
+          "name": "actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique action type identifier (e.g. 'send_email_reply', 'book_appointment')",
+          "validators": []
+        },
+        {
+          "name": "handler",
+          "type_ref": "ActionHandler",
+          "required": true,
+          "default": "",
+          "description": "Function matching (action: Action, deps: ShipOneDeps) => Promise<ShipOneOutcome>",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [
+        "actionType is non-empty string",
+        "handler is a valid async function"
+      ],
+      "postconditions": [
+        "actionHandlers.has(actionType) === true",
+        "actionHandlers.get(actionType) === handler"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates global actionHandlers Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "actionHandlers Map",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "__test_clearActionHandlers",
+      "description": "Test utility that clears the actionHandlers registry. Never called in production; exported for tests that need isolated registry state.",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "actionHandlers.size === 0"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Clears global actionHandlers Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "actionHandlers Map",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "hasActionHandler",
+      "description": "Returns whether a handler is registered for the given actionType. Used by role-catalog parity tests to verify every role-declared action has an outbound handler.",
+      "inputs": [
+        {
+          "name": "actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Action type identifier to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true iff actionHandlers.has(actionType)",
+        "No side effects on registry state"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "enforceShipTimePolicies",
+      "description": "Re-checks tenant policies at ship time using the effective payload (payloadFinal ?? payload). Throws PolicyViolationError if any violations found; prevents bypassing policies added after approval.",
+      "inputs": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Action being shipped with tenantId, actionType, payload, and optional payloadFinal",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "PolicyViolationError",
+          "condition": "checkPolicies returns non-empty violations array",
+          "error_type": "PolicyViolationError",
+          "error_data": {
+            "message_format": "policy denied at ship time — <policyKey>: <reason>; ..."
+          }
+        },
+        {
+          "name": "CheckPoliciesFailure",
+          "condition": "checkPolicies throws (database error, malformed policy)",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "action.tenantId is valid TenantId",
+        "action.actionType is non-empty string",
+        "action.payload is object"
+      ],
+      "postconditions": [
+        "If no violations: returns without error",
+        "If violations: throws PolicyViolationError with concatenated violation reasons"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads tenant policies via checkPolicies"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "checkPolicies (reads database and in-memory policy registry)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shipOne",
+      "description": "Ships a single action by enforcing policies then dispatching to the registered handler. Returns ShipOneOutcome discriminator. Logs warning if no handler registered.",
+      "inputs": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Action to ship",
+          "validators": []
+        },
+        {
+          "name": "deps",
+          "type_ref": "ShipOneDeps",
+          "required": true,
+          "default": "",
+          "description": "Vendor adapters (emailSender, optional telephony)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ShipOneOutcome>",
+      "error_cases": [
+        {
+          "name": "PolicyViolationError",
+          "condition": "enforceShipTimePolicies throws PolicyViolationError",
+          "error_type": "PolicyViolationError",
+          "error_data": {
+            "propagates": "true"
+          }
+        },
+        {
+          "name": "HandlerError",
+          "condition": "Registered handler throws (validation, vendor error, TCPA/HIPAA gate)",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "action is valid Action object",
+        "deps.emailSender is valid TenantEmailSender"
+      ],
+      "postconditions": [
+        "If handler registered and succeeds: returns {kind: 'shipped'}",
+        "If no handler registered: logs warning and returns {kind: 'unsupported'}",
+        "If handler throws: propagates exception"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls enforceShipTimePolicies (reads policies)",
+        "Calls registered handler (may send email, SMS, write DB)",
+        "Logs warning if no handler found"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "enforceShipTimePolicies -> checkPolicies",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "Registered action handler (vendor-specific)",
+          "description": ""
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shipSmsReply",
+      "description": "Ships send_sms_reply action: validates payload, enforces TCPA consent gates (when active), enforces HIPAA PHI-keyword gates (when active), sends SMS via telephony adapter, marks action shipped.",
+      "inputs": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Action with payload containing to, body, optional messageClass",
+          "validators": []
+        },
+        {
+          "name": "telephony",
+          "type_ref": "Telephony",
+          "required": true,
+          "default": "",
+          "description": "Telephony adapter for sending SMS",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "MissingRequiredFields",
+          "condition": "payload missing 'to' or 'body'",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "send_sms_reply payload missing required fields (to, body) for action <actionId>"
+          }
+        },
+        {
+          "name": "TcpaConsentError",
+          "condition": "TCPA active and (consent revoked OR marketing message without granted consent)",
+          "error_type": "TcpaConsentError",
+          "error_data": {
+            "message_prefix": "tcpa: "
+          }
+        },
+        {
+          "name": "HipaaPhiError",
+          "condition": "HIPAA active and body contains PHI keywords",
+          "error_type": "HipaaPhiError",
+          "error_data": {
+            "message_prefix": "hipaa: ",
+            "includes_matched_terms": "true"
+          }
+        },
+        {
+          "name": "TelephonyError",
+          "condition": "telephony.sendSms throws (vendor API error)",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        },
+        {
+          "name": "MarkShippedError",
+          "condition": "markActionShipped throws (database error)",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "action.payload or action.payloadFinal contains 'to' (non-empty string)",
+        "action.payload or action.payloadFinal contains 'body' (non-empty string)",
+        "telephony is valid Telephony instance"
+      ],
+      "postconditions": [
+        "If TCPA active and recipient revoked consent: throws TcpaConsentError",
+        "If TCPA active and messageClass=marketing and consent not granted: throws TcpaConsentError",
+        "If HIPAA active and body contains PHI keywords: throws HipaaPhiError",
+        "If all gates pass: telephony.sendSms called and action marked shipped with result.externalId"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads effective payload from action.payloadFinal ?? action.payload",
+        "Reads TCPA component active state via isComponentActive",
+        "Reads phone consent via getPhoneConsent (if TCPA active)",
+        "Reads HIPAA component active state via isComponentActive",
+        "Detects PHI keywords via detectPhiKeywords (if HIPAA active)",
+        "Sends SMS via telephony.sendSms",
+        "Writes action shipped state via markActionShipped"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "isComponentActive (database read)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "getPhoneConsent (database read)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "detectPhiKeywords (in-memory keyword check)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "telephony.sendSms (vendor API call)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "markActionShipped (database write)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shipTenantPolicy",
+      "description": "Ships set_tenant_policy action: validates payload (key, value), applies policy via applyTenantPolicy, marks action shipped with action.id as external_send_id (no external vendor).",
+      "inputs": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Action with payload containing key, value, optional notes",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "MissingKey",
+          "condition": "payload.key missing or non-string",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "set_tenant_policy missing key for action <actionId>"
+          }
+        },
+        {
+          "name": "MissingValue",
+          "condition": "payload.value missing or non-object",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "set_tenant_policy missing value for action <actionId>"
+          }
+        },
+        {
+          "name": "ApplyPolicyError",
+          "condition": "applyTenantPolicy throws (database error, constraint violation)",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        },
+        {
+          "name": "MarkShippedError",
+          "condition": "markActionShipped throws",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "action.payload or action.payloadFinal contains 'key' (non-empty string)",
+        "action.payload or action.payloadFinal contains 'value' (object)"
+      ],
+      "postconditions": [
+        "Policy applied via applyTenantPolicy with setByActionId = action.id",
+        "Action marked shipped with external_send_id = action.id"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads effective payload from action.payloadFinal ?? action.payload",
+        "Writes policy via applyTenantPolicy",
+        "Writes action shipped state via markActionShipped"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "applyTenantPolicy (database write)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "markActionShipped (database write)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shipEmailReply",
+      "description": "Ships send_email_reply action: validates payload (to, subject, body), enforces HIPAA PHI gates (when active) on subject and body, retrieves conversation thread for reply-in-thread, sends email via emailSender, marks action shipped.",
+      "inputs": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Action with payload containing to, subject, body, optional cc",
+          "validators": []
+        },
+        {
+          "name": "sender",
+          "type_ref": "TenantEmailSender",
+          "required": true,
+          "default": "",
+          "description": "Email adapter for sending",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "MissingRequiredFields",
+          "condition": "payload missing 'to', 'subject', or 'body'",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "send_email_reply payload missing required fields (to, subject, body) for action <actionId>"
+          }
+        },
+        {
+          "name": "HipaaPhiError",
+          "condition": "HIPAA active and subject or body contains PHI keywords",
+          "error_type": "HipaaPhiError",
+          "error_data": {
+            "message_prefix": "hipaa: ",
+            "includes_matched_terms": "true"
+          }
+        },
+        {
+          "name": "EmailSenderError",
+          "condition": "sender.send throws (vendor API error)",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        },
+        {
+          "name": "MarkShippedError",
+          "condition": "markActionShipped throws",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "action.payload or action.payloadFinal contains 'to', 'subject', 'body' (all non-empty strings)",
+        "sender is valid TenantEmailSender instance"
+      ],
+      "postconditions": [
+        "If HIPAA active and subject or body contains PHI keywords: throws HipaaPhiError",
+        "If action has conversationId with matching vendor thread: email sent with externalThreadId for reply-in-thread",
+        "Email sent via sender.send and action marked shipped with result.externalId"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads effective payload from action.payloadFinal ?? action.payload",
+        "Reads HIPAA component active state via isComponentActive",
+        "Detects PHI keywords in subject and body via detectPhiKeywords (if HIPAA active)",
+        "Reads conversation thread via getConversationById (if action.conversationId present)",
+        "Sends email via sender.send",
+        "Writes action shipped state via markActionShipped"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "isComponentActive (database read)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "detectPhiKeywords (in-memory keyword check)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "getConversationById (database read)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "sender.send (vendor API call)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "markActionShipped (database write)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readString",
+      "description": "Helper that validates value is non-empty string; returns the string or null. Used for payload field validation.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value to validate",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns value if typeof value === 'string' && value.length > 0",
+        "Returns null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shipBookAppointment",
+      "description": "Ships book_appointment action: validates payload (customerId, resourceId, startsAt, endsAt, optional supplies/notes), validates time ordering, creates booking via createBooking, marks action shipped with booking.id.",
+      "inputs": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Action with payload containing customerId, resourceId, startsAt, endsAt, optional supplies/notes",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "MissingRequiredFields",
+          "condition": "payload missing customerId, resourceId, startsAt, or endsAt",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "book_appointment payload missing required fields (customerId, resourceId, startsAt, endsAt) for action <actionId>"
+          }
+        },
+        {
+          "name": "InvalidTimeOrdering",
+          "condition": "endsAt <= startsAt",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "book_appointment endsAt must be after startsAt for action <actionId>"
+          }
+        },
+        {
+          "name": "CreateBookingError",
+          "condition": "createBooking throws (database constraint violation, missing customer/resource)",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        },
+        {
+          "name": "MarkShippedError",
+          "condition": "markActionShipped throws",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "action.payload or action.payloadFinal contains customerId, resourceId, startsAt, endsAt (all non-empty strings)",
+        "startsAt and endsAt are valid ISO8601 date strings",
+        "endsAt > startsAt"
+      ],
+      "postconditions": [
+        "Booking created in database via createBooking",
+        "Action marked shipped with booking.id as external_send_id"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads effective payload from action.payloadFinal ?? action.payload",
+        "Writes booking via createBooking (database insert; may fail on exclusion constraint if overlapping)",
+        "Writes action shipped state via markActionShipped"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "createBooking (database write with exclusion constraint check)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "markActionShipped (database write)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shipRescheduleAppointment",
+      "description": "Ships reschedule_appointment action: validates payload (bookingId, newStartsAt, newEndsAt, optional reason), validates time ordering, reschedules booking via rescheduleBooking, marks action shipped with booking.id.",
+      "inputs": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Action with payload containing bookingId, newStartsAt, newEndsAt, optional reason",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "MissingRequiredFields",
+          "condition": "payload missing bookingId, newStartsAt, or newEndsAt",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "reschedule_appointment payload missing required fields for action <actionId>"
+          }
+        },
+        {
+          "name": "InvalidTimeOrdering",
+          "condition": "newEndsAt <= newStartsAt",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "reschedule_appointment newEndsAt must be after newStartsAt for action <actionId>"
+          }
+        },
+        {
+          "name": "RescheduleBookingError",
+          "condition": "rescheduleBooking throws (booking not found, constraint violation)",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        },
+        {
+          "name": "MarkShippedError",
+          "condition": "markActionShipped throws",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "action.payload or action.payloadFinal contains bookingId, newStartsAt, newEndsAt (all non-empty strings)",
+        "newStartsAt and newEndsAt are valid ISO8601 date strings",
+        "newEndsAt > newStartsAt"
+      ],
+      "postconditions": [
+        "Booking rescheduled via rescheduleBooking",
+        "Action marked shipped with booking.id as external_send_id"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads effective payload from action.payloadFinal ?? action.payload",
+        "Writes booking via rescheduleBooking (database update; may fail on exclusion constraint or missing booking)",
+        "Writes action shipped state via markActionShipped"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "rescheduleBooking (database write with exclusion constraint check)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "markActionShipped (database write)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shipCancelAppointment",
+      "description": "Ships cancel_appointment action: validates payload (bookingId, reason), cancels booking via cancelBooking, marks action shipped with booking.id.",
+      "inputs": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Action with payload containing bookingId and reason",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "MissingRequiredFields",
+          "condition": "payload missing bookingId or reason",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "cancel_appointment payload missing required fields (bookingId, reason) for action <actionId>"
+          }
+        },
+        {
+          "name": "CancelBookingError",
+          "condition": "cancelBooking throws (booking not found)",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        },
+        {
+          "name": "MarkShippedError",
+          "condition": "markActionShipped throws",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "action.payload or action.payloadFinal contains bookingId and reason (both non-empty strings)"
+      ],
+      "postconditions": [
+        "Booking canceled via cancelBooking",
+        "Action marked shipped with booking.id as external_send_id"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads effective payload from action.payloadFinal ?? action.payload",
+        "Writes booking via cancelBooking (database update; may fail on missing booking)",
+        "Writes action shipped state via markActionShipped"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "cancelBooking (database write)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "markActionShipped (database write)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shipSupplyPickupRun",
+      "description": "Ships propose_supply_pickup_run action: validates payload (pickupStartsAt, pickupEndsAt, supplier, items), validates time ordering, marks action shipped with action.id (no external vendor in v0.5; advisory only).",
+      "inputs": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Action with payload containing pickupStartsAt, pickupEndsAt, supplier, items",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "MissingRequiredFields",
+          "condition": "payload missing pickupStartsAt, pickupEndsAt, supplier, or items",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "propose_supply_pickup_run payload missing required fields for action <actionId>"
+          }
+        },
+        {
+          "name": "InvalidTimeOrdering",
+          "condition": "pickupEndsAt <= pickupStartsAt",
+          "error_type": "Error",
+          "error_data": {
+            "message_format": "propose_supply_pickup_run pickupEndsAt must be after pickupStartsAt for action <actionId>"
+          }
+        },
+        {
+          "name": "MarkShippedError",
+          "condition": "markActionShipped throws",
+          "error_type": "Error",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "action.payload or action.payloadFinal contains pickupStartsAt, pickupEndsAt, supplier (all non-empty strings)",
+        "action.payload or action.payloadFinal contains items (non-empty array of strings)",
+        "pickupStartsAt and pickupEndsAt are valid ISO8601 date strings",
+        "pickupEndsAt > pickupStartsAt"
+      ],
+      "postconditions": [
+        "Action marked shipped with action.id as external_send_id (no external vendor)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads effective payload from action.payloadFinal ?? action.payload",
+        "Writes action shipped state via markActionShipped"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "markActionShipped (database write)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readDate",
+      "description": "Helper that parses ISO8601 date string into Date object; returns null if value is not a valid date string.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value to parse",
+          "validators": []
+        }
+      ],
+      "output_type": "Date | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Date object if value is string and parses to valid Date",
+        "Returns null if value is not string or parses to Invalid Date"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/email/tenant-sender-interface.js",
+    "../adapters/telephony/interface.js",
+    "../compliance/hipaa.js",
+    "../compliance/tcpa.js",
+    "../domain/types.js",
+    "../hypervisor/policies.js",
+    "../observability/logger.js",
+    "../persistence/actions.js",
+    "../persistence/bookings.js",
+    "../persistence/conversations.js",
+    "../persistence/customer-phones.js",
+    "../persistence/tenant-compliance.js",
+    "../persistence/tenant-policies.js"
+  ],
+  "dependency_contracts": {
+    "../persistence/actions.js": [
+      "Action",
+      "ActionId",
+      "listShippableActions",
+      "markActionFailed",
+      "markActionShipped"
+    ],
+    "../adapters/email/tenant-sender-interface.js": [
+      "TenantEmailSender"
+    ],
+    "../adapters/telephony/interface.js": [
+      "Telephony"
+    ],
+    "../compliance/hipaa.js": [
+      "HIPAA_COMPONENT_ID",
+      "detectPhiKeywords"
+    ],
+    "../compliance/tcpa.js": [
+      "TCPA_COMPONENT_ID"
+    ],
+    "../domain/types.js": [
+      "CustomerId",
+      "TenantId"
+    ],
+    "../hypervisor/policies.js": [
+      "checkPolicies"
+    ],
+    "../observability/logger.js": [
+      "logger"
+    ],
+    "../persistence/bookings.js": [
+      "createBooking",
+      "rescheduleBooking",
+      "cancelBooking"
+    ],
+    "../persistence/conversations.js": [
+      "getConversationById"
+    ],
+    "../persistence/customer-phones.js": [
+      "getPhoneConsent"
+    ],
+    "../persistence/tenant-compliance.js": [
+      "isComponentActive"
+    ],
+    "../persistence/tenant-policies.js": [
+      "applyTenantPolicy"
+    ]
+  },
+  "invariants": [
+    "RETRY_BACKOFF_MS = 60000 (one minute backoff window)",
+    "Default action batch limit = 200",
+    "retryAfter Map is in-memory only; cleared on process restart",
+    "actionHandlers Map is populated at module load time by registerActionHandler calls",
+    "Effective payload = action.payloadFinal ?? action.payload (operator edits win over original)",
+    "Policy checks run at ship time (not just approve time) to enforce rules added between approve and ship",
+    "TCPA gate active only if isComponentActive(tenantId, TCPA_COMPONENT_ID) returns true",
+    "HIPAA gate active only if isComponentActive(tenantId, HIPAA_COMPONENT_ID) returns true",
+    "Unsupported action types (no handler registered) stay 'approved' and surface every cycle until handler registered or operator rejects",
+    "Email action types with same payload shape (send_email_reply, send_appointment_confirmation, send_faq_reply, send_quote, send_payment_reminder) all route to shipEmailReply",
+    "Booking actions (book/reschedule/cancel) rely on database exclusion constraint for overlapping-booking safety",
+    "Supply pickup runs are advisory-only in v0.5; no external vendor called, external_send_id = action.id"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "persistence/actions (listShippableActions)",
+      "persistence/tenant-compliance (isComponentActive)",
+      "persistence/customer-phones (getPhoneConsent)",
+      "persistence/conversations (getConversationById)",
+      "hypervisor/policies (checkPolicies)"
+    ],
+    "writes": [
+      "persistence/actions (markActionShipped, markActionFailed)",
+      "persistence/bookings (createBooking, rescheduleBooking, cancelBooking)",
+      "persistence/tenant-policies (applyTenantPolicy)",
+      "in-memory retryAfter Map",
+      "in-memory actionHandlers Map"
+    ],
+    "rationale": "Reads approved actions and tenant configuration; writes shipped/failed state and executes side effects (bookings, vendor calls); enforces compliance gates by reading consent and PHI-keyword data.",
+    "side_effects": [
+      {
+        "type": "vendor_api_call",
+        "classification": "external_mutation",
+        "fields": [
+          "emailSender.send",
+          "telephony.sendSms"
+        ],
+        "rationale": "Ships approved actions to external vendors (Gmail, Telnyx) to execute operator decisions"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "logger.info",
+          "logger.warn",
+          "logger.error"
+        ],
+        "rationale": "Logs ship outcomes, policy violations, backoff events for operational visibility"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "outbound_action_shipping",
+      "vendor_adapter_routing",
+      "ship_time_policy_enforcement"
+    ],
+    "rationale": "Owns the decision of when and how to dispatch approved actions to external vendors; enforces compliance gates (TCPA, HIPAA) at ship time; maintains the action-handler registry that maps action_type to execution logic."
+  }
+}

@@ -1,0 +1,590 @@
+{
+  "component_id": "src_hypervisor_policies",
+  "name": "Hypervisor Policy Check Engine",
+  "description": "Policy-check engine that validates agent actions against tenant-configured policies. Acts as a brake-only mechanism - policies can only reject actions, never accelerate them. Supports three built-in rules: no_sundays (rejects Sunday appointments), pricing_min_amount (enforces quote floors), and refund_max_amount (caps refund amounts). Uses a pluggable registry pattern for extensibility.",
+  "version": 1,
+  "types": [
+    {
+      "name": "PolicyViolation",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "policyKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The policy key that triggered the violation",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable reason for the rejection",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A policy violation returned when a rule rejects an action",
+      "owner_component": ""
+    },
+    {
+      "name": "PolicyCheckInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for policy lookup",
+          "validators": []
+        },
+        {
+          "name": "actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Type of action being proposed (e.g., 'book_appointment', 'send_quote', 'issue_refund')",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Action-specific payload containing parameters to validate",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input to the policy check engine describing the proposed action",
+      "owner_component": ""
+    },
+    {
+      "name": "PolicyRule",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "policy",
+          "type_ref": "TenantPolicy",
+          "required": true,
+          "default": "",
+          "description": "Policy configuration from database",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "PolicyCheckInput",
+          "required": true,
+          "default": "",
+          "description": "Action being checked",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Type alias for policy rule functions",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier type imported from domain layer",
+      "owner_component": "src.domain.types"
+    },
+    {
+      "name": "TenantPolicy",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant policy record from persistence layer with key and value fields",
+      "owner_component": "src.persistence.tenant_policies"
+    }
+  ],
+  "functions": [
+    {
+      "name": "checkPolicies",
+      "description": "Evaluates all active tenant policies against a proposed action. Returns list of violations; empty array means no policies blocked the action. Async function that queries database for tenant policies then applies registered rules.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "PolicyCheckInput",
+          "required": true,
+          "default": "",
+          "description": "The proposed action to validate",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly PolicyViolation[]>",
+      "error_cases": [],
+      "preconditions": [
+        "input.tenantId must be valid",
+        "input.actionType must be a string",
+        "input.payload must be a Record object"
+      ],
+      "postconditions": [
+        "Returns array of PolicyViolation objects for each policy that rejected the action",
+        "Returns empty array if no policies voted reject",
+        "Unknown policy keys are silently ignored (forward compatibility)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls listTenantPolicies(tenantId) to fetch policies from database"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "listTenantPolicies",
+          "description": "Fetches tenant policies from persistence layer"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "registerPolicyRule",
+      "description": "Registers a policy rule function in the global policyRules map. Used at module load time to register built-in rules and provides extension point for future plugin-contributed rules.",
+      "inputs": [
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Policy key identifier (e.g., 'no_sundays')",
+          "validators": []
+        },
+        {
+          "name": "rule",
+          "type_ref": "PolicyRule",
+          "required": true,
+          "default": "",
+          "description": "Rule function that evaluates the policy",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [
+        "key must be a non-empty string",
+        "rule must be a function matching PolicyRule signature"
+      ],
+      "postconditions": [
+        "policyRules map contains key-rule mapping",
+        "Subsequent applyRule calls for this key will invoke this rule"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates global policyRules map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "policyRules",
+          "description": "Adds entry to global policy registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "__test_clearPolicyRules",
+      "description": "Clears the global policyRules registry. Exported specifically for tests that need to reset registry state between test runs.",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "policyRules map is empty",
+        "All registered rules are removed"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates global policyRules map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "policyRules",
+          "description": "Clears all entries from policy registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "applyRule",
+      "description": "Dispatches policy evaluation to the registered rule function for the policy's key. Returns null if no rule is registered (forward-compatible silent ignore).",
+      "inputs": [
+        {
+          "name": "policy",
+          "type_ref": "TenantPolicy",
+          "required": true,
+          "default": "",
+          "description": "Policy configuration with key and value",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "PolicyCheckInput",
+          "required": true,
+          "default": "",
+          "description": "Action being evaluated",
+          "validators": []
+        }
+      ],
+      "output_type": "PolicyViolation | null",
+      "error_cases": [],
+      "preconditions": [
+        "policy must have a key property"
+      ],
+      "postconditions": [
+        "Returns PolicyViolation if rule rejects the action",
+        "Returns null if rule allows the action or key is unknown"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "policyRules",
+          "description": "Reads from global policy registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "noSundaysRule",
+      "description": "Enforces no_sundays policy: rejects book_appointment actions that start on Sunday (UTC day-of-week 0). Only active when policy.value.enabled is true. Returns null if policy disabled, wrong action type, or not Sunday.",
+      "inputs": [
+        {
+          "name": "policy",
+          "type_ref": "TenantPolicy",
+          "required": true,
+          "default": "",
+          "description": "Policy with value.enabled boolean",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "PolicyCheckInput",
+          "required": true,
+          "default": "",
+          "description": "Action with actionType and payload.startsAt",
+          "validators": []
+        }
+      ],
+      "output_type": "PolicyViolation | null",
+      "error_cases": [],
+      "preconditions": [
+        "policy.value.enabled must be boolean",
+        "input.payload.startsAt should be ISO date string if present"
+      ],
+      "postconditions": [
+        "Returns PolicyViolation with policyKey='no_sundays' if booking is on Sunday",
+        "Returns null if policy disabled, action is not 'book_appointment', startsAt missing/invalid, or not Sunday",
+        "Uses UTC timezone for day-of-week calculation"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "pricingMinAmountRule",
+      "description": "Enforces pricing_min_amount policy: rejects send_quote actions with payload.amountCents below configured floor. Only active when enabled. Missing or non-numeric amounts skip the rule (under-block strategy).",
+      "inputs": [
+        {
+          "name": "policy",
+          "type_ref": "TenantPolicy",
+          "required": true,
+          "default": "",
+          "description": "Policy with value.enabled and value.amountCents",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "PolicyCheckInput",
+          "required": true,
+          "default": "",
+          "description": "Action with actionType and payload.amountCents",
+          "validators": []
+        }
+      ],
+      "output_type": "PolicyViolation | null",
+      "error_cases": [],
+      "preconditions": [
+        "policy.value.enabled must be boolean",
+        "policy.value.amountCents should be positive number if present",
+        "input.payload.amountCents should be number if present"
+      ],
+      "postconditions": [
+        "Returns PolicyViolation with policyKey='pricing_min_amount' if amount < floor",
+        "Returns null if policy disabled, action is not 'send_quote', floor invalid/non-positive, or amount >= floor",
+        "Violation reason includes formatted amounts in decimal dollars"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "refundMaxAmountRule",
+      "description": "Enforces refund_max_amount policy: rejects issue_refund actions with payload.amountCents above configured cap. Single-shot per-issuance cap (not aggregated). Cap of 0 is meaningful (blocks all positive refunds).",
+      "inputs": [
+        {
+          "name": "policy",
+          "type_ref": "TenantPolicy",
+          "required": true,
+          "default": "",
+          "description": "Policy with value.enabled and value.amountCents cap",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "PolicyCheckInput",
+          "required": true,
+          "default": "",
+          "description": "Action with actionType and payload.amountCents",
+          "validators": []
+        }
+      ],
+      "output_type": "PolicyViolation | null",
+      "error_cases": [],
+      "preconditions": [
+        "policy.value.enabled must be boolean",
+        "policy.value.amountCents should be non-negative number if present",
+        "input.payload.amountCents should be number if present"
+      ],
+      "postconditions": [
+        "Returns PolicyViolation with policyKey='refund_max_amount' if amount > cap",
+        "Returns null if policy disabled, action is not 'issue_refund', cap invalid/negative, or amount <= cap",
+        "Cap of 0 blocks all positive refunds",
+        "Violation reason includes formatted amounts in decimal dollars"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readBoolean",
+      "description": "Safe boolean extractor. Returns true only if value is exactly true (strict equality), false otherwise.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if and only if value === true",
+        "Returns false for all other values (including truthy values)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readDate",
+      "description": "Safe date parser. Attempts to parse string as Date, returns null if value is not a string or parsing fails.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value to parse as date",
+          "validators": []
+        }
+      ],
+      "output_type": "Date | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Date object if value is string parseable as valid date",
+        "Returns null if value is not string or date is invalid (NaN timestamp)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readNumber",
+      "description": "Safe number extractor. Returns number only if value is a finite number, null otherwise.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value to check",
+          "validators": []
+        }
+      ],
+      "output_type": "number | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns number if value is number and Number.isFinite(value) is true",
+        "Returns null for non-numbers, NaN, Infinity, -Infinity"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "formatCents",
+      "description": "Formats cents as decimal dollars string for human-readable violation reasons. Two decimal places, no currency symbol (currency-agnostic).",
+      "inputs": [
+        {
+          "name": "cents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Amount in cents",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "cents must be a number"
+      ],
+      "postconditions": [
+        "Returns string with two decimal places",
+        "Result is cents/100 formatted with toFixed(2)",
+        "No currency symbol or locale-specific formatting"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "../persistence/tenant-policies"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId"
+    ],
+    "../persistence/tenant-policies": [
+      "TenantPolicy",
+      "listTenantPolicies"
+    ]
+  },
+  "invariants": [
+    "policyRules is a global Map<string, PolicyRule> registry",
+    "Module registers three built-in rules at load time: 'no_sundays', 'pricing_min_amount', 'refund_max_amount'",
+    "Unknown policy keys are silently ignored (forward compatibility guarantee)",
+    "Policies can only reject actions, never approve (brake-only mechanism)",
+    "All rule functions return PolicyViolation | null (null means allow)",
+    "Amount comparisons use cents as integer unit",
+    "Date calculations use UTC timezone in absence of tenant-specific timezone"
+  ],
+  "requires": [],
+  "processing_register": "Module-load side effect: Executes registerPolicyRule three times at import to register built-in rules ('no_sundays', 'pricing_min_amount', 'refund_max_amount')",
+  "data_access": {
+    "reads": [
+      "tenant_policies_table"
+    ],
+    "writes": [],
+    "rationale": "Policy engine reads tenant policies from database and maintains in-memory rule registry",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "tenant-scoped",
+        "fields": [
+          "policy.key",
+          "policy.value"
+        ],
+        "rationale": "Reads active policies for tenant via listTenantPolicies"
+      },
+      {
+        "type": "global_state_mutation",
+        "classification": "module-scoped",
+        "fields": [
+          "policyRules"
+        ],
+        "rationale": "Mutates module-level registry in registerPolicyRule and __test_clearPolicyRules"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

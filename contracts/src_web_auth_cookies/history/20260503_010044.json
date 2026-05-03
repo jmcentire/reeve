@@ -1,0 +1,231 @@
+{
+  "component_id": "src_web_auth_cookies",
+  "name": "Session Cookie Management",
+  "description": "Session-cookie helpers for managing authentication tokens. The cookie value is the random session token itself (256 bits of entropy). It is HttpOnly + SameSite=Lax always, and Secure when not in development. No additional cookie signing is needed because the token is already unguessable; tampering with the cookie just produces a token whose hash matches no row.",
+  "version": 1,
+  "types": [
+    {
+      "name": "SessionCookieOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "secure",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether the cookie should have the Secure flag (true for production, false for development)",
+          "validators": []
+        },
+        {
+          "name": "maxAgeMs",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Maximum age of the cookie in milliseconds",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration options for setting session cookies",
+      "owner_component": ""
+    },
+    {
+      "name": "Context",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Hono web framework context object",
+      "owner_component": "hono"
+    }
+  ],
+  "functions": [
+    {
+      "name": "setSessionCookie",
+      "description": "Sets the session cookie with the provided token and security options. Always sets httpOnly=true and sameSite=Lax, with configurable secure flag and maxAge.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono context object",
+          "validators": []
+        },
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Random session token (256 bits of entropy)",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "SessionCookieOptions",
+          "required": true,
+          "default": "",
+          "description": "Cookie security and expiration options",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [
+        "c is a valid Hono Context object",
+        "token is a non-empty string",
+        "options.maxAgeMs is a positive number"
+      ],
+      "postconditions": [
+        "Cookie 'reeve_session' is set in the response with value=token",
+        "Cookie has httpOnly=true",
+        "Cookie has sameSite='Lax'",
+        "Cookie has path='/'",
+        "Cookie secure flag matches options.secure",
+        "Cookie maxAge is floor(options.maxAgeMs / 1000) seconds"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Modifies HTTP response headers to set cookie"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "HTTP response headers",
+          "description": "Sets session cookie in response"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "clearSessionCookie",
+      "description": "Deletes the session cookie by removing it from the client. Uses the same security settings as when the cookie was set.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono context object",
+          "validators": []
+        },
+        {
+          "name": "secure",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether the cookie being cleared has the Secure flag",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [
+        "c is a valid Hono Context object"
+      ],
+      "postconditions": [
+        "Cookie 'reeve_session' is deleted from the client",
+        "Deletion uses httpOnly=true, sameSite='Lax', path='/', and secure flag matching the input parameter"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Modifies HTTP response headers to delete cookie"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "HTTP response headers",
+          "description": "Deletes session cookie from response"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readSessionCookie",
+      "description": "Reads the session cookie value from the request. Returns the token string if present, or undefined if the cookie does not exist.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono context object",
+          "validators": []
+        }
+      ],
+      "output_type": "string | undefined",
+      "error_cases": [],
+      "preconditions": [
+        "c is a valid Hono Context object"
+      ],
+      "postconditions": [
+        "Returns the value of 'reeve_session' cookie if present",
+        "Returns undefined if cookie is not present"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "hono",
+    "hono/cookie"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "SESSION_COOKIE_NAME is always 'reeve_session'",
+    "Cookies are always set with httpOnly=true",
+    "Cookies are always set with sameSite='Lax'",
+    "Cookies are always set with path='/'",
+    "Token has 256 bits of entropy (per module comment)",
+    "No cookie signing is used; token unguessability provides security"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "HTTP request cookies"
+    ],
+    "writes": [
+      "HTTP response cookies"
+    ],
+    "rationale": "This module manages session authentication cookies in HTTP requests/responses",
+    "side_effects": [
+      {
+        "type": "http_cookie_write",
+        "classification": "session_management",
+        "fields": [
+          "reeve_session"
+        ],
+        "rationale": "Sets and deletes session authentication cookies"
+      },
+      {
+        "type": "http_cookie_read",
+        "classification": "session_management",
+        "fields": [
+          "reeve_session"
+        ],
+        "rationale": "Reads session token from request cookies"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "session_cookie_management"
+    ],
+    "rationale": "This module is the authoritative source for all session cookie operations in the Reeve application"
+  }
+}

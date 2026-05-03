@@ -1,0 +1,808 @@
+{
+  "component_id": "src_persistence_bookings",
+  "name": "Bookings Persistence",
+  "description": "Persistence layer for scheduled service appointments (bookings). Manages CRUD operations on bookings with multi-tenant isolation via withTenant. Enforces time-slot exclusion at the database level via PostgreSQL EXCLUDE USING gist constraint on scheduled_range. Provides read operations for the Scheduler agent (listScheduledBookingsForResource, listScheduledBookingsInWindow) and mutators for operator-approved actions (createBooking, rescheduleBooking, cancelBooking).",
+  "version": 1,
+  "types": [
+    {
+      "name": "Booking",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique booking identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for multi-tenant isolation",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier for the booking",
+          "validators": []
+        },
+        {
+          "name": "resourceId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Resource (e.g., plumber, technician) assigned to the booking",
+          "validators": []
+        },
+        {
+          "name": "scheduledFrom",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Start timestamp of the scheduled appointment",
+          "validators": []
+        },
+        {
+          "name": "scheduledUntil",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "End timestamp of the scheduled appointment",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "BookingStatus",
+          "required": true,
+          "default": "",
+          "description": "Current status of the booking",
+          "validators": []
+        },
+        {
+          "name": "supplies",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "List of supplies needed for the appointment",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional notes about the booking, includes cancellation reasons",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model for a service appointment booking",
+      "owner_component": ""
+    },
+    {
+      "name": "BookingStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "scheduled",
+        "completed",
+        "cancelled",
+        "no_show"
+      ],
+      "inner_types": [],
+      "description": "Status enum for booking lifecycle",
+      "owner_component": ""
+    },
+    {
+      "name": "BookingRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "resource_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "scheduled_lower",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Lower bound of scheduled_range extracted via lower()",
+          "validators": []
+        },
+        {
+          "name": "scheduled_upper",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Upper bound of scheduled_range extracted via upper()",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "BookingStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "supplies",
+          "type_ref": "string[] | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row representation with snake_case columns",
+      "owner_component": ""
+    },
+    {
+      "name": "CreateBookingArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "resourceId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "scheduledFrom",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "scheduledUntil",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "supplies",
+          "type_ref": "readonly string[]",
+          "required": false,
+          "default": "",
+          "description": "Optional supplies list, defaults to empty/null if not provided",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Optional notes",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for creating a new booking",
+      "owner_component": ""
+    },
+    {
+      "name": "RescheduleBookingArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "newScheduledFrom",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "newScheduledUntil",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Optional notes to append or update",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for rescheduling an existing booking",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier type from domain",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "CustomerId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer identifier type from domain",
+      "owner_component": "src_domain_types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToBooking",
+      "description": "Transforms a database BookingRow into the domain Booking model. Converts snake_case DB columns to camelCase domain fields, handles null supplies by defaulting to empty array.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "BookingRow",
+          "required": true,
+          "default": "",
+          "description": "Database row from bookings table query",
+          "validators": []
+        }
+      ],
+      "output_type": "Booking",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Booking with supplies as empty array if row.supplies is null",
+        "Preserves all fields from row with appropriate type casting"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "createBooking",
+      "description": "Inserts a new booking into the database with status 'scheduled'. Uses PostgreSQL tstzrange for time slot representation. Empty supplies array is stored as null. The database EXCLUDE constraint enforces time-slot exclusion; violations surface as PostgreSQL errors.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the booking",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "CreateBookingArgs",
+          "required": true,
+          "default": "",
+          "description": "Booking creation parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Booking>",
+      "error_cases": [
+        {
+          "name": "insert_returned_no_row",
+          "condition": "Database INSERT returns no row (unexpected DB state)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert booking returned no row"
+          }
+        },
+        {
+          "name": "exclude_constraint_violation",
+          "condition": "Time slot overlaps with existing booking on same (tenant, resource)",
+          "error_type": "PostgreSQL Error",
+          "error_data": {
+            "constraint": "EXCLUDE USING gist on scheduled_range"
+          }
+        },
+        {
+          "name": "tenant_isolation_error",
+          "condition": "withTenant fails (tenant context issues)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns newly created Booking with generated id",
+        "Booking stored with tstzrange('[)') half-open interval",
+        "Empty supplies array converted to null in database",
+        "Status implicitly set to 'scheduled' by database default"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts row into bookings table",
+        "May trigger database EXCLUDE constraint violation if time slot overlaps"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "database:bookings",
+          "description": "Inserts new booking row"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getBookingById",
+      "description": "Retrieves a single booking by its id within the tenant context. Returns null if not found. Tenant isolation enforced by withTenant.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "bookingId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique booking identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Booking | null>",
+      "error_cases": [
+        {
+          "name": "tenant_isolation_error",
+          "condition": "withTenant fails (tenant context issues)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Booking if found and belongs to tenant",
+        "Returns null if booking not found or belongs to different tenant"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "database:bookings",
+          "description": "Queries bookings table by id"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listScheduledBookingsForResource",
+      "description": "Returns all bookings with status='scheduled' for a specific resource that overlap the given time window. Excludes cancelled, completed, and no_show bookings. Results ordered by scheduled_lower ASC. Used by Scheduler agent's get_day_schedule tool.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "resourceId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Resource identifier (e.g., plumber, technician)",
+          "validators": []
+        },
+        {
+          "name": "windowFrom",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Start of time window (inclusive)",
+          "validators": []
+        },
+        {
+          "name": "windowUntil",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "End of time window (exclusive)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Booking[]>",
+      "error_cases": [
+        {
+          "name": "tenant_isolation_error",
+          "condition": "withTenant fails (tenant context issues)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns only bookings with status='scheduled'",
+        "Returns only bookings for the specified resourceId",
+        "Returns only bookings overlapping [windowFrom, windowUntil)",
+        "Results sorted by scheduledFrom ascending",
+        "Excludes cancelled, completed, no_show bookings"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "database:bookings",
+          "description": "Queries scheduled bookings for resource in time window"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listScheduledBookingsInWindow",
+      "description": "Returns all bookings with status='scheduled' across all resources within the time window. Capped at 200 results. Used by Scheduler agent for cross-resource reasoning (e.g., reassigning customers to different resources). Results ordered by scheduled_lower ASC.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "windowFrom",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Start of time window (inclusive)",
+          "validators": []
+        },
+        {
+          "name": "windowUntil",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "End of time window (exclusive)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Booking[]>",
+      "error_cases": [
+        {
+          "name": "tenant_isolation_error",
+          "condition": "withTenant fails (tenant context issues)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns only bookings with status='scheduled'",
+        "Returns bookings across all resources within tenant",
+        "Returns only bookings overlapping [windowFrom, windowUntil)",
+        "Results sorted by scheduledFrom ascending",
+        "Maximum 200 results returned (hard limit)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "database:bookings",
+          "description": "Queries scheduled bookings across all resources in time window with LIMIT 200"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rescheduleBooking",
+      "description": "Updates the scheduled_range of a booking that is currently in 'scheduled' status. The database EXCLUDE constraint ensures the new range does not overlap other scheduled bookings on the same (tenant, resource). Notes parameter uses COALESCE to preserve existing notes if not provided. Idempotent for same range values.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "bookingId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Booking identifier to reschedule",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "RescheduleBookingArgs",
+          "required": true,
+          "default": "",
+          "description": "New schedule parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Booking>",
+      "error_cases": [
+        {
+          "name": "booking_not_found_or_not_scheduled",
+          "condition": "Booking not found or status is not 'scheduled'",
+          "error_type": "Error",
+          "error_data": {
+            "message": "rescheduleBooking: booking {bookingId} not found or not in 'scheduled' status"
+          }
+        },
+        {
+          "name": "exclude_constraint_violation",
+          "condition": "New time slot overlaps with existing booking on same (tenant, resource)",
+          "error_type": "PostgreSQL Error",
+          "error_data": {
+            "constraint": "EXCLUDE USING gist on scheduled_range"
+          }
+        },
+        {
+          "name": "tenant_isolation_error",
+          "condition": "withTenant fails (tenant context issues)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "Booking must exist",
+        "Booking must have status='scheduled'"
+      ],
+      "postconditions": [
+        "Booking scheduled_range updated to new time slot",
+        "Notes updated if provided, otherwise preserved",
+        "Status remains 'scheduled'"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Updates bookings table row",
+        "May trigger database EXCLUDE constraint violation if new time slot overlaps"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "database:bookings",
+          "description": "Updates scheduled_range and optionally notes"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "cancelBooking",
+      "description": "Marks a booking as cancelled by setting status='cancelled' and appending cancellation reason to notes. Only bookings with status='scheduled' can be cancelled. Cancelled bookings are excluded from the EXCLUDE constraint, freeing the time slot for re-booking. Reason is formatted as 'cancelled: {reason}' and appended to existing notes with newline separator.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "bookingId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Booking identifier to cancel",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Cancellation reason for audit trail",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Booking>",
+      "error_cases": [
+        {
+          "name": "booking_not_found_or_not_scheduled",
+          "condition": "Booking not found or status is not 'scheduled'",
+          "error_type": "Error",
+          "error_data": {
+            "message": "cancelBooking: booking {bookingId} not found or not in 'scheduled' status"
+          }
+        },
+        {
+          "name": "tenant_isolation_error",
+          "condition": "withTenant fails (tenant context issues)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "Booking must exist",
+        "Booking must have status='scheduled'"
+      ],
+      "postconditions": [
+        "Booking status changed to 'cancelled'",
+        "Notes updated with 'cancelled: {reason}' appended (with newline if existing notes present)",
+        "Time slot freed for re-booking (excluded from EXCLUDE constraint)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Updates bookings table row (status and notes)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "database:bookings",
+          "description": "Updates status to cancelled and appends reason to notes"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId",
+      "CustomerId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "BOOKING_COLUMNS constant defines projection query for bookings table",
+    "Time slots represented as PostgreSQL tstzrange with '[)' half-open intervals",
+    "Database EXCLUDE USING gist constraint enforces non-overlapping scheduled bookings per (tenant, resource)",
+    "Empty supplies arrays stored as NULL in database, returned as empty array [] in domain",
+    "Only status='scheduled' bookings can be rescheduled or cancelled",
+    "Cancelled bookings excluded from EXCLUDE constraint via WHERE clause",
+    "listScheduledBookingsInWindow hard-capped at 200 results",
+    "Tenant isolation enforced via withTenant wrapper on all database operations"
+  ],
+  "requires": [
+    "PostgreSQL database with bookings table",
+    "EXCLUDE USING gist constraint on scheduled_range (migration 20260427210700)",
+    "withTenant function for tenant-scoped database client",
+    "TenantId and CustomerId types from domain"
+  ],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "database:bookings"
+    ],
+    "writes": [
+      "database:bookings"
+    ],
+    "rationale": "Persistence layer for bookings with direct database read/write access. All operations scoped to tenant context via withTenant.",
+    "side_effects": [
+      {
+        "type": "database_insert",
+        "classification": "mutation",
+        "fields": [
+          "tenant_id",
+          "customer_id",
+          "resource_id",
+          "scheduled_range",
+          "supplies",
+          "notes"
+        ],
+        "rationale": "createBooking inserts new booking rows"
+      },
+      {
+        "type": "database_update",
+        "classification": "mutation",
+        "fields": [
+          "scheduled_range",
+          "notes",
+          "status"
+        ],
+        "rationale": "rescheduleBooking and cancelBooking update existing booking rows"
+      },
+      {
+        "type": "database_query",
+        "classification": "read",
+        "fields": [
+          "id",
+          "tenant_id",
+          "customer_id",
+          "resource_id",
+          "scheduled_range",
+          "status",
+          "supplies",
+          "notes"
+        ],
+        "rationale": "getBookingById, listScheduledBookingsForResource, listScheduledBookingsInWindow query bookings table"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "bookings"
+    ],
+    "rationale": "Owns all CRUD operations on the bookings table. Single source of truth for service appointment scheduling, including creation, retrieval, rescheduling, and cancellation."
+  }
+}

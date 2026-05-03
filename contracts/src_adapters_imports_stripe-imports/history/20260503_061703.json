@@ -1,0 +1,547 @@
+{
+  "component_id": "src_adapters_imports_stripe-imports",
+  "name": "Stripe Connect Importer",
+  "description": "Wraps the Stripe Node SDK to import customer and payment data from connected Stripe accounts. Retrieves the operator's connected_account_id from the signet vault and runs all API calls against the operator's Stripe account rather than the platform's. Implements cursor-based pagination following Stripe's starting_after convention.",
+  "version": 1,
+  "types": [
+    {
+      "name": "StripeImporterConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "secretKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe API secret key",
+          "validators": []
+        },
+        {
+          "name": "signet",
+          "type_ref": "SignetClient",
+          "required": true,
+          "default": "",
+          "description": "Client for retrieving connected account credentials from vault",
+          "validators": []
+        },
+        {
+          "name": "clientOverride",
+          "type_ref": "StripeClientFacade",
+          "required": false,
+          "default": "",
+          "description": "Optional test override that replaces the SDK with a minimal stand-in",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for the Stripe Connect importer",
+      "owner_component": ""
+    },
+    {
+      "name": "StripeClientFacade",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customersList",
+          "type_ref": "function(Stripe.CustomerListParams, Stripe.RequestOptions) -> Promise<Stripe.ApiList<Stripe.Customer>>",
+          "required": true,
+          "default": "",
+          "description": "List customers with pagination",
+          "validators": []
+        },
+        {
+          "name": "chargesList",
+          "type_ref": "function(Stripe.ChargeListParams, Stripe.RequestOptions) -> Promise<Stripe.ApiList<Stripe.Charge>>",
+          "required": true,
+          "default": "",
+          "description": "List charges with pagination",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Minimal facade over the Stripe SDK surface actually used. Tests implement this directly without instantiating Stripe.",
+      "owner_component": ""
+    },
+    {
+      "name": "StripeConnectImporter",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "client",
+          "type_ref": "StripeClientFacade",
+          "required": true,
+          "default": "",
+          "description": "The Stripe client facade (either real SDK or test override)",
+          "validators": []
+        },
+        {
+          "name": "config",
+          "type_ref": "StripeImporterConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration including secret key and signet client",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Main importer class implementing the StripeImporter interface. Fetches customer and payment data from Stripe Connect accounts.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "buildDefaultClient",
+      "description": "Constructs a StripeClientFacade wrapping the actual Stripe SDK initialized with the provided secret key and API version.",
+      "inputs": [
+        {
+          "name": "secretKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe API secret key",
+          "validators": []
+        }
+      ],
+      "output_type": "StripeClientFacade",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a facade with customersList and chargesList methods that delegate to the Stripe SDK"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Instantiates a Stripe SDK client"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "Stripe SDK instance",
+          "description": "Creates new Stripe SDK instance with API version '2025-02-24.acacia'"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseStripeCustomer",
+      "description": "Transforms a raw Stripe.Customer object into a normalized StripeCustomer domain object. Normalizes email, converts Unix timestamp to Date, and trims raw data to essential fields.",
+      "inputs": [
+        {
+          "name": "raw",
+          "type_ref": "Stripe.Customer",
+          "required": true,
+          "default": "",
+          "description": "Raw customer object from Stripe API",
+          "validators": []
+        }
+      ],
+      "output_type": "StripeCustomer",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Email is normalized (trimmed, lowercased) or null",
+        "Created timestamp is converted to Date if numeric, otherwise null",
+        "Raw data contains only selected fields (id, email, name, phone, description, created, metadata)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "parseStripeCharge",
+      "description": "Transforms a raw Stripe.Charge object into a normalized StripePayment domain object. Extracts customer ID from string or object reference, converts Unix timestamp to Date, derives payment status, and trims raw data.",
+      "inputs": [
+        {
+          "name": "raw",
+          "type_ref": "Stripe.Charge",
+          "required": true,
+          "default": "",
+          "description": "Raw charge object from Stripe API",
+          "validators": []
+        }
+      ],
+      "output_type": "StripePayment",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Status is derived from raw.status, raw.refunded, and raw.amount_refunded",
+        "Created timestamp is converted to Date from Unix timestamp (seconds * 1000)",
+        "Customer ID extracted as string if raw.customer is string, otherwise raw.customer.id or null",
+        "Refunded amount defaults to 0 if not present",
+        "Raw data contains only selected fields"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "deriveChargeStatus",
+      "description": "Derives a normalized payment status from a Stripe charge based on status field, refunded flag, and amount_refunded. Maps Stripe statuses to domain enum values.",
+      "inputs": [
+        {
+          "name": "raw",
+          "type_ref": "Stripe.Charge",
+          "required": true,
+          "default": "",
+          "description": "Raw charge object from Stripe API",
+          "validators": []
+        }
+      ],
+      "output_type": "StripePayment['status']",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns 'refunded' if status is 'succeeded' and refunded is true",
+        "Returns 'partially_refunded' if status is 'succeeded' and amount_refunded > 0",
+        "Returns 'succeeded' if status is 'succeeded' and not refunded",
+        "Returns 'pending' if status is 'pending'",
+        "Returns 'failed' if status is 'failed'",
+        "Returns 'unknown' for any other status"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "trimRawCustomer",
+      "description": "Extracts a subset of fields from a raw Stripe.Customer object to reduce memory footprint and avoid storing sensitive or unnecessary data.",
+      "inputs": [
+        {
+          "name": "raw",
+          "type_ref": "Stripe.Customer",
+          "required": true,
+          "default": "",
+          "description": "Raw customer object from Stripe API",
+          "validators": []
+        }
+      ],
+      "output_type": "Record<string, unknown>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns object with only id, email, name, phone, description, created, metadata fields"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "trimRawCharge",
+      "description": "Extracts a subset of fields from a raw Stripe.Charge object to reduce memory footprint and avoid storing sensitive or unnecessary data.",
+      "inputs": [
+        {
+          "name": "raw",
+          "type_ref": "Stripe.Charge",
+          "required": true,
+          "default": "",
+          "description": "Raw charge object from Stripe API",
+          "validators": []
+        }
+      ],
+      "output_type": "Record<string, unknown>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns object with only id, amount, amount_refunded, currency, customer, description, status, refunded, created, metadata fields"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "normalize",
+      "description": "Normalizes an email string by trimming whitespace and converting to lowercase. Returns null for null, undefined, or empty strings.",
+      "inputs": [
+        {
+          "name": "email",
+          "type_ref": "string | null | undefined",
+          "required": true,
+          "default": "",
+          "description": "Email string to normalize",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if input is null, undefined, or empty after trimming",
+        "Returns trimmed and lowercased email if non-empty"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "clamp",
+      "description": "Clamps a number to a range [lo, hi] inclusive. Returns lo if n < lo, hi if n > hi, otherwise n.",
+      "inputs": [
+        {
+          "name": "n",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number to clamp",
+          "validators": []
+        },
+        {
+          "name": "lo",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Lower bound (inclusive)",
+          "validators": []
+        },
+        {
+          "name": "hi",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Upper bound (inclusive)",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Result is >= lo",
+        "Result is <= hi",
+        "Result equals n if lo <= n <= hi"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "StripeConnectImporter.constructor",
+      "description": "Initializes a StripeConnectImporter with the provided configuration. Uses clientOverride if provided, otherwise builds a default Stripe SDK client.",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "StripeImporterConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration including secretKey, signet client, and optional clientOverride",
+          "validators": []
+        }
+      ],
+      "output_type": "StripeConnectImporter",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "this.config is set to the provided config",
+        "this.client is set to config.clientOverride if present, otherwise buildDefaultClient(config.secretKey)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "StripeConnectImporter instance",
+          "description": "Initializes instance fields"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "StripeConnectImporter.fetchCustomers",
+      "description": "Fetches a paginated list of Stripe customers for the given tenant. Retrieves the connected account ID from signet vault, applies cursor pagination, and returns normalized StripeCustomer objects with pagination metadata.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchStripeCustomersArgs",
+          "required": true,
+          "default": "",
+          "description": "Arguments including tenantId, optional pageSize, and optional cursor for pagination",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FetchStripeCustomersResult>",
+      "error_cases": [
+        {
+          "name": "missing_connected_account",
+          "condition": "signet.get returns null for the tenant's connected_account_id",
+          "error_type": "Error",
+          "error_data": {
+            "message": "stripe importer: no connected_account_id in vault for tenant {tenantId}; the operator may not have completed Stripe Connect onboarding"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must have a connected_account_id in signet vault"
+      ],
+      "postconditions": [
+        "Returns customers array of normalized StripeCustomer objects",
+        "Returns nextCursor set to last customer's ID if hasMore is true, otherwise null",
+        "Returns hasMore flag from Stripe API response",
+        "Page size is clamped between 1 and 100"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Stripe API (customers.list)",
+          "description": "Calls Stripe API with stripeAccount option to fetch customers"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "StripeConnectImporter.fetchPayments",
+      "description": "Fetches a paginated list of Stripe charges (payments) for the given tenant. Retrieves the connected account ID from signet vault, applies cursor pagination, and returns normalized StripePayment objects with pagination metadata.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchStripePaymentsArgs",
+          "required": true,
+          "default": "",
+          "description": "Arguments including tenantId, optional pageSize, and optional cursor for pagination",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FetchStripePaymentsResult>",
+      "error_cases": [
+        {
+          "name": "missing_connected_account",
+          "condition": "signet.get returns null for the tenant's connected_account_id",
+          "error_type": "Error",
+          "error_data": {
+            "message": "stripe importer: no connected_account_id in vault for tenant {tenantId}; the operator may not have completed Stripe Connect onboarding"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must have a connected_account_id in signet vault"
+      ],
+      "postconditions": [
+        "Returns payments array of normalized StripePayment objects",
+        "Returns nextCursor set to last payment's ID if hasMore is true, otherwise null",
+        "Returns hasMore flag from Stripe API response",
+        "Page size is clamped between 1 and 100"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Stripe API (charges.list)",
+          "description": "Calls Stripe API with stripeAccount option to fetch charges"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "StripeConnectImporter.connectedAccountFor",
+      "description": "Private helper that retrieves the connected Stripe account ID for a tenant from the signet vault. Throws if the credential is not found.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "missing_credential",
+          "condition": "signet.get returns null/undefined for the tenant, vendor='stripe', key='connected_account_id'",
+          "error_type": "Error",
+          "error_data": {
+            "message": "stripe importer: no connected_account_id in vault for tenant {tenantId}; the operator may not have completed Stripe Connect onboarding"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns the connected_account_id value from signet vault"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Signet vault",
+          "description": "Calls signet.get to retrieve connected_account_id credential"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "stripe",
+    "../../domain/types.js",
+    "../../signet/interface.js",
+    "./stripe-imports-interface.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "VENDOR constant is always 'stripe'",
+    "CONNECTED_ACCOUNT_KEY constant is always 'connected_account_id'",
+    "DEFAULT_PAGE_SIZE is 100 (Stripe's maximum)",
+    "SDK_API_VERSION is '2025-02-24.acacia'",
+    "Page size is always clamped between 1 and 100 inclusive",
+    "All Stripe API calls pass {stripeAccount: <connected_account_id>} option to run against operator's account",
+    "Pagination cursors are the last record's external_id (Stripe ID) from the previous page"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "Signet vault (credentials store)"
+    ],
+    "writes": [],
+    "rationale": "Reads connected_account_id credentials from signet vault to authenticate Stripe API calls. Does not write to any data tier directly; data import is orchestrated by caller.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "Stripe API - customers.list",
+          "Stripe API - charges.list"
+        ],
+        "rationale": "Makes authenticated calls to Stripe Connect API to fetch customer and payment data"
+      },
+      {
+        "type": "network_call",
+        "classification": "internal_service",
+        "fields": [
+          "signet.get"
+        ],
+        "rationale": "Retrieves connected account credentials from internal signet vault service"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": "Adapter layer that fetches external data but does not own any domain data. Acts as a read-only gateway to Stripe Connect accounts."
+  }
+}

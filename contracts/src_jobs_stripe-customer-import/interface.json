@@ -1,0 +1,553 @@
+{
+  "component_id": "src_jobs_stripe-customer-import",
+  "name": "Stripe Customer Import",
+  "description": "Pulls customers from an operator's Stripe Connect account and maps each to a reeve customer via email-based deduplication, recording the (stripe, customer, cus_xxx) → customer.id mapping in imported_external_records. After each customer mapping, back-fills any Stripe payments that arrived before the customer was imported.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ImportStripeCustomersArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "importer",
+          "type_ref": "StripeImporter",
+          "required": true,
+          "default": "",
+          "description": "Stripe API adapter instance",
+          "validators": []
+        },
+        {
+          "name": "pageSize",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Number of customers per page to fetch",
+          "validators": []
+        },
+        {
+          "name": "pageLimit",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Maximum number of pages to fetch (defaults to 50)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for importing Stripe customers",
+      "owner_component": ""
+    },
+    {
+      "name": "ImportStripeCustomersResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetched",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total number of customers fetched from Stripe",
+          "validators": []
+        },
+        {
+          "name": "created",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new customers created",
+          "validators": []
+        },
+        {
+          "name": "linked",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of customers linked to existing customers",
+          "validators": []
+        },
+        {
+          "name": "skippedAlreadyImported",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of customers skipped because already imported",
+          "validators": []
+        },
+        {
+          "name": "paymentsBackfilled",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total number of payments back-filled with customer links",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "Array<ImportError>",
+          "required": true,
+          "default": "",
+          "description": "Array of per-customer import errors",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result statistics from importing Stripe customers",
+      "owner_component": ""
+    },
+    {
+      "name": "ImportError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe customer external ID that failed",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Per-customer import error record",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestOutcome",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "IngestOutcomeKind",
+          "required": true,
+          "default": "",
+          "description": "Type of outcome: created new, linked existing, or skipped",
+          "validators": []
+        },
+        {
+          "name": "paymentsBackfilled",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of payments back-filled for this customer",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of ingesting a single Stripe customer",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestOutcomeKind",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "created",
+        "linked",
+        "skipped_already_imported"
+      ],
+      "inner_types": [],
+      "description": "Discriminated outcome types for customer ingestion",
+      "owner_component": ""
+    },
+    {
+      "name": "StripeCustomer",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe customer ID (e.g., cus_xxx)",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Customer email for deduplication",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Customer name",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Customer description",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "any",
+          "required": true,
+          "default": "",
+          "description": "Raw Stripe API response",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Stripe customer data from adapter (imported type)",
+      "owner_component": "../adapters/imports/stripe-imports-interface"
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier type (imported)",
+      "owner_component": "../domain/types"
+    },
+    {
+      "name": "CustomerId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer identifier type (imported and re-exported)",
+      "owner_component": "../domain/types"
+    },
+    {
+      "name": "Customer",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain customer type (imported)",
+      "owner_component": "../domain/types"
+    },
+    {
+      "name": "StripeImporter",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Stripe API adapter interface (imported)",
+      "owner_component": "../adapters/imports/stripe-imports-interface"
+    }
+  ],
+  "functions": [
+    {
+      "name": "importStripeCustomers",
+      "description": "Imports Stripe customers from the tenant's Stripe Connect account, creating or linking reeve customers and back-filling payments. Fetches customers in pages up to pageLimit (default 50), processing each customer individually. Per-customer errors are captured but do not halt the import.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ImportStripeCustomersArgs",
+          "required": true,
+          "default": "",
+          "description": "Import configuration including tenant ID, importer instance, and pagination options",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ImportStripeCustomersResult>",
+      "error_cases": [
+        {
+          "name": "importer_fetch_error",
+          "condition": "importer.fetchCustomers throws an exception",
+          "error_type": "Error",
+          "error_data": {
+            "propagation": "Propagates to caller, halts entire import"
+          }
+        },
+        {
+          "name": "per_customer_error",
+          "condition": "ingestOne throws an exception for a single customer",
+          "error_type": "Error",
+          "error_data": {
+            "handling": "Caught, logged via logger.warn, added to errors array, import continues"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be a valid tenant identifier",
+        "args.importer must be a configured StripeImporter instance",
+        "args.pageLimit defaults to 50 if not provided",
+        "args.pageSize is optional and passed to importer.fetchCustomers if present"
+      ],
+      "postconditions": [
+        "Returns statistics for fetched, created, linked, skipped customers",
+        "Returns total paymentsBackfilled across all customers",
+        "Returns array of errors for any customers that failed to import",
+        "All successfully imported customers have records in imported_external_records",
+        "All successfully imported customers have back-filled payment links"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls importer.fetchCustomers up to pageLimit times",
+        "May create new customers via createCustomer",
+        "May link existing customers via findOrCreateCustomerByEmail",
+        "Records imports via recordImport",
+        "Back-fills payment customer links via backfillPaymentCustomerLinks",
+        "Logs warnings for per-customer failures via logger.warn",
+        "Logs debug messages for payment back-fills via logger.debug"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "importer.fetchCustomers",
+          "description": "Fetches customer pages from Stripe API"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "customers table",
+          "description": "Creates new customers or links to existing via email"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "imported_external_records table",
+          "description": "Records Stripe customer → reeve customer mappings"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "external_payments table",
+          "description": "Back-fills customer links on orphaned payments"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Warns on per-customer failures, debugs payment back-fills"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "ingestOne",
+      "description": "Ingests a single Stripe customer: checks if already imported, creates or links a reeve customer via email dedup, records the import mapping, and back-fills any orphaned payments. Returns the outcome kind (created/linked/skipped) and number of payments back-filled.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "stripe",
+          "type_ref": "StripeCustomer",
+          "required": true,
+          "default": "",
+          "description": "Stripe customer data from API",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestOutcome>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Any persistence function throws (findImportedRecord, findOrCreateCustomerByEmail, createCustomer, recordImport, backfillPaymentCustomerLinks)",
+          "error_type": "Error",
+          "error_data": {
+            "propagation": "Propagates to caller"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid tenant identifier",
+        "stripe.externalId must be present"
+      ],
+      "postconditions": [
+        "If already imported, returns kind='skipped_already_imported' with paymentsBackfilled=0",
+        "If stripe.email is present, finds or creates customer by email",
+        "If stripe.email is absent, creates new customer with display name and description",
+        "Records import mapping in imported_external_records",
+        "Back-fills payments referencing stripe.externalId",
+        "Returns kind='created' if new customer created, 'linked' if existing customer found",
+        "Returns actual count of paymentsBackfilled"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Queries findImportedRecord to check for duplicates",
+        "May call findOrCreateCustomerByEmail if email present",
+        "May call createCustomer if email absent",
+        "Calls recordImport to persist mapping",
+        "Calls backfillPaymentCustomerLinks to link payments",
+        "Logs debug message if paymentsBackfilled > 0"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "customers table",
+          "description": "Creates or links customer record"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "imported_external_records table",
+          "description": "Records Stripe → reeve customer mapping"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "external_payments table",
+          "description": "Back-fills customer ID on orphaned payments"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.debug",
+          "description": "Logs when payments are back-filled"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "preferredDisplayName",
+      "description": "Determines the best display name for a Stripe customer by preferring trimmed name, falling back to trimmed description, or returning null if neither is available.",
+      "inputs": [
+        {
+          "name": "stripe",
+          "type_ref": "StripeCustomer",
+          "required": true,
+          "default": "",
+          "description": "Stripe customer data",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns stripe.name.trim() if stripe.name is truthy after trimming",
+        "Returns stripe.description.trim() if stripe.name is empty/null and stripe.description is truthy after trimming",
+        "Returns null if both name and description are empty/null"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/imports/stripe-imports-interface",
+    "../domain/types",
+    "../observability/logger",
+    "../persistence/customer-emails",
+    "../persistence/customers",
+    "../persistence/external-payments",
+    "../persistence/imported-records"
+  ],
+  "dependency_contracts": {
+    "../adapters/imports/stripe-imports-interface": [
+      "StripeCustomer",
+      "StripeImporter"
+    ],
+    "../domain/types": [
+      "Customer",
+      "CustomerId",
+      "TenantId"
+    ],
+    "../observability/logger": [
+      "logger"
+    ],
+    "../persistence/customer-emails": [
+      "findOrCreateCustomerByEmail"
+    ],
+    "../persistence/customers": [
+      "createCustomer"
+    ],
+    "../persistence/external-payments": [
+      "backfillPaymentCustomerLinks"
+    ],
+    "../persistence/imported-records": [
+      "findImportedRecord",
+      "recordImport"
+    ]
+  },
+  "invariants": [
+    "DEFAULT_PAGE_LIMIT = 50",
+    "Stripe customer external IDs are unique per tenant",
+    "Email-based deduplication is case-sensitive (depends on findOrCreateCustomerByEmail implementation)",
+    "Import source is always 'stripe'",
+    "External type is always 'customer'",
+    "Internal type is always 'customer'",
+    "Per-customer errors never halt the entire import job",
+    "Pagination continues until hasMore=false, nextCursor=null, or pageLimit reached"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "imported_external_records",
+      "customers"
+    ],
+    "writes": [
+      "customers",
+      "imported_external_records",
+      "external_payments"
+    ],
+    "rationale": "Reads from imported_external_records to check for duplicates and customers to perform email dedup. Writes to customers (create/link), imported_external_records (mapping), and external_payments (back-fill customer links).",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "importer.fetchCustomers"
+        ],
+        "rationale": "Calls Stripe API via importer adapter to fetch customer pages"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "logger.warn",
+          "logger.debug"
+        ],
+        "rationale": "Logs per-customer failures at warn level and payment back-fills at debug level"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "stripe_customer_import"
+    ],
+    "rationale": "Owns the job logic for importing Stripe customers, including email-based deduplication, mapping persistence, and payment back-fill orchestration"
+  }
+}

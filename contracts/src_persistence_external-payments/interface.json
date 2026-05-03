@@ -1,0 +1,970 @@
+{
+  "component_id": "src_persistence_external-payments",
+  "name": "External Payments Persistence",
+  "description": "Bitemporal persistence layer for external payment records. Maintains versioned history of payment state changes via valid_from/valid_until temporal columns. Material-diff logic prevents audit noise from idempotent re-imports. Tenant-scoped via RLS. Supports upsert (insert/version/no-op), retrieval by external ID, version history listing, customer-scoped queries, and backfill of customer links.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ExternalPaymentId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type for external payment IDs. Constructed via externalPaymentId helper to ensure type safety.",
+      "owner_component": ""
+    },
+    {
+      "name": "PaymentStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "succeeded",
+        "pending",
+        "failed",
+        "refunded",
+        "partially_refunded",
+        "canceled",
+        "unknown"
+      ],
+      "inner_types": [],
+      "description": "Enumeration of possible payment states from external vendors.",
+      "owner_component": ""
+    },
+    {
+      "name": "ExternalPayment",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "ExternalPaymentId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor identifier (e.g., 'stripe')",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor-native payment ID",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": false,
+          "default": "",
+          "description": "Reeve internal customer link; nullable for payments imported before customer",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Vendor-native customer ID",
+          "validators": []
+        },
+        {
+          "name": "amountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "currency",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "PaymentStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "occurredAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "When the payment event occurred at the vendor",
+          "validators": []
+        },
+        {
+          "name": "refundedAmountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "validFrom",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Bitemporal: when this version became current",
+          "validators": []
+        },
+        {
+          "name": "validUntil",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "Bitemporal: when this version was closed; null for current version",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model for an external payment record. Includes bitemporal validity window (validFrom, validUntil) and both external vendor data and internal reeve mappings (customerId).",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_customer_id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "amount_cents",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Numeric as text from Postgres",
+          "validators": []
+        },
+        {
+          "name": "currency",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "PaymentStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "occurred_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "refunded_amount_cents",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Numeric as text from Postgres",
+          "validators": []
+        },
+        {
+          "name": "valid_from",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "valid_until",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal DB row shape; snake_case fields, numeric fields as strings from Postgres. Not exported.",
+      "owner_component": ""
+    },
+    {
+      "name": "UpsertPaymentArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "amountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "currency",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "PaymentStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "occurredAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "refundedAmountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Vendor JSON payload for audit trail",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for upserting an external payment. Excludes id and validity window, which are managed by the persistence layer.",
+      "owner_component": ""
+    },
+    {
+      "name": "UpsertPaymentResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "payment",
+          "type_ref": "ExternalPayment",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "action",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One of 'inserted', 'unchanged', 'versioned'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of upsert operation, indicating what action was taken.",
+      "owner_component": ""
+    },
+    {
+      "name": "ListPaymentsOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "version",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Either 'current' or 'all'; defaults to 'current'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Options for listing payments; controls whether to return only current versions or full history.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "externalPaymentId",
+      "description": "Type-safe constructor for ExternalPaymentId. Casts a string to the branded type.",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "ExternalPaymentId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns the input string cast to ExternalPaymentId"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowToPayment",
+      "description": "Converts a database Row to the ExternalPayment domain model. Parses numeric string fields to integers, applies type branding, handles nullable customer_id.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "ExternalPayment",
+      "error_cases": [
+        {
+          "name": "parse_error",
+          "condition": "row.amount_cents or row.refunded_amount_cents is not a valid integer",
+          "error_type": "NaN or parsing exception from Number.parseInt",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "row.amount_cents is parseable as base-10 integer",
+        "row.refunded_amount_cents is parseable as base-10 integer"
+      ],
+      "postconditions": [
+        "Returned payment.id is branded ExternalPaymentId",
+        "Returned payment.tenantId is branded TenantId",
+        "Returned payment.customerId is null if row.customer_id is null, otherwise branded CustomerId",
+        "Numeric fields are converted from string to number"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "paymentMaterialDiff",
+      "description": "Compares current row to incoming args to detect material changes. Excludes customer_id (reeve-internal) from comparison. Returns true if any vendor-sourced field differs.",
+      "inputs": [
+        {
+          "name": "current",
+          "type_ref": "Row & { raw: unknown }",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "incoming",
+          "type_ref": "UpsertPaymentArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [
+        "current.amount_cents is parseable as base-10 integer",
+        "current.refunded_amount_cents is parseable as base-10 integer"
+      ],
+      "postconditions": [
+        "Returns true if any of: externalCustomerId, amountCents, currency, status, description, occurredAt, refundedAmountCents, or raw differs",
+        "Returns false if all compared fields match"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "upsertExternalPayment",
+      "description": "Versioned upsert for external payment. Opens transaction, checks for current version by (externalVendor, externalId), performs material-diff check. If unchanged, commits no-op. If changed or new, closes current version (if exists) and inserts new version. Three outcomes: 'inserted' (new), 'unchanged' (no-op), 'versioned' (updated).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "UpsertPaymentArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<UpsertPaymentResult>",
+      "error_cases": [
+        {
+          "name": "transaction_error",
+          "condition": "Any query fails during transaction",
+          "error_type": "Error (re-thrown after ROLLBACK)",
+          "error_data": {}
+        },
+        {
+          "name": "no_row_returned",
+          "condition": "INSERT returns no row",
+          "error_type": "Error('upsertExternalPayment returned no row')",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error from withTenant",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid and tenant context can be established via withTenant"
+      ],
+      "postconditions": [
+        "Transaction committed on success",
+        "If no current row exists, inserts new row with action='inserted'",
+        "If current row exists and matches materially, returns action='unchanged' without new insert",
+        "If current row exists and differs, closes it (sets valid_until=now()) and inserts new version with action='versioned'",
+        "Returned payment has all fields populated from DB RETURNING clause"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Begins and commits/rolls back database transaction",
+        "May UPDATE external_payments to close current version",
+        "May INSERT new version into external_payments"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_payments table",
+          "description": "Closes current version and/or inserts new version"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getExternalPaymentByExternalId",
+      "description": "Retrieves the current version of a payment by (externalVendor, externalId). Returns null if not found or if all versions are closed.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ExternalPayment | null>",
+      "error_cases": [
+        {
+          "name": "query_error",
+          "condition": "Database query fails",
+          "error_type": "Error from client.query",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error from withTenant",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid and tenant context can be established via withTenant"
+      ],
+      "postconditions": [
+        "Returns ExternalPayment if a current version (valid_until IS NULL) exists",
+        "Returns null if no current version found"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "external_payments table",
+          "description": "Reads current version by external vendor/ID"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listPaymentVersions",
+      "description": "Retrieves all historical versions of a payment by (externalVendor, externalId), ordered by valid_from ascending. Returns full bitemporal audit trail.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly ExternalPayment[]>",
+      "error_cases": [
+        {
+          "name": "query_error",
+          "condition": "Database query fails",
+          "error_type": "Error from client.query",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error from withTenant",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid and tenant context can be established via withTenant"
+      ],
+      "postconditions": [
+        "Returns array of all versions (both current and closed) for the payment",
+        "Array is ordered by valid_from ASC",
+        "Empty array if payment never existed"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "external_payments table",
+          "description": "Reads all versions by external vendor/ID"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listPaymentsForCustomer",
+      "description": "Lists payments for a given customerId. Defaults to current versions only; can request all historical versions via options.version='all'. Results ordered by occurredAt DESC, then validFrom DESC.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "ListPaymentsOptions",
+          "required": false,
+          "default": "{}",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly ExternalPayment[]>",
+      "error_cases": [
+        {
+          "name": "query_error",
+          "condition": "Database query fails",
+          "error_type": "Error from client.query",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error from withTenant",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid and tenant context can be established via withTenant"
+      ],
+      "postconditions": [
+        "Returns array of payments for customerId",
+        "If options.version is 'current' or omitted, only returns rows where valid_until IS NULL",
+        "If options.version is 'all', returns all versions",
+        "Results ordered by occurred_at DESC, valid_from DESC"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "external_payments table",
+          "description": "Reads payments by customer_id"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "backfillPaymentCustomerLinks",
+      "description": "Updates customer_id on currently-valid payment rows that match (externalVendor, externalCustomerId) and have customer_id=NULL. Used to link payments imported before customer records. Returns count of updated rows. Closed versions remain unchanged.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<number>",
+      "error_cases": [
+        {
+          "name": "query_error",
+          "condition": "Database query fails",
+          "error_type": "Error from client.query",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error from withTenant",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid and tenant context can be established via withTenant"
+      ],
+      "postconditions": [
+        "All currently-valid payments (valid_until IS NULL) with matching externalVendor and externalCustomerId and customer_id=NULL have customer_id set to the provided customerId",
+        "Returns count of updated rows",
+        "Closed versions (valid_until IS NOT NULL) are not modified"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "UPDATEs external_payments rows to set customer_id"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_payments table",
+          "description": "Sets customer_id on matching null-customer rows"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "CustomerId",
+      "TenantId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All payment rows are tenant-scoped via RLS enforced by withTenant",
+    "Only one current version (valid_until IS NULL) exists per (tenant_id, external_vendor, external_id)",
+    "Material-diff comparison excludes customer_id to allow backfill without triggering new versions",
+    "Bitemporal versioning: new versions close prior version by setting valid_until=now()",
+    "Idempotent re-imports of unchanged payments return action='unchanged' without creating new versions"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "external_payments"
+    ],
+    "writes": [
+      "external_payments"
+    ],
+    "rationale": "Persistence layer for bitemporal external payment records. Reads current and historical versions; writes via versioned upsert and customer-link backfill.",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "transactional",
+        "fields": [
+          "id",
+          "tenant_id",
+          "external_vendor",
+          "external_id",
+          "customer_id",
+          "external_customer_id",
+          "amount_cents",
+          "currency",
+          "status",
+          "description",
+          "occurred_at",
+          "refunded_amount_cents",
+          "valid_from",
+          "valid_until",
+          "raw"
+        ],
+        "rationale": "Reads payment records for upsert diff checks, retrieval, and listing"
+      },
+      {
+        "type": "database_write",
+        "classification": "transactional",
+        "fields": [
+          "valid_until",
+          "customer_id"
+        ],
+        "rationale": "Closes current versions and backfills customer links"
+      },
+      {
+        "type": "database_insert",
+        "classification": "transactional",
+        "fields": [
+          "tenant_id",
+          "external_vendor",
+          "external_id",
+          "customer_id",
+          "external_customer_id",
+          "amount_cents",
+          "currency",
+          "status",
+          "description",
+          "occurred_at",
+          "refunded_amount_cents",
+          "raw"
+        ],
+        "rationale": "Inserts new payment versions on upsert"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "external_payments"
+    ],
+    "rationale": "Owns the bitemporal versioning logic and persistence contract for external payment records. Authoritative for material-diff semantics and customer-link backfill."
+  }
+}

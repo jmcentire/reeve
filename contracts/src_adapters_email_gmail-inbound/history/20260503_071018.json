@@ -1,0 +1,805 @@
+{
+  "component_id": "src_adapters_email_gmail-inbound",
+  "name": "Gmail Inbound Email Fetcher",
+  "description": "Polls the Gmail REST API to fetch inbound email messages using OAuth tokens. Uses a cursor-based pagination model with unix timestamps (simpler than Gmail's historyId approach). Handles token refresh via Signet helper, parses Gmail message payloads into normalized InboundEmailMessage structures, and extracts both text and HTML bodies from MIME parts.",
+  "version": 1,
+  "types": [
+    {
+      "name": "GmailInboundConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "signet",
+          "type_ref": "SignetClient",
+          "required": true,
+          "default": "",
+          "description": "Signet client for token management",
+          "validators": []
+        },
+        {
+          "name": "googleOauthProvider",
+          "type_ref": "OauthProvider",
+          "required": true,
+          "default": "",
+          "description": "OAuth provider for Google authentication",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "function",
+          "required": false,
+          "default": "",
+          "description": "Optional fetch implementation for HTTP requests",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for GmailInboundFetcher",
+      "owner_component": ""
+    },
+    {
+      "name": "MessagesListResponse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "messages",
+          "type_ref": "list[{id: string, threadId: string}]",
+          "required": false,
+          "default": "",
+          "description": "Array of message stubs with id and threadId",
+          "validators": []
+        },
+        {
+          "name": "nextPageToken",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Pagination token for next page",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Gmail API messages.list response structure",
+      "owner_component": ""
+    },
+    {
+      "name": "MessageHeader",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Header name",
+          "validators": []
+        },
+        {
+          "name": "value",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Header value",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Email message header name-value pair",
+      "owner_component": ""
+    },
+    {
+      "name": "MessagePart",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "partId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Part identifier",
+          "validators": []
+        },
+        {
+          "name": "mimeType",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "MIME type of the part",
+          "validators": []
+        },
+        {
+          "name": "headers",
+          "type_ref": "list[MessageHeader]",
+          "required": false,
+          "default": "",
+          "description": "Headers for this part",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "{data?: string}",
+          "required": false,
+          "default": "",
+          "description": "Body data (base64url encoded)",
+          "validators": []
+        },
+        {
+          "name": "parts",
+          "type_ref": "list[MessagePart]",
+          "required": false,
+          "default": "",
+          "description": "Nested MIME parts",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "MIME part of a Gmail message (recursive structure)",
+      "owner_component": ""
+    },
+    {
+      "name": "MessageResponse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Message ID",
+          "validators": []
+        },
+        {
+          "name": "threadId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Thread ID",
+          "validators": []
+        },
+        {
+          "name": "historyId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Gmail history ID",
+          "validators": []
+        },
+        {
+          "name": "internalDate",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Milliseconds since epoch as string",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "MessagePart",
+          "required": false,
+          "default": "",
+          "description": "Message MIME payload",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Gmail API messages.get response structure",
+      "owner_component": ""
+    },
+    {
+      "name": "GmailInboundFetcher",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "google",
+          "description": "Always 'google'",
+          "validators": []
+        },
+        {
+          "name": "config",
+          "type_ref": "GmailInboundConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration object",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "function",
+          "required": true,
+          "default": "",
+          "description": "HTTP fetch implementation",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Gmail inbound email fetcher implementing InboundEmailFetcher interface",
+      "owner_component": ""
+    },
+    {
+      "name": "EmailBodies",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "text",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Plain text body",
+          "validators": []
+        },
+        {
+          "name": "html",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "HTML body",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Extracted text and HTML bodies from message payload",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "GmailInboundFetcher.constructor",
+      "description": "Initializes GmailInboundFetcher with config and sets fetchImpl to config.fetchImpl or global fetch",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "GmailInboundConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration object",
+          "validators": []
+        }
+      ],
+      "output_type": "GmailInboundFetcher",
+      "error_cases": [],
+      "preconditions": [
+        "config must be provided"
+      ],
+      "postconditions": [
+        "fetchImpl is set to config.fetchImpl or global fetch",
+        "vendor is set to 'google'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "mutates_state"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this.config",
+          "description": "Stores config reference"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "this.fetchImpl",
+          "description": "Sets fetch implementation"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "GmailInboundFetcher.fetch",
+      "description": "Fetches inbound email messages from Gmail API using cursor-based pagination. Retrieves messages after a given timestamp, processes them oldest-first, and returns with updated cursor.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchInboundArgs",
+          "required": true,
+          "default": "",
+          "description": "Fetch arguments including tenantId, cursor, limit, and bootstrapSince",
+          "validators": []
+        }
+      ],
+      "output_type": "FetchInboundResult",
+      "error_cases": [
+        {
+          "name": "TokenRefreshError",
+          "condition": "ensureFreshAccessToken fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "GmailListError",
+          "condition": "Gmail messages.list API returns non-ok status",
+          "error_type": "Error",
+          "error_data": {
+            "message": "gmail messages.list failed: {status} {body}"
+          }
+        },
+        {
+          "name": "GmailGetError",
+          "condition": "Gmail messages.get API returns non-ok status",
+          "error_type": "Error",
+          "error_data": {
+            "message": "gmail messages.get failed: {status} {body}"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "OAuth tokens must exist for the tenant"
+      ],
+      "postconditions": [
+        "Returns messages in chronological order (oldest first)",
+        "nextCursor is >= input cursor",
+        "messages.length <= args.limit (default 50, max 500)",
+        "hasMore indicates if nextPageToken exists"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "network_call"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+          "description": "Calls Gmail API to list messages"
+        },
+        {
+          "kind": "network_call",
+          "target": "https://gmail.googleapis.com/gmail/v1/users/me/messages/{id}",
+          "description": "Calls Gmail API to fetch each message detail"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "GmailInboundFetcher.fetchMessage",
+      "description": "Private method that fetches a single message by ID from Gmail API with format=full and parses into InboundEmailMessage",
+      "inputs": [
+        {
+          "name": "accessToken",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth access token",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Gmail message ID",
+          "validators": []
+        }
+      ],
+      "output_type": "InboundEmailMessage",
+      "error_cases": [
+        {
+          "name": "GmailGetError",
+          "condition": "Gmail API returns non-ok status",
+          "error_type": "Error",
+          "error_data": {
+            "message": "gmail messages.get failed: {status} {body}"
+          }
+        }
+      ],
+      "preconditions": [
+        "accessToken must be valid",
+        "id must be a valid Gmail message ID"
+      ],
+      "postconditions": [
+        "Returns parsed InboundEmailMessage"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "network_call"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Gmail API messages.get",
+          "description": "Fetches message detail"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseGmailMessage",
+      "description": "Parses a Gmail MessageResponse into normalized InboundEmailMessage structure. Extracts headers, from/to addresses, subject, bodies, and metadata.",
+      "inputs": [
+        {
+          "name": "msg",
+          "type_ref": "MessageResponse",
+          "required": true,
+          "default": "",
+          "description": "Gmail API message response",
+          "validators": []
+        }
+      ],
+      "output_type": "InboundEmailMessage",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns InboundEmailMessage with all fields populated",
+        "fromAddress is normalized (lowercase, trimmed)",
+        "to addresses are normalized (lowercase, trimmed)",
+        "receivedAt defaults to Date.now() if internalDate is missing",
+        "bodyText and bodyHtml are extracted from payload MIME parts",
+        "raw contains historyId if present, otherwise empty object"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "none"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "extractBodies",
+      "description": "Recursively walks MessagePart tree to extract first text/plain and text/html parts, decoding base64url-encoded body data. Uses closure variable capture for text and html.",
+      "inputs": [
+        {
+          "name": "payload",
+          "type_ref": "MessagePart | undefined",
+          "required": true,
+          "default": "",
+          "description": "Root MIME part of message",
+          "validators": []
+        }
+      ],
+      "output_type": "EmailBodies",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns object with text and html fields (both string | null)",
+        "text is the first text/plain part found, or null",
+        "html is the first text/html part found, or null",
+        "Only first occurrence of each MIME type is captured"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "none"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "decodeBase64Url",
+      "description": "Decodes Gmail's base64url-encoded strings (using '-' and '_' instead of '+' and '/') to UTF-8 text",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Base64url-encoded string",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [
+        {
+          "name": "InvalidBase64Error",
+          "condition": "s is not valid base64url",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "s must be valid base64url"
+      ],
+      "postconditions": [
+        "Returns UTF-8 decoded string"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "none"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "extractEmailAddress",
+      "description": "Extracts email address from RFC5322-formatted string (e.g., 'Name <email@example.com>' or 'email@example.com'). Returns normalized lowercase trimmed address.",
+      "inputs": [
+        {
+          "name": "rfc5322",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "RFC5322 formatted email address",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns email address extracted from angle brackets if present",
+        "Otherwise returns entire string",
+        "Result is trimmed and lowercased"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "none"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseAddresses",
+      "description": "Parses comma-separated RFC5322 email addresses into array of normalized addresses",
+      "inputs": [
+        {
+          "name": "rfc5322",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Comma-separated email addresses",
+          "validators": []
+        }
+      ],
+      "output_type": "string[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns empty array if input is empty/falsy",
+        "Returns array of normalized email addresses split by comma",
+        "Each address is processed by extractEmailAddress"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "none"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseCursor",
+      "description": "Parses cursor string to unix timestamp number. Returns null for invalid/missing cursors.",
+      "inputs": [
+        {
+          "name": "cursor",
+          "type_ref": "string | null | undefined",
+          "required": true,
+          "default": "",
+          "description": "Cursor string (unix timestamp)",
+          "validators": []
+        }
+      ],
+      "output_type": "number | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if cursor is null, undefined, or empty",
+        "Returns null if cursor cannot be converted to finite number",
+        "Returns numeric unix timestamp otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "none"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "cursorOf",
+      "description": "Converts unix timestamp (seconds) to cursor string",
+      "inputs": [
+        {
+          "name": "unixSeconds",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Unix timestamp in seconds",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns string representation of unixSeconds"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "none"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "toUnixSeconds",
+      "description": "Converts JavaScript Date to unix timestamp in seconds (floored)",
+      "inputs": [
+        {
+          "name": "d",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "JavaScript Date object",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns floored unix timestamp in seconds"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "none"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "hoursAgo",
+      "description": "Returns Date object representing n hours before current time",
+      "inputs": [
+        {
+          "name": "n",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of hours",
+          "validators": []
+        }
+      ],
+      "output_type": "Date",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Date object n hours before Date.now()"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "none"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../signet/interface",
+    "../../signet/token-refresh",
+    "../oauth/interface",
+    "./inbound-interface"
+  ],
+  "dependency_contracts": {
+    "../../signet/interface": [
+      "SignetClient"
+    ],
+    "../../signet/token-refresh": [
+      "ensureFreshAccessToken"
+    ],
+    "../oauth/interface": [
+      "OauthProvider"
+    ],
+    "./inbound-interface": [
+      "FetchInboundArgs",
+      "FetchInboundResult",
+      "InboundEmailFetcher",
+      "InboundEmailMessage"
+    ]
+  },
+  "invariants": [
+    "GMAIL_API = 'https://gmail.googleapis.com/gmail/v1'",
+    "vendor field is always 'google' for GmailInboundFetcher",
+    "Default fetch limit is 50, maximum is 500",
+    "Cursor model uses unix timestamps in seconds",
+    "Messages are returned oldest-first (Gmail API returns newest-first, so they are reversed)",
+    "Default bootstrap period is 1 hour ago if no cursor provided",
+    "Only first text/plain and text/html parts are extracted from MIME tree",
+    "Email addresses are normalized to lowercase and trimmed",
+    "Base64url uses '-' and '_' instead of '+' and '/'",
+    "receivedAt defaults to Date.now() if internalDate is missing"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "Gmail REST API"
+    ],
+    "writes": [],
+    "rationale": "Reads from Gmail API (external network), writes nothing to persistent storage",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "Gmail messages.list",
+          "Gmail messages.get"
+        ],
+        "rationale": "Polls Gmail API to fetch inbound email messages"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "gmail-inbound-email-fetching"
+    ],
+    "rationale": "Owns the responsibility for polling Gmail REST API and parsing inbound messages into normalized format"
+  }
+}

@@ -1,0 +1,200 @@
+{
+  "component_id": "src_plugins_bootstrap",
+  "name": "Plugin Bootstrap",
+  "description": "Loads first-party plugins from the plugins/ directory at process startup. Provides idempotent initialization that prevents duplicate loading and allows test reset. Registers builtin projections as a side effect of module import.",
+  "version": 1,
+  "types": [
+    {
+      "name": "LoadedPlugin",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "manifest",
+          "type_ref": "PluginManifest",
+          "required": true,
+          "default": "",
+          "description": "Plugin manifest containing id and other metadata",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Imported from loader module; represents a loaded plugin with manifest",
+      "owner_component": "src.plugins.loader"
+    }
+  ],
+  "functions": [
+    {
+      "name": "pluginsRootDir",
+      "description": "Resolves the project's plugins/ directory relative to this module's location. Works in both dev (tsx running from src/) and prod (compiled JS in dist/) environments.",
+      "inputs": [],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "import.meta.url must be valid and resolvable"
+      ],
+      "postconditions": [
+        "Returns absolute path to plugins/ directory"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "reads_file"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "import.meta.url",
+          "description": "Resolves current module location via fileURLToPath"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "bootstrapFirstPartyPlugins",
+      "description": "Idempotent bootstrap function that loads all first-party plugins from the plugins/ directory. On first call, loads plugins and sets bootstrapped flag. Subsequent calls return cached plugin list with debug log.",
+      "inputs": [],
+      "output_type": "Promise<readonly LoadedPlugin[]>",
+      "error_cases": [
+        {
+          "name": "plugin_load_error",
+          "condition": "loadPluginsFromDirectory throws an error",
+          "error_type": "Error (re-thrown)",
+          "error_data": {
+            "logged": "true",
+            "message": "err.message or String(err)"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "bootstrapped flag is set to true on successful first load",
+        "Returns list of loaded plugins",
+        "Logs info on successful load with count and plugin IDs"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Mutates module-level bootstrapped flag",
+        "Logs to logger (debug/info/error)",
+        "Calls loadPluginsFromDirectory which may read filesystem",
+        "Calls listLoadedPlugins on subsequent invocations"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "bootstrapped",
+          "description": "Sets module-level bootstrapped flag to true on first successful load"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs debug on re-entry, info on success, error on failure"
+        },
+        {
+          "kind": "reads_file",
+          "target": "plugins directory",
+          "description": "Reads plugin files via loadPluginsFromDirectory"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "__test_resetBootstrap",
+      "description": "Test-only function that resets the bootstrap state by setting bootstrapped flag to false. Allows tests to re-trigger plugin loading.",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "bootstrapped flag is set to false"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates module-level bootstrapped flag"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "bootstrapped",
+          "description": "Resets module-level bootstrapped flag to false"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:path",
+    "node:url",
+    "src.observability.logger",
+    "src.plugins.projections.builtin",
+    "src.plugins.loader"
+  ],
+  "dependency_contracts": {
+    "src.plugins.loader": [
+      "LoadedPlugin",
+      "listLoadedPlugins",
+      "loadPluginsFromDirectory"
+    ],
+    "src.observability.logger": [
+      "logger"
+    ],
+    "node:path": [
+      "resolve"
+    ],
+    "node:url": [
+      "fileURLToPath"
+    ]
+  },
+  "invariants": [
+    "bootstrapped flag starts as false",
+    "bootstrapped flag is set to true only after successful plugin load",
+    "Multiple calls to bootstrapFirstPartyPlugins are safe (idempotent)",
+    "Module imports ./projections/builtin.js for side effects on module load"
+  ],
+  "requires": [],
+  "processing_register": "Handles first-party plugin bootstrap lifecycle: discovers plugins/ directory, loads plugin code and manifests, maintains idempotent loading state, provides test reset capability",
+  "data_access": {
+    "reads": [
+      "filesystem"
+    ],
+    "writes": [],
+    "rationale": "Reads plugin files from plugins/ directory via loadPluginsFromDirectory",
+    "side_effects": [
+      {
+        "type": "filesystem_read",
+        "classification": "first_party_plugins",
+        "fields": [
+          "plugins/"
+        ],
+        "rationale": "Loads first-party plugin manifests and code from plugins/ directory"
+      },
+      {
+        "type": "module_state_mutation",
+        "classification": "internal",
+        "fields": [
+          "bootstrapped"
+        ],
+        "rationale": "Maintains module-level flag to ensure idempotent loading"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "debug",
+          "info",
+          "error"
+        ],
+        "rationale": "Logs bootstrap lifecycle events for debugging and monitoring"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "first_party_plugin_lifecycle"
+    ],
+    "rationale": "Owns the process of loading and registering first-party plugins at startup"
+  }
+}

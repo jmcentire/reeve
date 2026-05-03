@@ -1,0 +1,303 @@
+{
+  "component_id": "src_jobs_scheduler",
+  "name": "Job Scheduler",
+  "description": "Scheduled-job runtime for reeve using pg-boss. Orchestrates periodic polling of Gmail and Google Calendar, outbound action shipping, message drafting, morning summaries, and event-driven pricing bootstrap jobs. Each job runs in isolation to prevent vendor latency from starving other cycles. Designed to run as a separate process from the web server for independent scaling and fault isolation.",
+  "version": 1,
+  "types": [
+    {
+      "name": "StartSchedulerOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "gmailCron",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Override the gmail cron (tests). Default: every minute ('* * * * *')",
+          "validators": []
+        },
+        {
+          "name": "calendarCron",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Override the calendar cron (tests). Default: every minute ('* * * * *')",
+          "validators": []
+        },
+        {
+          "name": "outboundCron",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Override the outbound cron (tests). Default: every minute ('* * * * *')",
+          "validators": []
+        },
+        {
+          "name": "draftCron",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Override the draft cron (tests). Default: every minute ('* * * * *')",
+          "validators": []
+        },
+        {
+          "name": "morningSummaryCron",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Override the morning-summary cron (tests). Default: every 15 minutes ('*/15 * * * *')",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration options for overriding default cron schedules, primarily used in tests",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "startScheduler",
+      "description": "Initializes and starts the pg-boss scheduler with all job workers. Registers cron jobs for Gmail polling, Google Calendar polling, outbound action shipping, message drafting, and morning summaries. Also registers an event-driven worker for pricing bootstrap jobs. Returns early with a warning if already started, or silently if required environment variables are missing.",
+      "inputs": [
+        {
+          "name": "options",
+          "type_ref": "StartSchedulerOptions",
+          "required": false,
+          "default": "{}",
+          "description": "Optional configuration to override default cron schedules",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "PgBossStartFailure",
+          "condition": "boss.start() throws (e.g., database connection failure)",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "WorkerRegistrationFailure",
+          "condition": "boss.work() throws during worker registration",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "ScheduleRegistrationFailure",
+          "condition": "boss.schedule() throws during cron registration",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "If scheduler is to start successfully, env.GCP_REEVE_OAUTH_CLIENT_ID must be set",
+        "If scheduler is to start successfully, env.GCP_REEVE_OAUTH_CLIENT_SECRET must be set",
+        "If scheduler is to start successfully, env.ANTHROPIC_API_KEY must be set",
+        "env.DATABASE_URL must be set for pg-boss connection"
+      ],
+      "postconditions": [
+        "If boss was already started, logs warning and returns without changes",
+        "If OAuth credentials missing, logs info and returns without starting",
+        "If ANTHROPIC_API_KEY missing, logs info and returns without starting",
+        "If all preconditions met: boss is initialized and started",
+        "If all preconditions met: 5 cron jobs scheduled (gmail, calendar, outbound, draft, morning-summary)",
+        "If all preconditions met: 1 event-driven worker registered (pricing-bootstrap)",
+        "Module-level boss variable is set to PgBoss instance on success",
+        "Error event listener registered on boss instance",
+        "All workers registered with boss before scheduling begins"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Mutates module-level 'boss' variable",
+        "Calls loadEnv() to read environment variables",
+        "Creates GoogleOauthProvider instance",
+        "Calls getSignet()",
+        "Creates GmailInboundFetcher instance",
+        "Creates GoogleCalendarFetcher instance",
+        "Creates GmailTenantSender instance",
+        "Creates AnthropicTransport instance",
+        "Conditionally creates ResendEmailSender or noop EmailSender",
+        "Creates PgBoss instance connected to DATABASE_URL",
+        "Calls boss.start() - connects to PostgreSQL",
+        "Registers 6 job workers with pg-boss",
+        "Schedules 5 cron jobs with pg-boss",
+        "Logs warning if scheduler already started",
+        "Logs info if OAuth not configured",
+        "Logs info if ANTHROPIC_API_KEY not configured",
+        "Logs info when scheduler starts successfully",
+        "Logs info on each job cycle completion",
+        "Logs error on job cycle failure",
+        "Logs error on pg-boss errors via event listener"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "boss module variable",
+          "description": "Sets global boss variable to PgBoss instance"
+        },
+        {
+          "kind": "network_call",
+          "target": "PostgreSQL database",
+          "description": "Connects to DATABASE_URL via pg-boss.start()"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs warnings, info, and errors for scheduler lifecycle events"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "stopScheduler",
+      "description": "Gracefully stops the pg-boss scheduler and clears the module-level boss reference. Returns immediately if scheduler is not running.",
+      "inputs": [],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "GracefulStopFailure",
+          "condition": "boss.stop() throws during graceful shutdown",
+          "error_type": "Error",
+          "error_data": {
+            "note": "boss is still set to undefined in finally block despite error"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If boss is undefined, returns immediately without action",
+        "If boss is defined, calls boss.stop with graceful shutdown",
+        "boss module variable is always set to undefined after execution (even if stop() throws)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls boss.stop({ graceful: true }) if boss is defined",
+        "Sets module-level boss variable to undefined"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "boss module variable",
+          "description": "Clears global boss variable in finally block"
+        },
+        {
+          "kind": "network_call",
+          "target": "PostgreSQL database",
+          "description": "Gracefully disconnects from database via boss.stop()"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "pg-boss",
+    "../adapters/calendar/google",
+    "../adapters/email/gmail-inbound",
+    "../adapters/email/gmail-outbound",
+    "../adapters/email/interface",
+    "../adapters/email/resend",
+    "../adapters/llm/anthropic",
+    "../adapters/oauth/google",
+    "../config/env",
+    "../observability/logger",
+    "../signet/stub",
+    "./draft-inbound",
+    "./morning-summary",
+    "./outbound-action",
+    "./poll-calendar",
+    "./poll-gmail",
+    "./pricing-bootstrap-from-onboarding"
+  ],
+  "dependency_contracts": {
+    "../config/env": [
+      "loadEnv"
+    ],
+    "../observability/logger": [
+      "logger"
+    ],
+    "../signet/stub": [
+      "getSignet"
+    ],
+    "./poll-gmail": [
+      "pollAllTenantsForEmail"
+    ],
+    "./poll-calendar": [
+      "pollAllTenantsForCalendar"
+    ],
+    "./outbound-action": [
+      "shipOutboundActions"
+    ],
+    "./draft-inbound": [
+      "draftPendingMessages"
+    ],
+    "./morning-summary": [
+      "runMorningSummaryCycle"
+    ],
+    "./pricing-bootstrap-from-onboarding": [
+      "runPricingBootstrapJob",
+      "PRICING_BOOTSTRAP_QUEUE"
+    ]
+  },
+  "invariants": [
+    "GMAIL_CYCLE_NAME = 'reeve.poll-gmail-all-tenants'",
+    "CALENDAR_CYCLE_NAME = 'reeve.poll-calendar-all-tenants'",
+    "OUTBOUND_CYCLE_NAME = 'reeve.ship-outbound-actions'",
+    "DRAFT_CYCLE_NAME = 'reeve.draft-pending-messages'",
+    "MORNING_SUMMARY_CYCLE_NAME = 'reeve.morning-summary'",
+    "DEFAULT_CRON = '* * * * *' (every minute)",
+    "MORNING_SUMMARY_CRON = '*/15 * * * *' (every 15 minutes)",
+    "boss is either undefined or a running PgBoss instance",
+    "At most one PgBoss instance per module (singleton pattern enforced by early return)",
+    "Scheduler only starts if GCP_REEVE_OAUTH_CLIENT_ID, GCP_REEVE_OAUTH_CLIENT_SECRET, and ANTHROPIC_API_KEY are all set",
+    "All job workers are registered before any cron schedules are created",
+    "Each job cycle logs its duration_ms on completion"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "PostgreSQL via pg-boss"
+    ],
+    "writes": [
+      "PostgreSQL via pg-boss"
+    ],
+    "rationale": "pg-boss uses PostgreSQL as its job queue backend. startScheduler connects to DATABASE_URL and reads/writes job state, schedules, and completion status.",
+    "side_effects": [
+      {
+        "type": "database_connection",
+        "classification": "persistent",
+        "fields": [
+          "boss.start()"
+        ],
+        "rationale": "Establishes persistent PostgreSQL connection for job queue operations"
+      },
+      {
+        "type": "job_worker_registration",
+        "classification": "configuration",
+        "fields": [
+          "boss.work()"
+        ],
+        "rationale": "Registers 6 job workers with pg-boss"
+      },
+      {
+        "type": "cron_schedule",
+        "classification": "configuration",
+        "fields": [
+          "boss.schedule()"
+        ],
+        "rationale": "Schedules 5 cron jobs with pg-boss"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "job-scheduling",
+      "background-polling"
+    ],
+    "rationale": "This component owns the scheduling and orchestration of all background jobs in the reeve system, including email/calendar polling, outbound actions, drafting, and morning summaries"
+  }
+}

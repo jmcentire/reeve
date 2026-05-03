@@ -1,0 +1,384 @@
+{
+  "component_id": "src_domain_operator-authority",
+  "name": "Operator Authority",
+  "description": "Pure predicates over OperatorRole that determine authorization boundaries for operators. Provides role-based permission checks (policy changes, work actions, financial actions), visibility rules (customer messages, financials), review queue scoping, and action categorization. All functions are pure (no side effects, no DB) for cheap composition in web route handlers and review-queue projections.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ActionCategory",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "'work'",
+        "'financial'",
+        "'policy'",
+        "'restricted_op'"
+      ],
+      "description": "Category of action that drives role-scoped UI visibility and permission checks. Orthogonal to ReviewClass strictness measures.",
+      "owner_component": ""
+    },
+    {
+      "name": "ReviewQueueScope",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "{ kind: 'all' }",
+        "{ kind: 'own_plus_operations' }",
+        "{ kind: 'own_only' }",
+        "{ kind: 'financial_only' }"
+      ],
+      "inner_types": [],
+      "description": "Defines what subset of the review queue an operator role can see. Determines projection filtering for review-queue queries.",
+      "owner_component": ""
+    },
+    {
+      "name": "OperatorRole",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Operator role type imported from domain types. Expected values: 'owner', 'journeyman', 'apprentice', 'bookkeeper', 'read_only'.",
+      "owner_component": "src_domain_types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "actionCategoryFor",
+      "description": "Maps an action_type string to its ActionCategory. Unknown types fall back to 'work' — the default for agent-proposed work actions. Financial types: issue_refund, reply_to_dispute, send_payment_reminder, send_quote, propose_pricing_model. Policy types: set_tenant_policy. Restricted-op types: close_account, export_data, grant_capability.",
+      "inputs": [
+        {
+          "name": "actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The action type identifier to categorize",
+          "validators": []
+        }
+      ],
+      "output_type": "ActionCategory",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns 'financial' if actionType is in FINANCIAL_ACTION_TYPES",
+        "Returns 'policy' if actionType is in POLICY_ACTION_TYPES",
+        "Returns 'restricted_op' if actionType is in RESTRICTED_OP_ACTION_TYPES",
+        "Returns 'work' for any other actionType (safe fallback)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "canProposePolicyChanges",
+      "description": "Determines if a role can propose policy changes (pricing rules, refund caps, hypervisor thresholds, plugin install/uninstall). Only owners can propose policy changes — they are the legal merchant of record per tenant.",
+      "inputs": [
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "The operator role to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if and only if role === 'owner'",
+        "Returns false for all other roles"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "canProposeWorkActions",
+      "description": "Determines if a role can propose work-shaped actions (send messages, schedule jobs, create invoices). Bookkeepers handle money but not customer-facing work; read-only operators propose nothing.",
+      "inputs": [
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "The operator role to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if role is 'owner', 'journeyman', or 'apprentice'",
+        "Returns false for 'bookkeeper' and 'read_only'"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "canProposeFinancialActions",
+      "description": "Determines if a role can propose financial actions (refunds, write-offs, payment reconciliation). Bookkeepers are financial-operations specialists.",
+      "inputs": [
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "The operator role to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if role is 'owner' or 'bookkeeper'",
+        "Returns false for all other roles"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "canSeeCustomerMessages",
+      "description": "Determines if a role can see full-fidelity customer messages containing PII and trade context. Journeyman and apprentice need messages for their work; bookkeepers and read-only operators see redacted projections only.",
+      "inputs": [
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "The operator role to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns false if role is 'bookkeeper' or 'read_only'",
+        "Returns true for 'owner', 'journeyman', and 'apprentice'"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "canSeeFinancials",
+      "description": "Determines if a role can see financial data. Owners, bookkeepers, and read-only operators (outside accountants, compliance reviewers) have access.",
+      "inputs": [
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "The operator role to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if role is 'owner', 'bookkeeper', or 'read_only'",
+        "Returns false for 'journeyman' and 'apprentice'"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "reviewQueueScopeFor",
+      "description": "Returns the review-queue scope for a given role. Owners and read-only operators see everything; journeymen see operations-related items plus their own; apprentices see only their own; bookkeepers see only financial items.",
+      "inputs": [
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "The operator role to determine scope for",
+          "validators": []
+        }
+      ],
+      "output_type": "ReviewQueueScope",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns { kind: 'all' } for 'owner' and 'read_only'",
+        "Returns { kind: 'own_plus_operations' } for 'journeyman'",
+        "Returns { kind: 'own_only' } for 'apprentice'",
+        "Returns { kind: 'financial_only' } for 'bookkeeper'"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "actionCategoriesVisibleToRole",
+      "description": "Returns the list of action categories visible to a given role. Drives role-scoped review-queue queries. v0.5 limitation: journeyman and apprentice see same set (all 'work'-category actions) until task #60 adds operator-assignment links.",
+      "inputs": [
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "The operator role to determine visible categories for",
+          "validators": []
+        }
+      ],
+      "output_type": "readonly ActionCategory[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns ['work', 'financial', 'policy', 'restricted_op'] for 'owner' and 'read_only'",
+        "Returns ['work'] for 'journeyman'",
+        "Returns ['work'] for 'apprentice'",
+        "Returns ['financial'] for 'bookkeeper'"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "canDecideOnCategory",
+      "description": "Determines whether a role may decide (approve/edit/reject) on actions in a given category. Read-only operators may see queues but never decide. Apprentices may decide on their own work actions. Bookkeepers decide on financial only. Owners decide on everything.",
+      "inputs": [
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "The operator role to check",
+          "validators": []
+        },
+        {
+          "name": "category",
+          "type_ref": "ActionCategory",
+          "required": true,
+          "default": "",
+          "description": "The action category to check decision rights for",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns false if role is 'read_only' regardless of category",
+        "Returns true if the category is in the list returned by actionCategoriesVisibleToRole(role)",
+        "Returns false if the category is not in the list returned by actionCategoriesVisibleToRole(role)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./types.js"
+  ],
+  "dependency_contracts": {
+    "./types.js": [
+      "OperatorRole"
+    ]
+  },
+  "invariants": [
+    "FINANCIAL_ACTION_TYPES = {'issue_refund', 'reply_to_dispute', 'send_payment_reminder', 'send_quote', 'propose_pricing_model'}",
+    "POLICY_ACTION_TYPES = {'set_tenant_policy'}",
+    "RESTRICTED_OP_ACTION_TYPES = {'close_account', 'export_data', 'grant_capability'}",
+    "WORK_ACTION_ROLES = {'owner', 'journeyman', 'apprentice'}",
+    "FINANCIAL_ACTION_ROLES = {'owner', 'bookkeeper'}",
+    "All functions are pure: no side effects, no database access, no I/O",
+    "Default action category is 'work' for unknown action types",
+    "Only 'owner' role can propose policy changes",
+    "'read_only' role can never decide on any category"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

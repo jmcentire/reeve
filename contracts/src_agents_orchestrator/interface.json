@@ -1,0 +1,525 @@
+{
+  "component_id": "src_agents_orchestrator",
+  "name": "Agent Orchestrator",
+  "description": "Routes inbound messages (email, SMS, voice) to the appropriate agent role. In v0 all routes are fixed to the receptionist role; v0.1 will classify intent and route to specialized roles (scheduler, pricing, collections, summarizer). The orchestrator accepts an injected LLM transport for testability and per-tenant model swapping.",
+  "version": 1,
+  "types": [
+    {
+      "name": "OrchestrateInboundEmailArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Injected LLM transport for testability and per-tenant model swapping",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "ID of the tenant (business) receiving the email",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Display name of the tenant business",
+          "validators": []
+        },
+        {
+          "name": "messageId",
+          "type_ref": "MessageId",
+          "required": true,
+          "default": "",
+          "description": "ID of the persisted inbound message",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "ID of the customer sending the email",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "ID of the conversation thread",
+          "validators": []
+        },
+        {
+          "name": "customerEmail",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer's email address (nullable)",
+          "validators": []
+        },
+        {
+          "name": "customerDisplayName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer's display name (nullable)",
+          "validators": []
+        },
+        {
+          "name": "inboundSubject",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email subject line",
+          "validators": []
+        },
+        {
+          "name": "inboundBody",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email body content",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for orchestrating an inbound email message",
+      "owner_component": ""
+    },
+    {
+      "name": "OrchestrateInboundSmsArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Injected LLM transport for testability and per-tenant model swapping",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "ID of the tenant (business) receiving the SMS",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Display name of the tenant business",
+          "validators": []
+        },
+        {
+          "name": "messageId",
+          "type_ref": "MessageId",
+          "required": true,
+          "default": "",
+          "description": "ID of the persisted inbound message",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "ID of the customer sending the SMS",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "ID of the conversation thread",
+          "validators": []
+        },
+        {
+          "name": "customerPhone",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer's phone number (nullable)",
+          "validators": []
+        },
+        {
+          "name": "customerDisplayName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer's display name (nullable)",
+          "validators": []
+        },
+        {
+          "name": "inboundBody",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "SMS body content",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for orchestrating an inbound SMS message",
+      "owner_component": ""
+    },
+    {
+      "name": "OrchestrateInboundVoiceArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Injected LLM transport for testability and per-tenant model swapping",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "ID of the tenant (business) receiving the voicemail",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Display name of the tenant business",
+          "validators": []
+        },
+        {
+          "name": "messageId",
+          "type_ref": "MessageId",
+          "required": true,
+          "default": "",
+          "description": "ID of the persisted inbound message",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "ID of the customer leaving the voicemail",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "ID of the conversation thread",
+          "validators": []
+        },
+        {
+          "name": "customerPhone",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer's phone number (nullable)",
+          "validators": []
+        },
+        {
+          "name": "customerDisplayName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer's display name (nullable)",
+          "validators": []
+        },
+        {
+          "name": "transcript",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Transcribed voicemail content; recording bytes are stored in R2 and linked via voice_calls table",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for orchestrating a transcribed inbound voicemail",
+      "owner_component": ""
+    },
+    {
+      "name": "OrchestrateInboundEmailResult",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of orchestrating an inbound email (alias for ReceptionistRunResult)",
+      "owner_component": ""
+    },
+    {
+      "name": "OrchestrateInboundSmsResult",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of orchestrating an inbound SMS (alias for ReceptionistRunResult)",
+      "owner_component": ""
+    },
+    {
+      "name": "OrchestrateInboundVoiceResult",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of orchestrating an inbound voicemail (alias for ReceptionistRunResult)",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "orchestrateInboundEmail",
+      "description": "Routes an inbound email to the receptionist role and persists the resulting action. Normalizes customer email to lowercase, builds a display-name-plus-address string, calls runReceptionist with channel='email', then links the returned action back to the message via linkMessageToAction.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "OrchestrateInboundEmailArgs",
+          "required": true,
+          "default": "",
+          "description": "Bundle containing transport, tenant/customer/conversation IDs, customer email/display name, subject, and body",
+          "validators": []
+        }
+      ],
+      "output_type": "OrchestrateInboundEmailResult",
+      "error_cases": [
+        {
+          "name": "ReceptionistError",
+          "condition": "runReceptionist fails (LLM error, validation failure, etc.)",
+          "error_type": "Exception from runReceptionist",
+          "error_data": {}
+        },
+        {
+          "name": "LinkMessageError",
+          "condition": "linkMessageToAction fails (database write error)",
+          "error_type": "Exception from linkMessageToAction",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.transport must be a valid AgentTransport instance",
+        "args.tenantId, args.messageId, args.customerId, args.conversationId must be valid IDs",
+        "args.tenantName must be a non-empty string",
+        "args.inboundSubject and args.inboundBody must be strings"
+      ],
+      "postconditions": [
+        "result.action is persisted and linked to args.messageId via linkMessageToAction",
+        "The message is marked as processed (action_id set) so the next draft cycle skips it"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls runReceptionist (which may invoke external LLM via transport)",
+        "Writes to messages table via linkMessageToAction"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "messages.action_id",
+          "description": "Links message to action ID via linkMessageToAction"
+        },
+        {
+          "kind": "network_call",
+          "target": "AgentTransport (LLM provider)",
+          "description": "runReceptionist may call external LLM API"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "orchestrateInboundSms",
+      "description": "Routes an inbound SMS to the receptionist role. SMS has no subject; builds inboundFrom from phone + display name, sets channel='sms', then persists the resulting action.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "OrchestrateInboundSmsArgs",
+          "required": true,
+          "default": "",
+          "description": "Bundle containing transport, tenant/customer/conversation IDs, customer phone/display name, and body",
+          "validators": []
+        }
+      ],
+      "output_type": "OrchestrateInboundSmsResult",
+      "error_cases": [
+        {
+          "name": "ReceptionistError",
+          "condition": "runReceptionist fails (LLM error, validation failure, etc.)",
+          "error_type": "Exception from runReceptionist",
+          "error_data": {}
+        },
+        {
+          "name": "LinkMessageError",
+          "condition": "linkMessageToAction fails (database write error)",
+          "error_type": "Exception from linkMessageToAction",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.transport must be a valid AgentTransport instance",
+        "args.tenantId, args.messageId, args.customerId, args.conversationId must be valid IDs",
+        "args.tenantName must be a non-empty string",
+        "args.inboundBody must be a string"
+      ],
+      "postconditions": [
+        "result.action is persisted and linked to args.messageId via linkMessageToAction",
+        "The message is marked as processed (action_id set)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls runReceptionist (which may invoke external LLM via transport)",
+        "Writes to messages table via linkMessageToAction"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "messages.action_id",
+          "description": "Links message to action ID via linkMessageToAction"
+        },
+        {
+          "kind": "network_call",
+          "target": "AgentTransport (LLM provider)",
+          "description": "runReceptionist may call external LLM API"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "orchestrateInboundVoice",
+      "description": "Routes a transcribed voicemail to the receptionist role. Sets channel='voice' (which exposes SMS reply tool for v0 voicemail responses), builds inboundFrom from phone + display name, passes transcript as inboundBody, then persists the resulting action.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "OrchestrateInboundVoiceArgs",
+          "required": true,
+          "default": "",
+          "description": "Bundle containing transport, tenant/customer/conversation IDs, customer phone/display name, and transcript",
+          "validators": []
+        }
+      ],
+      "output_type": "OrchestrateInboundVoiceResult",
+      "error_cases": [
+        {
+          "name": "ReceptionistError",
+          "condition": "runReceptionist fails (LLM error, validation failure, etc.)",
+          "error_type": "Exception from runReceptionist",
+          "error_data": {}
+        },
+        {
+          "name": "LinkMessageError",
+          "condition": "linkMessageToAction fails (database write error)",
+          "error_type": "Exception from linkMessageToAction",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.transport must be a valid AgentTransport instance",
+        "args.tenantId, args.messageId, args.customerId, args.conversationId must be valid IDs",
+        "args.tenantName must be a non-empty string",
+        "args.transcript must be a string (voicemail already transcribed)"
+      ],
+      "postconditions": [
+        "result.action is persisted and linked to args.messageId via linkMessageToAction",
+        "The message is marked as processed (action_id set)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls runReceptionist (which may invoke external LLM via transport)",
+        "Writes to messages table via linkMessageToAction"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "messages.action_id",
+          "description": "Links message to action ID via linkMessageToAction"
+        },
+        {
+          "kind": "network_call",
+          "target": "AgentTransport (LLM provider)",
+          "description": "runReceptionist may call external LLM API"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "../persistence/conversations",
+    "../persistence/messages",
+    "./receptionist",
+    "./runtime"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "CustomerId",
+      "TenantId"
+    ],
+    "../persistence/conversations": [
+      "ConversationId"
+    ],
+    "../persistence/messages": [
+      "MessageId",
+      "linkMessageToAction"
+    ],
+    "./receptionist": [
+      "ReceptionistRunResult",
+      "runReceptionist"
+    ],
+    "./runtime": [
+      "AgentTransport"
+    ]
+  },
+  "invariants": [
+    "All three orchestrate functions currently route to runReceptionist (v0 behavior)",
+    "Email addresses are normalized to lowercase before processing",
+    "SMS and voice channels set inboundSubject to empty string",
+    "Voice channel uses 'voice' channel identifier but replies via SMS in v0",
+    "All orchestrate functions link the resulting action back to the message via linkMessageToAction",
+    "inboundFrom format: 'DisplayName <address>' when both are available and distinct, otherwise just the address/phone"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "messages"
+    ],
+    "writes": [
+      "messages.action_id"
+    ],
+    "rationale": "Reads message metadata passed as arguments; writes action_id back to messages table to mark message as processed",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "agent_orchestration",
+      "message_routing"
+    ],
+    "rationale": "Owns the logic for routing inbound messages to agent roles based on channel and future intent classification"
+  }
+}

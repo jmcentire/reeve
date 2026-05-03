@@ -1,0 +1,163 @@
+{
+  "component_id": "src_adapters_email_interface",
+  "name": "Email Adapter Interface",
+  "description": "TypeScript interface definitions for email sending adapter. Provides EmailMessage structure and EmailSender contract consumed by auth flows (magic-link delivery) and operator-facing email surfaces (morning-summary digest). Implementations include resend.ts (production) and memory.ts (tests).",
+  "version": 1,
+  "types": [
+    {
+      "name": "EmailMessage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "to",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Recipient email address",
+          "validators": []
+        },
+        {
+          "name": "from",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Sender email address; defaults to a configured sender if omitted",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email subject line",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plain-text email body",
+          "validators": []
+        },
+        {
+          "name": "html",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional HTML email body",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Readonly message structure for outbound email. Consumed by EmailSender implementations.",
+      "owner_component": ""
+    },
+    {
+      "name": "EmailSender",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface for email delivery implementations. Consumed by auth flows and operator email surfaces.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "send",
+      "description": "Sends an email message asynchronously. Implementations must handle delivery via configured provider (e.g., Resend for production, in-memory for tests).",
+      "inputs": [
+        {
+          "name": "msg",
+          "type_ref": "EmailMessage",
+          "required": true,
+          "default": "",
+          "description": "The email message to send",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "InvalidRecipient",
+          "condition": "msg.to is malformed or invalid",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "DeliveryFailure",
+          "condition": "Email service provider returns error or network failure",
+          "error_type": "NetworkError",
+          "error_data": {}
+        },
+        {
+          "name": "ConfigurationError",
+          "condition": "Email sender configuration is missing or invalid (e.g., missing from address when not provided in msg)",
+          "error_type": "ConfigError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "msg.to must be a valid email address",
+        "msg.subject must be non-empty",
+        "msg.text must be non-empty"
+      ],
+      "postconditions": [
+        "Email is queued or sent to the recipient",
+        "No return value on success"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Network call to email service provider",
+        "Email delivery to external recipient"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Email service provider (e.g., Resend API)",
+          "description": "Delivers email via configured external service"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "EmailMessage fields 'to', 'subject', and 'text' are always required",
+    "EmailMessage is readonly; fields cannot be mutated after construction",
+    "EmailSender.send always returns Promise<void>; success/failure communicated via promise resolution/rejection"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Interface defines email sending contract; implementations perform network I/O to external email providers",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "to",
+          "from",
+          "subject",
+          "text",
+          "html"
+        ],
+        "rationale": "Sends email data to external email service provider (Resend for production)"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "email_delivery"
+    ],
+    "rationale": "Owns the interface contract for email sending across auth flows and operator-facing email surfaces"
+  }
+}

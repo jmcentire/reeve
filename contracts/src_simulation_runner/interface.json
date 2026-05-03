@@ -1,0 +1,480 @@
+{
+  "component_id": "src_simulation_runner",
+  "name": "Simulation Runner",
+  "description": "Executes simulation scenarios step-by-step against reeve's real interfaces (ingestInboundSms, runReceptionist, decideAction, shipOutboundActions, readProjection) and produces a transcript with assertion results. The runner dispatches declarative scenario steps to production functions and captures outbound sends for inspection. Does NOT invent steps; scenarios are fully declarative.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CapturingTenantEmailSender",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Always 'memory'",
+          "validators": []
+        },
+        {
+          "name": "sends",
+          "type_ref": "Array<{tenantId: string, message: TenantOutboundEmail}>",
+          "required": true,
+          "default": "",
+          "description": "Captured outbound email sends during simulation",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "In-process TenantEmailSender used during scenarios. Captures email-shaped action payloads so assertions and transcript can inspect what would have hit the wire.",
+      "owner_component": ""
+    },
+    {
+      "name": "RunScenarioArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "scenario",
+          "type_ref": "SimulationScenario",
+          "required": true,
+          "default": "",
+          "description": "The scenario to execute",
+          "validators": []
+        },
+        {
+          "name": "receptionistTransport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Transport layer for receptionist agent",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for runScenario function",
+      "owner_component": ""
+    },
+    {
+      "name": "DispatchArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "step",
+          "type_ref": "SimulationStep",
+          "required": true,
+          "default": "",
+          "description": "The current step to dispatch",
+          "validators": []
+        },
+        {
+          "name": "stepIndex",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Zero-based index of the step",
+          "validators": []
+        },
+        {
+          "name": "world",
+          "type_ref": "SimulationWorld",
+          "required": true,
+          "default": "",
+          "description": "The simulation world state",
+          "validators": []
+        },
+        {
+          "name": "receptionistTransport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Transport for receptionist agent",
+          "validators": []
+        },
+        {
+          "name": "telephony",
+          "type_ref": "MemoryTelephony",
+          "required": true,
+          "default": "",
+          "description": "In-memory telephony adapter",
+          "validators": []
+        },
+        {
+          "name": "emailSender",
+          "type_ref": "TenantEmailSender",
+          "required": true,
+          "default": "",
+          "description": "Email sender adapter",
+          "validators": []
+        },
+        {
+          "name": "lastInboundByPersona",
+          "type_ref": "Map<string, Message>",
+          "required": true,
+          "default": "",
+          "description": "Tracks most-recent inbound message per persona",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for dispatchStep function",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "runScenario",
+      "description": "Runs a simulation scenario end-to-end. Executes each step sequentially, builds a transcript, runs all assertions, and returns a report. Does NOT throw on assertion failure; the caller decides how to handle failed assertions.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RunScenarioArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains scenario and receptionistTransport",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<SimulationReport>",
+      "error_cases": [
+        {
+          "name": "step_execution_error",
+          "condition": "dispatchStep throws an exception",
+          "error_type": "Error",
+          "error_data": {
+            "handled": "true",
+            "logged": "true",
+            "transcript_entry": "error"
+          }
+        },
+        {
+          "name": "assertion_check_error",
+          "condition": "assertion.check() throws an exception",
+          "error_type": "Error",
+          "error_data": {
+            "handled": "true",
+            "result": "passed=false"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.scenario must have a valid setUp function",
+        "args.scenario.steps must be an array",
+        "args.scenario.assertions must be an array",
+        "args.receptionistTransport must be a valid AgentTransport"
+      ],
+      "postconditions": [
+        "Returns a SimulationReport with transcript entries for each step",
+        "report.passed is true only if all assertions passed",
+        "report.assertions contains one result per scenario assertion",
+        "report.transcript.length equals scenario.steps.length (including error entries)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Creates MemoryTelephony and CapturingTenantEmailSender instances",
+        "Calls scenario.setUp() which may create database records",
+        "Executes each step via dispatchStep, which may call ingestInboundSms, runReceptionist, decideAction, shipOutboundActions, readProjection",
+        "Logs warnings for step failures via logger.warn",
+        "Executes scenario assertions which may read database state"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "Creates customers, conversations, messages, actions via scenario setUp and step execution"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs warnings when simulation steps throw"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "dispatchStep",
+      "description": "Dispatches a single simulation step by switching on step.kind and calling the appropriate production function (ingestInboundSms, runReceptionist, decideAction, shipOutboundActions, readProjection). Returns a TranscriptEntry describing the outcome.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "DispatchArgs",
+          "required": true,
+          "default": "",
+          "description": "Step context including world, adapters, and step definition",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TranscriptEntry>",
+      "error_cases": [
+        {
+          "name": "missing_persona_phone",
+          "condition": "inbound_sms step and persona has no phoneE164",
+          "error_type": "TranscriptEntry with outcome='error'",
+          "error_data": {
+            "observations": "error message"
+          }
+        },
+        {
+          "name": "missing_persona_email",
+          "condition": "inbound_email step and persona has no email",
+          "error_type": "TranscriptEntry with outcome='error'",
+          "error_data": {
+            "observations": "error message"
+          }
+        },
+        {
+          "name": "missing_inbound_message",
+          "condition": "run_receptionist step and no inbound message recorded for persona",
+          "error_type": "TranscriptEntry with outcome='error'",
+          "error_data": {
+            "observations": "error message"
+          }
+        },
+        {
+          "name": "missing_customer_id",
+          "condition": "review_queue_decide step and no customerId for persona",
+          "error_type": "TranscriptEntry with outcome='error'",
+          "error_data": {
+            "observations": "error message"
+          }
+        },
+        {
+          "name": "missing_plugin_id",
+          "condition": "regulator_read step and persona has no pluginId",
+          "error_type": "TranscriptEntry with outcome='error'",
+          "error_data": {
+            "observations": "error message"
+          }
+        },
+        {
+          "name": "projection_read_denied",
+          "condition": "readProjection throws an exception",
+          "error_type": "TranscriptEntry with outcome='denied'",
+          "error_data": {
+            "observations": "error message"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.step.kind must be one of: inbound_sms, inbound_email, run_receptionist, review_queue_decide, worker_review_next_pending, ship_outbound, regulator_read",
+        "For inbound_sms: persona must have phoneE164 in config",
+        "For inbound_email: persona must have email in config",
+        "For run_receptionist: persona must have a prior inbound message in lastInboundByPersona",
+        "For review_queue_decide: persona must have a customerId in world.customerIds",
+        "For regulator_read: persona must have pluginId in config"
+      ],
+      "postconditions": [
+        "Returns TranscriptEntry with stepIndex, label, personaId, kind, outcome, observations",
+        "For inbound_sms with valid persona: calls ingestInboundSms and updates lastInboundByPersona if inserted",
+        "For inbound_email with valid persona: creates/finds customer and conversation, inserts email, updates lastInboundByPersona if inserted",
+        "For run_receptionist: calls runReceptionist with inbound message context",
+        "For review_queue_decide: finds oldest pending action for customer and calls decideAction",
+        "For worker_review_next_pending: finds oldest pending action, calls step.decide(), then decideAction",
+        "For ship_outbound: calls shipOutboundActions with emailSender and telephony",
+        "For regulator_read: calls readProjection with pluginId, projection name, and args"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "inbound_sms: creates messages, customers, conversations via ingestInboundSms",
+        "inbound_email: creates customers, conversations, messages via findOrCreateCustomerByEmail, createConversation, insertInboundEmail",
+        "run_receptionist: creates actions via runReceptionist",
+        "review_queue_decide: updates action disposition via decideAction",
+        "worker_review_next_pending: updates action disposition via decideAction",
+        "ship_outbound: sends outbound messages via emailSender and telephony adapters",
+        "regulator_read: reads projection data via readProjection",
+        "Mutates args.lastInboundByPersona map for inbound_sms and inbound_email steps"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "Creates/updates customers, conversations, messages, actions depending on step kind"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "lastInboundByPersona",
+          "description": "Tracks latest inbound message per persona"
+        },
+        {
+          "kind": "network_call",
+          "target": "emailSender/telephony",
+          "description": "Sends outbound messages for ship_outbound step"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "actionsForPersona",
+      "description": "Convenience function for assertions. Retrieves all actions (including completed ones) attributed to a persona's customer. Allows tests to introspect disposition, rationale, etc.",
+      "inputs": [
+        {
+          "name": "world",
+          "type_ref": "SimulationWorld",
+          "required": true,
+          "default": "",
+          "description": "The simulation world state",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The persona identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Action[]>",
+      "error_cases": [],
+      "preconditions": [
+        "world.customerIds must be a Map"
+      ],
+      "postconditions": [
+        "Returns empty array if personaId has no customerId in world",
+        "Returns all actions for the persona's customer ordered by created_at ASC"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "database",
+          "description": "Queries actions table for customer"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listAllActionsForCustomer",
+      "description": "Internal helper that queries all actions for a given customer from the database, ordered by created_at ASC.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "The customer identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Action[]>",
+      "error_cases": [
+        {
+          "name": "database_query_error",
+          "condition": "Database query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId and customerId must be valid identifiers"
+      ],
+      "postconditions": [
+        "Returns all actions for the customer ordered by created_at ASC",
+        "Each action contains id, actionType, reviewClass, disposition, payload, payloadFinal, rationale, shippedAt, externalSendId"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "database",
+          "description": "Queries actions table via withTenant client"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "CapturingTenantEmailSender.send",
+      "description": "Captures outbound email sends during simulation. Pushes the email to the sends array and returns a synthetic result with generated externalId and externalThreadId.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "{tenantId: string, message: TenantOutboundEmail}",
+          "required": true,
+          "default": "",
+          "description": "Tenant and email message to send",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantOutboundResult>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Pushes {tenantId, message} to this.sends array",
+        "Returns TenantOutboundResult with externalId='sim-email-{N}' where N is sends.length",
+        "Returns externalThreadId from message if present, else 'sim-thr-{N}'"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Mutates this.sends array by appending the email"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this.sends",
+          "description": "Captures email send for later inspection"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/email/tenant-sender-interface.js",
+    "../adapters/telephony/memory.js",
+    "../agents/receptionist.js",
+    "../domain/types.js",
+    "../jobs/inbound-sms.js",
+    "../jobs/outbound-action.js",
+    "../observability/logger.js",
+    "../persistence/actions.js",
+    "../persistence/conversation-timeline.js",
+    "../persistence/conversations.js",
+    "../persistence/customer-emails.js",
+    "../persistence/messages.js",
+    "../persistence/tenant-context.js",
+    "../plugins/projections/api.js",
+    "./types.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "The runner does NOT invent steps; all steps are declarative from the scenario",
+    "Assertion failures do not throw; they are captured in report.assertions with passed=false",
+    "Step execution errors are caught, logged, and recorded as transcript entries with outcome='error'",
+    "Each step produces exactly one transcript entry",
+    "lastInboundByPersona map is keyed by personaId and tracks the most recent inbound message",
+    "CapturingTenantEmailSender.vendor is always 'memory'",
+    "External IDs generated during simulation follow pattern 'sim-{stepIndex}-{random}' or 'sim-email-{N}'",
+    "All database operations are tenant-scoped via world.tenantId"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

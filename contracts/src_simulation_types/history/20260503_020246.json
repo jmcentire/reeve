@@ -1,0 +1,811 @@
+{
+  "component_id": "src_simulation_types",
+  "name": "Simulation Types",
+  "description": "TypeScript type definitions for the world-simulation harness that drives reeve through synthesized scenarios. Defines personas (Customer, Regulator, Worker, Adversary) that interact with reeve via real interfaces (webhooks, agent runs, outbound shipper, audit log queries), plus the scenario structure, steps, assertions, and transcript/report types. The simulation validates the whole stack under realistic-shaped load by asserting invariants over the resulting event log and database state.",
+  "version": 1,
+  "types": [
+    {
+      "name": "SimulationWorld",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for the scenario",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable tenant name",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "The principal operator (tenant's owner). Personas that need to act as operator use this id.",
+          "validators": []
+        },
+        {
+          "name": "personas",
+          "type_ref": "ReadonlyMap<string, PersonaContext>",
+          "required": true,
+          "default": "",
+          "description": "Personas registered to the scenario, keyed by persona id",
+          "validators": []
+        },
+        {
+          "name": "customerIds",
+          "type_ref": "ReadonlyMap<string, CustomerId>",
+          "required": true,
+          "default": "",
+          "description": "Customer-id lookup by persona id. Personas that send messages are tied to a customer record.",
+          "validators": []
+        },
+        {
+          "name": "extras",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": false,
+          "default": "",
+          "description": "Scenario-specific extras the runner doesn't interpret — for cross-tenant scenarios, baseline counts, etc.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "World state available to personas and assertions during a scenario. The setUp phase populates this; subsequent steps read and mutate it through reeve's actual interfaces.",
+      "owner_component": ""
+    },
+    {
+      "name": "PersonaContext",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique persona identifier",
+          "validators": []
+        },
+        {
+          "name": "kind",
+          "type_ref": "PersonaKind",
+          "required": true,
+          "default": "",
+          "description": "Type of persona: customer, worker, regulator, or adversary",
+          "validators": []
+        },
+        {
+          "name": "config",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Persona-specific config: phone number for Customer, role for Worker, etc. The kind drives interpretation.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Per-persona context. Pure data — the runtime separately holds the persona's logic (the function that produces actions).",
+      "owner_component": ""
+    },
+    {
+      "name": "PersonaKind",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "customer",
+        "worker",
+        "regulator",
+        "adversary"
+      ],
+      "inner_types": [],
+      "description": "Type discriminator for personas in simulation scenarios",
+      "owner_component": ""
+    },
+    {
+      "name": "SimulationScenario",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique scenario identifier",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable scenario description",
+          "validators": []
+        },
+        {
+          "name": "setUp",
+          "type_ref": "(deps: ScenarioDeps) => Promise<SimulationWorld>",
+          "required": true,
+          "default": "",
+          "description": "Setup function that initializes the simulation world",
+          "validators": []
+        },
+        {
+          "name": "steps",
+          "type_ref": "readonly SimulationStep[]",
+          "required": true,
+          "default": "",
+          "description": "Sequence of persona-driven actions to execute",
+          "validators": []
+        },
+        {
+          "name": "assertions",
+          "type_ref": "readonly SimulationAssertion[]",
+          "required": true,
+          "default": "",
+          "description": "Checks over world state after scenario finishes",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A named sequence of steps + setup + teardown. Each step is a persona-driven action; the runner executes against reeve's real interfaces. Assertions run at the end.",
+      "owner_component": ""
+    },
+    {
+      "name": "ScenarioDeps",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "receptionistTransport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "The receptionist transport used during the scenario. Tests pass ScriptedTransport; production-shaped runs pass AnthropicTransport.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Dependencies injected into scenario setup",
+      "owner_component": ""
+    },
+    {
+      "name": "SimulationStep",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "InboundSmsStep",
+        "InboundEmailStep",
+        "RunReceptionistStep",
+        "DecidePendingActionStep",
+        "WorkerReviewStep",
+        "ShipOutboundStep",
+        "RegulatorReadStep"
+      ],
+      "description": "A step is one persona acting at a moment in synthesized time. The kind discriminates how the action is dispatched.",
+      "owner_component": ""
+    },
+    {
+      "name": "BaseStep",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label for the transcript",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the persona taking this step",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Common fields for all simulation steps",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundSmsStep",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "literal('inbound_sms')",
+          "required": true,
+          "default": "",
+          "description": "Step type discriminator",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label for the transcript",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the persona taking this step",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "SMS message body text",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Inbound SMS message step. Calls ingestInboundSms with the message body.",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundEmailStep",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "literal('inbound_email')",
+          "required": true,
+          "default": "",
+          "description": "Step type discriminator",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label for the transcript",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the persona taking this step",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email subject line",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email message body text",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Inbound email message step",
+      "owner_component": ""
+    },
+    {
+      "name": "RunReceptionistStep",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "literal('run_receptionist')",
+          "required": true,
+          "default": "",
+          "description": "Step type discriminator",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label for the transcript",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the persona taking this step",
+          "validators": []
+        },
+        {
+          "name": "loadTimeline",
+          "type_ref": "boolean",
+          "required": false,
+          "default": "",
+          "description": "When true, loads conversation timeline (messages + calendar events) and passes as recentTimeline. Production-shape path for testing prompt injection. Default false.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Run the receptionist agent over the LAST inbound message from this persona. Produces a queued action proposal. The receptionist's transport returns the scripted reply.",
+      "owner_component": ""
+    },
+    {
+      "name": "DecidePendingActionStep",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "literal('review_queue_decide')",
+          "required": true,
+          "default": "",
+          "description": "Step type discriminator",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label for the transcript",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the persona taking this step",
+          "validators": []
+        },
+        {
+          "name": "disposition",
+          "type_ref": "literal('approved') | literal('edited') | literal('rejected')",
+          "required": true,
+          "default": "",
+          "description": "Decision outcome: approved, edited, or rejected",
+          "validators": []
+        },
+        {
+          "name": "payloadFinal",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": false,
+          "default": "",
+          "description": "Final payload for edited actions",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Worker decides on the next pending action attributed to this persona's customer. Disposition is approve/edit/reject.",
+      "owner_component": ""
+    },
+    {
+      "name": "WorkerReviewStep",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "literal('worker_review_next_pending')",
+          "required": true,
+          "default": "",
+          "description": "Step type discriminator",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label for the transcript",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the persona taking this step",
+          "validators": []
+        },
+        {
+          "name": "decide",
+          "type_ref": "(action: Action) => Promise<WorkerDecision> | WorkerDecision",
+          "required": true,
+          "default": "",
+          "description": "Decision function that runs against the next pending action and returns disposition + optional payloadFinal for edits",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Worker persona reviews the next pending action and decides based on the draft's content. Unlike review_queue_decide (scripted), the worker's decide function inspects the action and returns the disposition. Makes a persona 'active' rather than scripted.",
+      "owner_component": ""
+    },
+    {
+      "name": "WorkerDecision",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "disposition",
+          "type_ref": "literal('approved') | literal('edited') | literal('rejected')",
+          "required": true,
+          "default": "",
+          "description": "Decision outcome: approved, edited, or rejected",
+          "validators": []
+        },
+        {
+          "name": "payloadFinal",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": false,
+          "default": "",
+          "description": "Final payload for edited actions",
+          "validators": []
+        },
+        {
+          "name": "rationale",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Operator-readable rationale that lands in the transcript so a reader can see why each decision went the way it did",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result from a worker's decision function",
+      "owner_component": ""
+    },
+    {
+      "name": "ShipOutboundStep",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "literal('ship_outbound')",
+          "required": true,
+          "default": "",
+          "description": "Step type discriminator",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label for the transcript",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the persona taking this step",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Drives the outbound shipper one cycle. No persona-specific behavior; the step is recorded in the transcript so the report shows when the shipper ran.",
+      "owner_component": ""
+    },
+    {
+      "name": "RegulatorReadStep",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "literal('regulator_read')",
+          "required": true,
+          "default": "",
+          "description": "Step type discriminator",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label for the transcript",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the persona taking this step",
+          "validators": []
+        },
+        {
+          "name": "projection",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the projection to query (e.g., 'events.tenant_summary')",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": false,
+          "default": "",
+          "description": "Optional arguments for the projection query",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Regulator persona reads the audit log via the events.tenant_summary projection. Result is captured in the transcript for review and for the regulator's later-step decisions.",
+      "owner_component": ""
+    },
+    {
+      "name": "SimulationAssertion",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable description of what this assertion checks",
+          "validators": []
+        },
+        {
+          "name": "check",
+          "type_ref": "(world: SimulationWorld) => Promise<AssertionResult>",
+          "required": true,
+          "default": "",
+          "description": "Async function that validates world state and returns pass/fail result",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A named check over the world state after the scenario finishes. Failed assertions surface in the report; integration tests use them as their oracles.",
+      "owner_component": ""
+    },
+    {
+      "name": "AssertionResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "passed",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether the assertion passed",
+          "validators": []
+        },
+        {
+          "name": "detail",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Additional detail about the assertion result",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of running an assertion check",
+      "owner_component": ""
+    },
+    {
+      "name": "TranscriptEntry",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "stepIndex",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Index of this step in the scenario",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label from the step",
+          "validators": []
+        },
+        {
+          "name": "personaId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the persona that took this step",
+          "validators": []
+        },
+        {
+          "name": "kind",
+          "type_ref": "SimulationStep['kind']",
+          "required": true,
+          "default": "",
+          "description": "Type of step that was executed",
+          "validators": []
+        },
+        {
+          "name": "outcome",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable outcome of the step execution",
+          "validators": []
+        },
+        {
+          "name": "observations",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Additional structured observations from the step execution",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Runtime log entry of what the runner did at each step. Surfaces in the report; persona-driven debugging starts here.",
+      "owner_component": ""
+    },
+    {
+      "name": "SimulationReport",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "scenarioId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the scenario that was run",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable scenario description",
+          "validators": []
+        },
+        {
+          "name": "transcript",
+          "type_ref": "readonly TranscriptEntry[]",
+          "required": true,
+          "default": "",
+          "description": "Ordered log of all steps executed",
+          "validators": []
+        },
+        {
+          "name": "assertions",
+          "type_ref": "readonly NamedAssertionResult[]",
+          "required": true,
+          "default": "",
+          "description": "Results of all assertion checks",
+          "validators": []
+        },
+        {
+          "name": "passed",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Overall pass/fail status: true if all assertions passed",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Complete report of a scenario run, including transcript and assertion results",
+      "owner_component": ""
+    },
+    {
+      "name": "NamedAssertionResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable description of what this assertion checks",
+          "validators": []
+        },
+        {
+          "name": "passed",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether the assertion passed",
+          "validators": []
+        },
+        {
+          "name": "detail",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Additional detail about the assertion result",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "AssertionResult with the assertion description attached",
+      "owner_component": ""
+    }
+  ],
+  "functions": [],
+  "dependencies": [
+    "../domain/types.js",
+    "../agents/runtime.js",
+    "../persistence/actions.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "Each scenario operates on one tenant. Cross-tenant scenarios not supported (v0 limitation).",
+    "Personas today return scripted actions; LLM-driven personas deferred to v0.6+",
+    "Scenarios advance step-by-step with no wall-clock simulation",
+    "SimulationStep is a discriminated union with 'kind' as the discriminator field",
+    "PersonaKind is limited to: 'customer', 'worker', 'regulator', 'adversary'",
+    "All fields in the type definitions are readonly (immutable)",
+    "Worker dispositions are limited to: 'approved', 'edited', 'rejected'"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

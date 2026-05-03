@@ -1,0 +1,443 @@
+{
+  "component_id": "src_web_webhooks_telnyx",
+  "name": "Telnyx Webhook Routes",
+  "description": "Inbound webhook routes for Telnyx telephony events (SMS and voice). Handles signature verification, tenant routing, and dispatches to ingest jobs. SMS route processes inbound text messages; voice route handles call.initiated, call.recording.saved, and call.transcription events for voicemail flow. Security: Ed25519 signature verification prevents forged traffic; tenant ID in path is routing-only (not security boundary). Returns 200 on success/duplicate, 400 on malformed body, 401 on signature failure, 404 on missing tenant, 503 on persistence failure (triggers Telnyx retry).",
+  "version": 1,
+  "types": [
+    {
+      "name": "TelnyxWebhookRoutesArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "adapter",
+          "type_ref": "Telephony",
+          "required": true,
+          "default": "",
+          "description": "Telephony adapter for parsing inbound SMS and voice events, signature verification",
+          "validators": []
+        },
+        {
+          "name": "storage",
+          "type_ref": "ObjectStorage",
+          "required": false,
+          "default": "",
+          "description": "R2 object storage for voice recordings. Optional; voice route returns 503 when missing.",
+          "validators": []
+        },
+        {
+          "name": "greetingProvider",
+          "type_ref": "VoicemailGreetingProvider",
+          "required": false,
+          "default": "",
+          "description": "Provider for voicemail greeting audio. Optional; voice route returns 503 when missing.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration object for telnyxWebhookRoutes. Contains required Telephony adapter and optional voice dependencies (storage and greetingProvider). When voice dependencies are missing, voice webhook returns 503.",
+      "owner_component": ""
+    },
+    {
+      "name": "Hono",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Hono web framework router instance (imported from 'hono')",
+      "owner_component": "hono"
+    },
+    {
+      "name": "Telephony",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Adapter interface for telephony provider operations (imported from adapters/telephony/interface.js)",
+      "owner_component": "src_adapters_telephony_interface"
+    },
+    {
+      "name": "ObjectStorage",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "R2 object storage interface (imported from storage/r2.js)",
+      "owner_component": "src_storage_r2"
+    },
+    {
+      "name": "VoicemailGreetingProvider",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Provider interface for voicemail greeting audio (imported from jobs/inbound-voice.js)",
+      "owner_component": "src_jobs_inbound_voice"
+    },
+    {
+      "name": "Headers",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Standard Web API Headers interface",
+      "owner_component": "web_api"
+    },
+    {
+      "name": "Record<string, string>",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "TypeScript Record type mapping string keys to string values",
+      "owner_component": "typescript"
+    },
+    {
+      "name": "Promise<boolean>",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Promise resolving to boolean",
+      "owner_component": "typescript"
+    }
+  ],
+  "functions": [
+    {
+      "name": "telnyxWebhookRoutes",
+      "description": "Constructs a Hono router with two webhook endpoints: /webhooks/telnyx/:tenantId/sms and /webhooks/telnyx/:tenantId/voice. Each route validates tenant ID, verifies signatures via adapter, and dispatches events to appropriate ingest jobs. Voice route requires storage and greetingProvider to be present or returns 503.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "TelnyxWebhookRoutesArgs",
+          "required": true,
+          "default": "",
+          "description": "Configuration containing Telephony adapter, optional ObjectStorage, and optional VoicemailGreetingProvider",
+          "validators": []
+        }
+      ],
+      "output_type": "Hono",
+      "error_cases": [
+        {
+          "name": "invalid_tenant_id",
+          "condition": "tenantId path param is not a valid UUID",
+          "error_type": "http_400",
+          "error_data": {
+            "body": "{\"error\": \"invalid tenant id\"}"
+          }
+        },
+        {
+          "name": "tenant_not_found",
+          "condition": "tenant with given ID does not exist in database",
+          "error_type": "http_404",
+          "error_data": {
+            "body": "{\"error\": \"tenant not found\"}"
+          }
+        },
+        {
+          "name": "body_read_failure",
+          "condition": "c.req.text() throws exception",
+          "error_type": "http_400",
+          "error_data": {
+            "body": "{\"error\": \"bad request\"}"
+          }
+        },
+        {
+          "name": "invalid_signature",
+          "condition": "adapter.parseInboundSms or parseInboundVoice returns kind='invalid_signature'",
+          "error_type": "http_401",
+          "error_data": {
+            "body": "{\"error\": \"invalid signature\"}"
+          }
+        },
+        {
+          "name": "malformed_payload",
+          "condition": "adapter parse returns kind='malformed'",
+          "error_type": "http_400",
+          "error_data": {
+            "body": "{\"error\": \"malformed payload\"}"
+          }
+        },
+        {
+          "name": "voice_not_configured",
+          "condition": "Voice webhook called but args.storage or args.greetingProvider is missing",
+          "error_type": "http_503",
+          "error_data": {
+            "body": "{\"error\": \"voice path not configured\"}"
+          }
+        },
+        {
+          "name": "ingest_failed",
+          "condition": "ingestInboundSms or voice ingest functions throw exception",
+          "error_type": "http_503",
+          "error_data": {
+            "body": "{\"error\": \"ingest failed\"}"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.adapter must be a valid Telephony instance",
+        "If processing voice webhooks successfully, args.storage and args.greetingProvider must be provided"
+      ],
+      "postconditions": [
+        "Returns Hono app with two POST routes registered",
+        "SMS route: validates UUID tenant ID, checks tenant exists, verifies signature, ingests message or returns appropriate error",
+        "Voice route: validates UUID tenant ID, checks tenant exists, verifies signature, dispatches to call_initiated/recording_saved/transcription_saved handlers or returns appropriate error"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Creates HTTP POST route handlers on Hono app",
+        "Calls tenantExistsById (database query)",
+        "Calls logger.warn, logger.debug, logger.error for various conditions",
+        "Calls adapter.parseInboundSms or adapter.parseInboundVoice",
+        "Calls ingestInboundSms, ingestCallInitiated, ingestRecordingSaved, or ingestTranscriptionSaved (which write to database)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "Hono app routes",
+          "description": "Registers POST /webhooks/telnyx/:tenantId/sms and /webhooks/telnyx/:tenantId/voice"
+        },
+        {
+          "kind": "network_call",
+          "target": "Database via getAuthPool",
+          "description": "Queries tenants table to verify existence"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs warnings and errors for signature failures, malformed payloads, ingest failures"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "Database via ingest jobs",
+          "description": "Inserts inbound SMS messages, call records, recordings, transcriptions"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "tenantExistsById",
+      "description": "Queries the auth pool (RLS-bypassing connection) to check if a tenant with the given ID exists in the tenants table.",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant UUID as string",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<boolean>",
+      "error_cases": [
+        {
+          "name": "database_query_failure",
+          "condition": "getAuthPool().query() throws (e.g., connection error, table missing)",
+          "error_type": "exception",
+          "error_data": {
+            "type": "unknown"
+          }
+        }
+      ],
+      "preconditions": [
+        "getAuthPool() returns a valid database pool",
+        "tenants table exists with id column"
+      ],
+      "postconditions": [
+        "Returns true if tenant exists, false otherwise",
+        "Does not throw on query execution (assumes query succeeds)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Executes SELECT query on tenants table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Database",
+          "description": "SELECT EXISTS query on tenants table"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "collectHeaders",
+      "description": "Converts HTTP Headers object to a plain Record<string, string> with lowercase keys.",
+      "inputs": [
+        {
+          "name": "h",
+          "type_ref": "Headers",
+          "required": true,
+          "default": "",
+          "description": "HTTP Headers object from request",
+          "validators": []
+        }
+      ],
+      "output_type": "Record<string, string>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns object mapping lowercase header names to values",
+        "All keys are lowercased",
+        "If duplicate headers exist, last value wins (forEach iteration order)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "errorMessage",
+      "description": "Extracts a string message from an unknown error value. Returns err.message if err is an Error instance, otherwise returns String(err).",
+      "inputs": [
+        {
+          "name": "err",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Error value of unknown type",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Always returns a string representation of the error",
+        "If err is Error, returns err.message",
+        "Otherwise returns String(err)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "hono",
+    "src.adapters.telephony.interface",
+    "src.domain.types",
+    "src.domain.uuid",
+    "src.jobs.inbound_sms",
+    "src.jobs.inbound_voice",
+    "src.observability.logger",
+    "src.persistence.auth_pool",
+    "src.storage.r2"
+  ],
+  "dependency_contracts": {
+    "hono": [
+      "Hono class",
+      "app.post method"
+    ],
+    "src.adapters.telephony.interface": [
+      "Telephony.parseInboundSms",
+      "Telephony.parseInboundVoice",
+      "Telephony.vendor"
+    ],
+    "src.domain.types": [
+      "toTenantId function"
+    ],
+    "src.domain.uuid": [
+      "isUuid function"
+    ],
+    "src.jobs.inbound_sms": [
+      "ingestInboundSms function"
+    ],
+    "src.jobs.inbound_voice": [
+      "VoicemailGreetingProvider type",
+      "ingestCallInitiated function",
+      "ingestRecordingSaved function",
+      "ingestTranscriptionSaved function"
+    ],
+    "src.observability.logger": [
+      "logger.warn",
+      "logger.debug",
+      "logger.error"
+    ],
+    "src.persistence.auth_pool": [
+      "getAuthPool function"
+    ],
+    "src.storage.r2": [
+      "ObjectStorage type"
+    ]
+  },
+  "invariants": [
+    "Webhook paths follow pattern /webhooks/telnyx/:tenantId/{sms|voice}",
+    "Tenant ID validation always precedes tenant existence check",
+    "Signature verification happens after tenant validation but before business logic",
+    "Unsupported events return 200 with ignored flag (idempotent acknowledgment for Telnyx)",
+    "Duplicate SMS messages return 200 with duplicate flag (idempotent)",
+    "Voice route requires both storage AND greetingProvider; missing either returns 503",
+    "All ingest failures return 503 to trigger Telnyx retry",
+    "Request body is never logged when signature verification fails (security: untrusted content)",
+    "All header keys are normalized to lowercase before passing to adapter"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenants table via auth pool"
+    ],
+    "writes": [
+      "inbound SMS messages",
+      "call records",
+      "recordings",
+      "transcriptions"
+    ],
+    "rationale": "Reads tenants table to validate tenant existence before processing webhook. Writes are delegated to ingest job functions which persist inbound messages, calls, recordings, and transcriptions.",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "auth_pool",
+        "fields": [
+          "tenants.id"
+        ],
+        "rationale": "RLS-bypassing query to verify tenant exists before entering tenant context"
+      },
+      {
+        "type": "database_write",
+        "classification": "tenant_data",
+        "fields": [
+          "messages",
+          "calls",
+          "recordings",
+          "transcriptions"
+        ],
+        "rationale": "Ingest jobs write inbound communication data scoped to validated tenant"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "webhook_routing",
+      "signature_verification",
+      "tenant_validation"
+    ],
+    "rationale": "Owns the HTTP endpoint layer for Telnyx webhooks, including tenant routing, signature verification orchestration, and dispatching to ingest jobs. Does not own signature algorithm (delegated to adapter) or persistence logic (delegated to ingest jobs)."
+  }
+}

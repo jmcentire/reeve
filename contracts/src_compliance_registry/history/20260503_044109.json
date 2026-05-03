@@ -1,0 +1,183 @@
+{
+  "component_id": "src_compliance_registry",
+  "name": "Compliance Component Registry",
+  "description": "Module-load registration system for compliance component declarations. Maintains an in-memory map of component IDs to ComplianceComponentSpec metadata. Production code never mutates the registry after bootstrap; tests can reset state via __test_clearComplianceRegistry. This stores static component metadata only; per-tenant activation state lives in src.persistence.tenant_compliance.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ComplianceComponentSpec",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique component identifier",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Compliance component specification metadata (imported from domain layer)",
+      "owner_component": "src_domain_compliance"
+    }
+  ],
+  "functions": [
+    {
+      "name": "registerComplianceComponent",
+      "description": "Register a compliance component specification in the global registry. Throws if component with same id is already registered.",
+      "inputs": [
+        {
+          "name": "spec",
+          "type_ref": "ComplianceComponentSpec",
+          "required": true,
+          "default": "",
+          "description": "The compliance component specification to register",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [
+        {
+          "name": "DuplicateComponentId",
+          "condition": "components.has(spec.id) returns true",
+          "error_type": "Error",
+          "error_data": {
+            "message": "compliance-registry: component '{spec.id}' already registered"
+          }
+        }
+      ],
+      "preconditions": [
+        "spec.id must not already exist in the registry"
+      ],
+      "postconditions": [
+        "components map contains spec.id mapped to spec",
+        "Registry size increases by 1"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates global components Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "components (global Map)",
+          "description": "Adds new entry to the registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "__test_clearComplianceRegistry",
+      "description": "Clear all entries from the compliance registry. Exported for tests that want to reset registry state. Should never be called in production code.",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "components map is empty",
+        "All previously registered components are removed"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Clears global components Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "components (global Map)",
+          "description": "Removes all entries from the registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listComplianceComponents",
+      "description": "Return all registered compliance component specifications, sorted alphabetically by component id.",
+      "inputs": [],
+      "output_type": "readonly ComplianceComponentSpec[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of all specs in registry",
+        "Array is sorted by spec.id in ascending lexicographic order",
+        "Returned array is a new copy (mutations do not affect registry)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getComplianceComponent",
+      "description": "Retrieve a compliance component specification by its unique id. Returns undefined if component is not registered.",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The unique component identifier to look up",
+          "validators": []
+        }
+      ],
+      "output_type": "ComplianceComponentSpec | undefined",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If id exists in registry, returns the associated ComplianceComponentSpec",
+        "If id does not exist in registry, returns undefined"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/compliance"
+  ],
+  "dependency_contracts": {
+    "../domain/compliance": [
+      "ComplianceComponentSpec"
+    ]
+  },
+  "invariants": [
+    "components Map keys are always equal to the .id field of their corresponding ComplianceComponentSpec values",
+    "Each component id appears at most once in the registry",
+    "Registry is mutated only during bootstrap (or in tests via __test_clearComplianceRegistry)",
+    "All registered specs are immutable after registration"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "This module maintains an in-memory registry only; no persistence tier access",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "compliance_component_registry"
+    ],
+    "rationale": "Authoritative source for compliance component metadata resolution; enforcement points consult this registry to resolve component IDs"
+  }
+}

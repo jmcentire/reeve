@@ -1,0 +1,699 @@
+{
+  "component_id": "src_adapters_imports_qbo-interface",
+  "name": "QuickBooks Online Importer Interface",
+  "description": "TypeScript interface definitions for the QuickBooks Online importer adapter. Tenant-scoped importer that uses stored Intuit OAuth tokens from the signet vault to fetch customers and invoices with pagination support. Resources covered: customers (7a) and invoices with line items (7b). Designed to grow via fetchX methods rather than class hierarchies.",
+  "version": 1,
+  "types": [
+    {
+      "name": "QBOBillingAddress",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "line1",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Address line 1",
+          "validators": []
+        },
+        {
+          "name": "line2",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Address line 2",
+          "validators": []
+        },
+        {
+          "name": "city",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "City",
+          "validators": []
+        },
+        {
+          "name": "stateRegion",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "State or region",
+          "validators": []
+        },
+        {
+          "name": "postalCode",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Postal code",
+          "validators": []
+        },
+        {
+          "name": "country",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Country",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Billing address structure from QuickBooks Online customer records",
+      "owner_component": ""
+    },
+    {
+      "name": "QBOCustomer",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "QBO Customer.Id",
+          "validators": []
+        },
+        {
+          "name": "displayName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer display name",
+          "validators": []
+        },
+        {
+          "name": "companyName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Company name",
+          "validators": []
+        },
+        {
+          "name": "emailAddress",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Primary email (QBO PrimaryEmailAddr.Address)",
+          "validators": []
+        },
+        {
+          "name": "phoneNumber",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Free-form phone string",
+          "validators": []
+        },
+        {
+          "name": "billingAddress",
+          "type_ref": "QBOBillingAddress | null",
+          "required": true,
+          "default": "",
+          "description": "Billing address structure",
+          "validators": []
+        },
+        {
+          "name": "active",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "QBO Active flag",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "QBO Notes free-form",
+          "validators": []
+        },
+        {
+          "name": "metaUpdatedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Vendor's update timestamp; cursor-friendly for incremental imports",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Trimmed snapshot of the source payload for audit; we drop large sub-arrays the importer doesn't care about",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer record imported from QuickBooks Online with metadata and audit trail",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchQBOCustomersArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for scoped access",
+          "validators": []
+        },
+        {
+          "name": "pageSize",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Soft cap on customers per page (QBO supports 1–1000)",
+          "validators": [
+            {
+              "kind": "range",
+              "expression": "1-1000",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "cursor",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Resume cursor — opaque string round-tripped from a previous fetch. null on first call. The adapter uses it to drive QBO's pagination",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for fetching customers from QuickBooks Online with pagination support",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchQBOCustomersResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customers",
+          "type_ref": "readonly QBOCustomer[]",
+          "required": true,
+          "default": "",
+          "description": "Array of customer records",
+          "validators": []
+        },
+        {
+          "name": "nextCursor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Cursor for next page, null if no more pages",
+          "validators": []
+        },
+        {
+          "name": "hasMore",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether more pages are available",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Paginated result of customer fetch operation",
+      "owner_component": ""
+    },
+    {
+      "name": "QBOInvoiceLine",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "lineNumber",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "QBO Line.LineNum (1-indexed)",
+          "validators": []
+        },
+        {
+          "name": "externalItemId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "QBO ItemRef.value",
+          "validators": []
+        },
+        {
+          "name": "externalItemName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "QBO ItemRef.name (denormalized)",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Line item description",
+          "validators": []
+        },
+        {
+          "name": "quantity",
+          "type_ref": "number | null",
+          "required": true,
+          "default": "",
+          "description": "Quantity",
+          "validators": []
+        },
+        {
+          "name": "unitPriceCents",
+          "type_ref": "number | null",
+          "required": true,
+          "default": "",
+          "description": "Unit price in cents",
+          "validators": []
+        },
+        {
+          "name": "amountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Line total amount in cents",
+          "validators": []
+        },
+        {
+          "name": "serviceDate",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Service date in YYYY-MM-DD format",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Individual line item within a QuickBooks Online invoice",
+      "owner_component": ""
+    },
+    {
+      "name": "QBOInvoiceStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "paid",
+        "partial",
+        "unpaid",
+        "void",
+        "unknown"
+      ],
+      "inner_types": [],
+      "description": "Invoice payment status derived from QBO Balance and TotalAmt fields",
+      "owner_component": ""
+    },
+    {
+      "name": "QBOInvoice",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "QBO Invoice.Id",
+          "validators": []
+        },
+        {
+          "name": "docNumber",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Operator-visible invoice number",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "QBO CustomerRef.value",
+          "validators": []
+        },
+        {
+          "name": "txnDate",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Transaction date in YYYY-MM-DD format",
+          "validators": []
+        },
+        {
+          "name": "dueDate",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Due date in YYYY-MM-DD format",
+          "validators": []
+        },
+        {
+          "name": "totalCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total invoice amount in cents",
+          "validators": []
+        },
+        {
+          "name": "balanceCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Outstanding balance in cents",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "QBOInvoiceStatus",
+          "required": true,
+          "default": "",
+          "description": "'paid' if Balance == 0; 'partial' if 0 < Balance < TotalAmt; 'unpaid' if Balance == TotalAmt; 'void' if QBO flagged it; 'unknown' when neither field was decodable",
+          "validators": []
+        },
+        {
+          "name": "metaUpdatedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Vendor's update timestamp for incremental imports",
+          "validators": []
+        },
+        {
+          "name": "lines",
+          "type_ref": "readonly QBOInvoiceLine[]",
+          "required": true,
+          "default": "",
+          "description": "Invoice line items",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Trimmed snapshot of source payload for audit",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Invoice record imported from QuickBooks Online with line items and payment status",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchQBOInvoicesArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for scoped access",
+          "validators": []
+        },
+        {
+          "name": "pageSize",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Soft cap on invoices per page",
+          "validators": []
+        },
+        {
+          "name": "cursor",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Resume cursor for pagination, null on first call",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for fetching invoices from QuickBooks Online with pagination support",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchQBOInvoicesResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "invoices",
+          "type_ref": "readonly QBOInvoice[]",
+          "required": true,
+          "default": "",
+          "description": "Array of invoice records with line items",
+          "validators": []
+        },
+        {
+          "name": "nextCursor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Cursor for next page, null if no more pages",
+          "validators": []
+        },
+        {
+          "name": "hasMore",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether more pages are available",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Paginated result of invoice fetch operation",
+      "owner_component": ""
+    },
+    {
+      "name": "QBOImporter",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface for QuickBooks Online importer with tenant-scoped fetch operations",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "fetchCustomers",
+      "description": "Fetches customers from QuickBooks Online for a given tenant with pagination support. Uses tenant's stored Intuit OAuth tokens and realmId from signet vault. Returns customers with audit trail and supports cursor-based incremental imports.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchQBOCustomersArgs",
+          "required": true,
+          "default": "",
+          "description": "Fetch arguments including tenantId, optional pageSize (1-1000), and optional cursor for pagination",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FetchQBOCustomersResult>",
+      "error_cases": [
+        {
+          "name": "AuthenticationError",
+          "condition": "OAuth tokens invalid, expired, or missing for tenant",
+          "error_type": "AuthenticationError",
+          "error_data": {}
+        },
+        {
+          "name": "NetworkError",
+          "condition": "QuickBooks Online API unreachable or returns non-success status",
+          "error_type": "NetworkError",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidCursorError",
+          "condition": "Provided cursor is invalid or expired",
+          "error_type": "InvalidCursorError",
+          "error_data": {}
+        },
+        {
+          "name": "ValidationError",
+          "condition": "pageSize outside 1-1000 range",
+          "error_type": "ValidationError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "args.pageSize if provided must be between 1 and 1000 (QBO constraint)",
+        "args.cursor if provided must be a valid cursor from a previous fetch",
+        "Tenant must have valid OAuth tokens stored in signet vault"
+      ],
+      "postconditions": [
+        "Returns array of customers with complete field mapping",
+        "nextCursor is null if hasMore is false",
+        "hasMore correctly indicates whether more pages exist",
+        "Each customer includes trimmed raw payload for audit",
+        "metaUpdatedAt is populated when available for cursor-friendly incremental imports"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Network call to QuickBooks Online API",
+        "Reads OAuth tokens from signet vault"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "QuickBooks Online API",
+          "description": "Fetches customer data using stored OAuth tokens"
+        },
+        {
+          "kind": "reads_file",
+          "target": "signet vault",
+          "description": "Reads tenant OAuth tokens and realmId"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "fetchInvoices",
+      "description": "Fetches invoices with line items from QuickBooks Online for a given tenant with pagination support. Uses tenant's stored Intuit OAuth tokens and realmId from signet vault. Computes payment status from Balance and TotalAmt fields.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchQBOInvoicesArgs",
+          "required": true,
+          "default": "",
+          "description": "Fetch arguments including tenantId, optional pageSize, and optional cursor for pagination",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FetchQBOInvoicesResult>",
+      "error_cases": [
+        {
+          "name": "AuthenticationError",
+          "condition": "OAuth tokens invalid, expired, or missing for tenant",
+          "error_type": "AuthenticationError",
+          "error_data": {}
+        },
+        {
+          "name": "NetworkError",
+          "condition": "QuickBooks Online API unreachable or returns non-success status",
+          "error_type": "NetworkError",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidCursorError",
+          "condition": "Provided cursor is invalid or expired",
+          "error_type": "InvalidCursorError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "args.cursor if provided must be a valid cursor from a previous fetch",
+        "Tenant must have valid OAuth tokens stored in signet vault"
+      ],
+      "postconditions": [
+        "Returns array of invoices with nested line items",
+        "nextCursor is null if hasMore is false",
+        "hasMore correctly indicates whether more pages exist",
+        "status field correctly computed: 'paid' if Balance == 0; 'partial' if 0 < Balance < TotalAmt; 'unpaid' if Balance == TotalAmt; 'void' if QBO flagged; 'unknown' otherwise",
+        "Each invoice includes trimmed raw payload for audit",
+        "Line numbers are 1-indexed per QBO convention",
+        "Amounts are normalized to cents"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Network call to QuickBooks Online API",
+        "Reads OAuth tokens from signet vault"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "QuickBooks Online API",
+          "description": "Fetches invoice data with line items using stored OAuth tokens"
+        },
+        {
+          "kind": "reads_file",
+          "target": "signet vault",
+          "description": "Reads tenant OAuth tokens and realmId"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../domain/types"
+  ],
+  "dependency_contracts": {
+    "../../domain/types": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "All amounts are stored in cents to avoid floating-point precision issues",
+    "Date fields use YYYY-MM-DD string format",
+    "Cursor values are opaque strings managed by the adapter implementation",
+    "QBO pageSize constraint: 1-1000 customers per page",
+    "Invoice line numbers are 1-indexed per QBO convention",
+    "Raw payloads are trimmed to exclude large sub-arrays not used by importer",
+    "All fields marked readonly to prevent mutation",
+    "Tenant-scoped operations require valid OAuth tokens in signet vault"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "signet vault (OAuth tokens and realmId)"
+    ],
+    "writes": [],
+    "rationale": "QuickBooks Online importer reads OAuth credentials from signet vault and makes network calls to QBO API",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "QuickBooks Online API"
+        ],
+        "rationale": "Fetches customer and invoice data from QBO"
+      },
+      {
+        "type": "credential_read",
+        "classification": "sensitive",
+        "fields": [
+          "OAuth tokens",
+          "realmId"
+        ],
+        "rationale": "Reads tenant OAuth credentials from signet vault for API authentication"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "quickbooks_import"
+    ],
+    "rationale": "Owns the interface contract for QuickBooks Online data import, defining structure for customers and invoices"
+  }
+}

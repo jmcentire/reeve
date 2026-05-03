@@ -1,0 +1,697 @@
+{
+  "component_id": "src_persistence_customer-compliance",
+  "name": "Customer Compliance",
+  "description": "Customer-level compliance flows for GDPR/CCPA subject access requests (SAR) and right-to-deletion. Exports all customer data (including merged aliases) into a JSON document, and deletes customer records with proper cascade and anonymization handling. Follows customers.merged_into_id chain to resolve canonical identity plus all aliases in a single operation.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CustomerCascade",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "canonicalId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "The canonical (root) customer ID with merged_into_id IS NULL",
+          "validators": []
+        },
+        {
+          "name": "allIds",
+          "type_ref": "readonly CustomerId[]",
+          "required": true,
+          "default": "",
+          "description": "canonicalId followed by alias ids in stable id-asc order. Always non-empty.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Represents a canonical customer and all merged aliases. canonicalId is the root (merged_into_id IS NULL); allIds contains the canonical followed by aliases in id-asc order. Always non-empty when returned (vs null).",
+      "owner_component": ""
+    },
+    {
+      "name": "RecordingExport",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "objectKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "R2 object key for the recording",
+          "validators": []
+        },
+        {
+          "name": "signedUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Pre-signed URL for customer download",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A single recording object with a signed URL for SAR download",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerExport",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "canonicalCustomerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "aliasCustomerIds",
+          "type_ref": "readonly CustomerId[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "exportedAt",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "ISO timestamp of export",
+          "validators": []
+        },
+        {
+          "name": "customers",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "emails",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "phones",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "addresses",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversations",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "messages",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "bookings",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoices",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "payments",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalInvoices",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalPayments",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "voiceCalls",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recordings",
+          "type_ref": "readonly RecordingExport[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recordingErrors",
+          "type_ref": "readonly { readonly customerId: CustomerId; readonly error: string }[]",
+          "required": true,
+          "default": "",
+          "description": "Per-customer-id storage failures during recording enumeration. Export succeeds with partial data when non-empty.",
+          "validators": []
+        },
+        {
+          "name": "actions",
+          "type_ref": "readonly Record<string, unknown>[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Complete export of all data associated with a customer and their aliases for SAR compliance",
+      "owner_component": ""
+    },
+    {
+      "name": "ExportCustomerArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "storage",
+          "type_ref": "ObjectStorage",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "signedUrlTtlSeconds",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for exportCustomerData function",
+      "owner_component": ""
+    },
+    {
+      "name": "DeleteCustomerArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "storage",
+          "type_ref": "ObjectStorage",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Operator who initiated the deletion. Recorded on audit event.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for deleteCustomerData function",
+      "owner_component": ""
+    },
+    {
+      "name": "DeleteCustomerResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customerIdsDeleted",
+          "type_ref": "readonly CustomerId[]",
+          "required": true,
+          "default": "",
+          "description": "All customer IDs deleted from database",
+          "validators": []
+        },
+        {
+          "name": "recordingsDeleted",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "R2 object keys successfully deleted",
+          "validators": []
+        },
+        {
+          "name": "recordingDeleteErrors",
+          "type_ref": "readonly { readonly key: string; readonly error: string }[]",
+          "required": true,
+          "default": "",
+          "description": "Per-key R2 delete failures. DB delete commits regardless; these are orphans requiring manual cleanup.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of customer deletion including DB and R2 operations",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "findCustomerCascade",
+      "description": "Resolve every customer id that is 'the same person' as the input: the canonical (root, merged_into_id IS NULL) followed by every alias whose merged_into_id chain ends at the canonical. Returns null if input id doesn't exist (RLS-isolated lookup) or if the input is an orphaned alias whose chain leads nowhere. Uses recursive CTEs with UNION (deduplicating) to prevent infinite loops from pathological cycles in merged_into_id.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "startId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<CustomerCascade | null>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "client.query throws (connection failure, timeout, SQL error)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If non-null, result.canonicalId has merged_into_id IS NULL",
+        "If non-null, result.allIds[0] === result.canonicalId",
+        "If non-null, result.allIds has length >= 1",
+        "Aliases in result.allIds are sorted by id ASC (excluding canonicalId at index 0)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Executes two recursive SQL queries via withTenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customers table",
+          "description": "Two recursive CTEs: walk upward to canonical, descend to find all aliases"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "exportCustomerData",
+      "description": "Gather everything reeve has about one customer (and any merged aliases) into a JSON document for SAR (subject access request) compliance. Exports customer records, emails, phones, addresses, conversations, messages, bookings, invoices, payments, external invoices/payments, voice calls, recordings (with signed URLs), and actions. Partial recording failures are captured in recordingErrors rather than failing the entire export.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ExportCustomerArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<CustomerExport | null>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "withTenant or client.query throws",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "storage_enumeration_failure",
+          "condition": "storage.listRecordingsForCustomer or getRecordingSignedUrl throws for any customer",
+          "error_type": "Error",
+          "error_data": {
+            "handling": "Caught per customer ID and recorded in recordingErrors array; export continues"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if customer cascade not found",
+        "If non-null, exportedAt is ISO timestamp of export execution",
+        "If non-null, aliasCustomerIds excludes canonicalCustomerId",
+        "Recording errors are captured in recordingErrors, not thrown",
+        "All database tables queried with customer_id = ANY(cascade.allIds)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from 13 database tables (customers, customer_emails, customer_phones, customer_addresses, conversations, messages, bookings, invoices, payments, external_invoices, external_payments, voice_calls, actions)",
+        "Lists R2 objects per customer via storage.listRecordingsForCustomer",
+        "Generates signed URLs via storage.getRecordingSignedUrl"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "Multiple database tables",
+          "description": "SELECT * from 13 tables filtered by customer_id cascade"
+        },
+        {
+          "kind": "network_call",
+          "target": "ObjectStorage",
+          "description": "Lists recordings and generates signed URLs for each customer in cascade"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "deleteCustomerData",
+      "description": "Delete every database row and R2 object that belongs to a customer cascade. Deletes messages, conversations, voice_calls, recordings, bookings, invoices, payments, customer_phones, customer_emails, customer_addresses. Anonymizes external_invoices, external_payments, and actions (sets customer_id to NULL) because they serve as tax/audit records. Idempotent: returns empty result if customer already deleted. Emits customer.data_deleted audit event in same transaction as cascade delete. R2 delete failures are caught per key and recorded in recordingDeleteErrors rather than aborting.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "DeleteCustomerArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DeleteCustomerResult>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "withTenant or client.query throws during transaction",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "storage_list_failure",
+          "condition": "storage.listRecordingsForCustomer throws",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "storage_delete_failure",
+          "condition": "storage.deleteObject throws for any key",
+          "error_type": "Error",
+          "error_data": {
+            "handling": "Caught per key and recorded in recordingDeleteErrors; DB commit proceeds"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If cascade not found, returns empty result (customerIdsDeleted: [], recordingsDeleted: [], recordingDeleteErrors: [])",
+        "Database transaction anonymizes actions, external_invoices, external_payments (customer_id -> NULL)",
+        "Database transaction deletes payments, invoices, bookings, customers (aliases first, then canonical)",
+        "Audit event customer.data_deleted emitted in same transaction with recording_keys in payload",
+        "R2 deletion happens outside transaction; failures captured in recordingDeleteErrors",
+        "customerIdsDeleted contains all IDs from cascade",
+        "recordingsDeleted contains keys successfully deleted from R2"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Enumerates R2 recordings before deletion via storage.listRecordingsForCustomer",
+        "Updates actions, external_invoices, external_payments (SET customer_id = NULL)",
+        "Deletes from payments, invoices, bookings, customers tables",
+        "Emits customer.data_deleted event via emitEventIn",
+        "Deletes R2 objects via storage.deleteObject"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "Database tables (actions, external_invoices, external_payments, payments, invoices, bookings, customers)",
+          "description": "Anonymizes retained tables, deletes cascade tables, emits audit event in transaction"
+        },
+        {
+          "kind": "network_call",
+          "target": "ObjectStorage",
+          "description": "Lists and deletes R2 recording objects"
+        },
+        {
+          "kind": "logging",
+          "target": "events table",
+          "description": "customer.data_deleted event with canonical_customer_id, customer_ids, recording_keys, recording_count"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseCallIdFromKey",
+      "description": "Extract call ID from R2 recording key. Expected format: recordings/<tenant>/<customer>/<callId>.<ext>. Returns null if pattern doesn't match.",
+      "inputs": [
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if key does not match pattern /\\/([^\\/]+)\\.[^\\/]+$/",
+        "Returns captured group 1 (call ID) if pattern matches"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "parseExtensionFromKey",
+      "description": "Extract file extension from R2 recording key. Returns null if pattern doesn't match.",
+      "inputs": [
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if key does not match pattern /\\.([^.\\/]+)$/",
+        "Returns captured group 1 (extension) if pattern matches"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "../storage/r2",
+    "./events",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "CustomerId",
+      "TenantId",
+      "OperatorId",
+      "customerId"
+    ],
+    "../storage/r2": [
+      "ObjectStorage"
+    ],
+    "./events": [
+      "emitEventIn"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "customers.merged_into_id forms a DAG (acyclic except for pathological concurrent merges); UNION dedup prevents infinite recursion",
+    "Canonical customer always has merged_into_id IS NULL",
+    "Aliases in cascade result are always sorted by id ASC after canonical",
+    "External invoices and payments are anonymized (not deleted) to preserve tax records",
+    "Actions are anonymized (not deleted) to preserve audit chain",
+    "Events table is never modified by compliance flows (v0 limitation)",
+    "Audit event customer.data_deleted is emitted in same transaction as cascade delete",
+    "R2 delete failures do not roll back database transaction",
+    "Recording keys in audit event payload allow recovery of orphaned objects"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "customers",
+      "customer_emails",
+      "customer_phones",
+      "customer_addresses",
+      "conversations",
+      "messages",
+      "bookings",
+      "invoices",
+      "payments",
+      "external_invoices",
+      "external_payments",
+      "voice_calls",
+      "actions",
+      "R2_recordings"
+    ],
+    "writes": [
+      "customers",
+      "payments",
+      "invoices",
+      "bookings",
+      "actions",
+      "external_invoices",
+      "external_payments",
+      "events",
+      "R2_recordings"
+    ],
+    "rationale": "Reads all customer-related tables for SAR export. Deletes customer cascade tables and anonymizes retained tables (actions, external_*) for right-to-deletion. Writes audit events.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "destructive",
+        "fields": [
+          "customers",
+          "payments",
+          "invoices",
+          "bookings"
+        ],
+        "rationale": "Cascade deletion for GDPR/CCPA compliance"
+      },
+      {
+        "type": "database_write",
+        "classification": "anonymization",
+        "fields": [
+          "actions.customer_id",
+          "external_invoices.customer_id",
+          "external_payments.customer_id"
+        ],
+        "rationale": "Anonymize retained records for tax/audit preservation"
+      },
+      {
+        "type": "object_storage_delete",
+        "classification": "destructive",
+        "fields": [
+          "R2_recordings"
+        ],
+        "rationale": "Delete voice recordings associated with customer cascade"
+      },
+      {
+        "type": "audit_event",
+        "classification": "compliance",
+        "fields": [
+          "events"
+        ],
+        "rationale": "customer.data_deleted event logged in same transaction as deletion"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "customer_compliance",
+      "customer_data_export",
+      "customer_data_deletion"
+    ],
+    "rationale": "Owns the authoritative implementation of GDPR/CCPA subject access and right-to-deletion flows. Responsible for resolving customer identity cascades, exporting complete customer data sets, and executing compliant deletion with proper anonymization."
+  }
+}

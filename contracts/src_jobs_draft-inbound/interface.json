@@ -1,0 +1,275 @@
+{
+  "component_id": "src_jobs_draft-inbound",
+  "name": "Draft Inbound Messages Job",
+  "description": "Job cycle that picks up inbound messages (email, SMS, voice) that have not yet been drafted (action_id IS NULL), runs the orchestrator on each to generate draft actions via LLM, and links the resulting action back to the message. On failure, messages remain undrafted and reappear in the next cycle.",
+  "version": 1,
+  "types": [
+    {
+      "name": "DraftPendingMessagesArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Transport layer for agent orchestration (LLM calls)",
+          "validators": []
+        },
+        {
+          "name": "limit",
+          "type_ref": "int",
+          "required": false,
+          "default": "",
+          "description": "Maximum number of messages to process in this cycle; defaults to 50",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for the draftPendingMessages function",
+      "owner_component": ""
+    },
+    {
+      "name": "DraftPendingMessagesResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "considered",
+          "type_ref": "int",
+          "required": true,
+          "default": "",
+          "description": "Total number of messages retrieved from the database",
+          "validators": []
+        },
+        {
+          "name": "drafted",
+          "type_ref": "int",
+          "required": true,
+          "default": "",
+          "description": "Number of messages successfully drafted via orchestrator",
+          "validators": []
+        },
+        {
+          "name": "skipped",
+          "type_ref": "int",
+          "required": true,
+          "default": "",
+          "description": "Number of messages skipped because they have no body",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "list[ErrorEntry]",
+          "required": true,
+          "default": "",
+          "description": "List of messages that failed orchestration with error details",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result summary from processing a batch of pending messages",
+      "owner_component": ""
+    },
+    {
+      "name": "ErrorEntry",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "messageId",
+          "type_ref": "MessageId",
+          "required": true,
+          "default": "",
+          "description": "ID of the message that failed",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Error message from the exception",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A single error entry for a message that failed orchestration",
+      "owner_component": ""
+    },
+    {
+      "name": "MessageId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Identifier for a message; imported from persistence.messages",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentTransport",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Transport interface for agent runtime; imported from agents.runtime",
+      "owner_component": "src_agents_runtime"
+    }
+  ],
+  "functions": [
+    {
+      "name": "draftPendingMessages",
+      "description": "Main job cycle function: retrieves inbound messages without drafts, routes each message by channel (email/SMS/voice) to the appropriate orchestrator, tracks success/skip/error outcomes, and returns a summary. Errors are logged but do not halt processing; failed messages remain undrafted for retry in the next cycle.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "DraftPendingMessagesArgs",
+          "required": true,
+          "default": "",
+          "description": "Configuration containing agent transport and optional message limit",
+          "validators": []
+        }
+      ],
+      "output_type": "DraftPendingMessagesResult",
+      "error_cases": [
+        {
+          "name": "orchestration_error",
+          "condition": "orchestrateInbound{Email|Sms|Voice} raises an exception",
+          "error_type": "Exception",
+          "error_data": {
+            "messageId": "ID of the message that failed",
+            "error": "Exception message or string representation"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.transport must be a valid AgentTransport instance",
+        "Database connection must be available for listInboundMessagesNeedingDraft"
+      ],
+      "postconditions": [
+        "result.considered == len(messages retrieved from database)",
+        "result.drafted + result.skipped + len(result.errors) == result.considered",
+        "All messages with msg.body are either drafted (action created and linked) or appear in errors list",
+        "All messages without msg.body are counted in skipped"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Queries database via listInboundMessagesNeedingDraft(limit ?? 50)",
+        "Calls orchestrateInboundSms, orchestrateInboundVoice, or orchestrateInboundEmail (which create actions and link them to messages)",
+        "Logs warnings via logger.warn for each orchestration failure"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "LLM API (via orchestrator functions)",
+          "description": "Each orchestrator call invokes an LLM to generate draft actions"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "Database (actions and message links)",
+          "description": "Orchestrators create action records and update message.action_id on success"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Logs orchestration failures with messageId and error reason"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../agents/orchestrator",
+    "../agents/runtime",
+    "../observability/logger",
+    "../persistence/messages"
+  ],
+  "dependency_contracts": {
+    "../agents/orchestrator": [
+      "orchestrateInboundEmail",
+      "orchestrateInboundSms",
+      "orchestrateInboundVoice"
+    ],
+    "../agents/runtime": [
+      "AgentTransport"
+    ],
+    "../observability/logger": [
+      "logger"
+    ],
+    "../persistence/messages": [
+      "MessageId",
+      "listInboundMessagesNeedingDraft"
+    ]
+  },
+  "invariants": [
+    "Default message limit is 50 when args.limit is not provided",
+    "Messages without body are always skipped and never drafted",
+    "Orchestration errors never halt the job; all messages are processed",
+    "Channel routing: 'sms' → orchestrateInboundSms, 'voice' → orchestrateInboundVoice, else → orchestrateInboundEmail",
+    "Error messages are captured as err.message if err instanceof Error, otherwise String(err)"
+  ],
+  "requires": [],
+  "processing_register": "Messages transition from undrafted (action_id IS NULL) → drafted (action_id populated) or remain undrafted on error for retry in next cycle",
+  "data_access": {
+    "reads": [
+      "inbound_messages (via listInboundMessagesNeedingDraft)"
+    ],
+    "writes": [
+      "actions (via orchestrator functions)",
+      "message.action_id (via orchestrator functions)"
+    ],
+    "rationale": "Job reads undrafted messages from the database and orchestrators write action records back",
+    "side_effects": [
+      {
+        "type": "database_query",
+        "classification": "cross-tenant privileged",
+        "fields": [
+          "tenantId",
+          "tenantName",
+          "messageId",
+          "customerId",
+          "conversationId",
+          "channel",
+          "body",
+          "subject",
+          "customerEmail",
+          "customerPhone",
+          "customerDisplayName"
+        ],
+        "rationale": "Reads inbound messages across all tenants that have action_id IS NULL"
+      },
+      {
+        "type": "database_write",
+        "classification": "tenant-scoped",
+        "fields": [
+          "action_id"
+        ],
+        "rationale": "Orchestrators create action records and link them to messages"
+      },
+      {
+        "type": "llm_call",
+        "classification": "external API",
+        "fields": [
+          "inboundBody",
+          "inboundSubject",
+          "transcript"
+        ],
+        "rationale": "Orchestrators invoke LLM with message content to generate draft actions"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "job_scheduling",
+      "draft_lifecycle"
+    ],
+    "rationale": "Owns the draft cycle job logic and orchestration routing for undrafted messages"
+  }
+}

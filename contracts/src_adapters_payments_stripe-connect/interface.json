@@ -1,0 +1,317 @@
+{
+  "component_id": "src_adapters_payments_stripe-connect",
+  "name": "Stripe Connect Express Adapter",
+  "description": "Adapter for Stripe Connect Express accounts. Isolates Stripe SDK dependency from domain code. Handles creation of connected accounts (Express type), retrieval of account status, and generation of onboarding links. Supports both production (sk_live_*) and test (sk_test_*) API keys through the same code path.",
+  "version": 1,
+  "types": [
+    {
+      "name": "StripeConnectAdapterConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "secretKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe API secret key (sk_live_*, sk_test_*, or rk_*)",
+          "validators": []
+        },
+        {
+          "name": "apiVersion",
+          "type_ref": "Stripe.LatestApiVersion",
+          "required": false,
+          "default": "2025-09-30.clover",
+          "description": "Stripe API version to use",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for initializing the Stripe Connect adapter",
+      "owner_component": ""
+    },
+    {
+      "name": "StripeConnectAdapter",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "client",
+          "type_ref": "Stripe",
+          "required": true,
+          "default": "",
+          "description": "Private Stripe SDK client instance",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Main adapter class implementing PaymentsConnect interface for Stripe Connect Express",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "StripeConnectAdapter.constructor",
+      "description": "Initializes the Stripe Connect adapter with API credentials. Creates a Stripe client with the provided secret key and API version (defaults to '2025-09-30.clover').",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "StripeConnectAdapterConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration containing secretKey and optional apiVersion",
+          "validators": []
+        }
+      ],
+      "output_type": "StripeConnectAdapter",
+      "error_cases": [],
+      "preconditions": [
+        "config.secretKey must be a valid Stripe API key"
+      ],
+      "postconditions": [
+        "this.client is initialized with the provided secretKey",
+        "this.client uses apiVersion from config or defaults to '2025-09-30.clover'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Creates a Stripe SDK client instance"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this.client",
+          "description": "Initializes private Stripe client"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "StripeConnectAdapter.createConnectedAccount",
+      "description": "Creates a new Stripe Connect Express account with card_payments and transfers capabilities. Country defaults to 'US' if not provided.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "CreateConnectedAccountArgs",
+          "required": true,
+          "default": "",
+          "description": "Account creation arguments including email and optional country",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ConnectedAccountSummary>",
+      "error_cases": [
+        {
+          "name": "StripeAPIError",
+          "condition": "Stripe API call fails (invalid email, API key error, network error)",
+          "error_type": "Stripe.errors.StripeError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.email must be provided",
+        "Stripe client must be initialized"
+      ],
+      "postconditions": [
+        "Returns ConnectedAccountSummary with account ID and status",
+        "Created account is of type 'express'",
+        "Created account has card_payments and transfers capabilities requested"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Creates a new Stripe Connect account via API call"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Stripe API",
+          "description": "POST to accounts.create endpoint"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "StripeConnectAdapter.retrieveAccount",
+      "description": "Retrieves the current state of a Stripe Connect account by ID and returns a summary of its status.",
+      "inputs": [
+        {
+          "name": "connectedAccountId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe account ID (acct_*)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ConnectedAccountSummary>",
+      "error_cases": [
+        {
+          "name": "StripeAPIError",
+          "condition": "Stripe API call fails (account not found, permission error, network error)",
+          "error_type": "Stripe.errors.StripeError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "connectedAccountId must be a valid Stripe account ID",
+        "Stripe client must be initialized"
+      ],
+      "postconditions": [
+        "Returns ConnectedAccountSummary with current account status"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Fetches account data from Stripe API"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Stripe API",
+          "description": "GET to accounts.retrieve endpoint"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "StripeConnectAdapter.createOnboardingLink",
+      "description": "Generates a time-limited onboarding link for a connected account. The link allows the account owner to complete Stripe Connect onboarding. Converts Unix timestamp to JavaScript Date object.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "{ connectedAccountId: string; refreshUrl: string; returnUrl: string }",
+          "required": true,
+          "default": "",
+          "description": "Parameters for onboarding link generation",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<OnboardingLink>",
+      "error_cases": [
+        {
+          "name": "StripeAPIError",
+          "condition": "Stripe API call fails (invalid account ID, invalid URLs, network error)",
+          "error_type": "Stripe.errors.StripeError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.connectedAccountId must be a valid Stripe account ID",
+        "args.refreshUrl must be provided",
+        "args.returnUrl must be provided",
+        "Stripe client must be initialized"
+      ],
+      "postconditions": [
+        "Returns OnboardingLink with URL and expiration timestamp",
+        "expiresAt is converted from Unix timestamp (seconds) to Date object (milliseconds)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Creates an account link via Stripe API"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Stripe API",
+          "description": "POST to accountLinks.create endpoint"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "toSummary",
+      "description": "Transforms a Stripe Account object into a ConnectedAccountSummary with null-coalescing for optional fields. Provides defaults: false for boolean flags, empty array for requirements.",
+      "inputs": [
+        {
+          "name": "account",
+          "type_ref": "Stripe.Account",
+          "required": true,
+          "default": "",
+          "description": "Stripe Account object from API response",
+          "validators": []
+        }
+      ],
+      "output_type": "ConnectedAccountSummary",
+      "error_cases": [],
+      "preconditions": [
+        "account.id must be present"
+      ],
+      "postconditions": [
+        "Returns ConnectedAccountSummary with all required fields populated",
+        "chargesEnabled defaults to false if account.charges_enabled is null/undefined",
+        "payoutsEnabled defaults to false if account.payouts_enabled is null/undefined",
+        "detailsSubmitted defaults to false if account.details_submitted is null/undefined",
+        "requirementsCurrentlyDue defaults to empty array if account.requirements?.currently_due is null/undefined"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "stripe",
+    "./interface.js"
+  ],
+  "dependency_contracts": {
+    "stripe": [
+      "Stripe",
+      "Stripe.Account",
+      "Stripe.LatestApiVersion",
+      "Stripe.errors.StripeError"
+    ],
+    "./interface.js": [
+      "ConnectedAccountSummary",
+      "CreateConnectedAccountArgs",
+      "OnboardingLink",
+      "PaymentsConnect"
+    ]
+  },
+  "invariants": [
+    "All created accounts are of type 'express'",
+    "All created accounts request card_payments and transfers capabilities",
+    "Default country is 'US' when not specified",
+    "Default API version is '2025-09-30.clover'",
+    "Onboarding links have type 'account_onboarding'",
+    "Unix timestamps are converted to milliseconds for Date objects (multiply by 1000)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "Stripe API"
+    ],
+    "writes": [
+      "Stripe API"
+    ],
+    "rationale": "This adapter performs network I/O to Stripe API for account management operations",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "accounts",
+          "accountLinks"
+        ],
+        "rationale": "All methods make HTTP requests to Stripe REST API"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "payment_provider_integration"
+    ],
+    "rationale": "This adapter is the authoritative implementation for Stripe Connect Express integration. Domain code must use this adapter rather than importing Stripe SDK directly."
+  }
+}

@@ -1,0 +1,1693 @@
+{
+  "component_id": "src_agents_onboarder",
+  "name": "Onboarder Agent",
+  "description": "Walks a freshly-signed-up operator through the eight-step v0.5 self-serve onboarding flow. Unlike other agents (receptionist, operator), the onboarder mutates tenant state directly rather than queuing actions for review, because the operator is the principal during onboarding. Steps: 1) set_business_name, 2) record_services, 3) record_web_presence (triggers pricing-bootstrap), 4) record_inbox_calendar_oauth | skip_inbox_calendar, 5) provision_phone_number | record_port_in_request, 6) record_stripe_connect | skip_stripe_connect, 7) record_quickbooks | skip_quickbooks, 8) complete_onboarding (terminal). complete_onboarding fast-forwards through any still-unrecorded steps without clobbering already-completed step_data. This agent runs pre-Phase-1 and is bypassed from hypervisor review.",
+  "version": 1,
+  "types": [
+    {
+      "name": "PhoneProvisionerArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant requesting phone number provisioning",
+          "validators": []
+        },
+        {
+          "name": "areaCode",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional three-digit US area code (e.g. '415'); null lets Telnyx pick from anywhere",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for phone provisioner callback used in step 5 (provision_phone_number).",
+      "owner_component": ""
+    },
+    {
+      "name": "PhoneProvisionerResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "phoneNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Provisioned phone number in E.164 format (e.g. +15555550199)",
+          "validators": []
+        },
+        {
+          "name": "alreadyProvisioned",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if the number was previously provisioned; false if newly allocated",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result from phone provisioner callback.",
+      "owner_component": ""
+    },
+    {
+      "name": "PhoneProvisioner",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Callback type for phone provisioning. Tests pass stub; production wires real Telnyx provisioning client. 'disabled' or undefined means no provisioner configured (v0.5 concierge default).",
+      "owner_component": ""
+    },
+    {
+      "name": "RunOnboarderTurnArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "LLM transport layer for agent execution",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant undergoing onboarding",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Operator (principal) completing the onboarding flow",
+          "validators": []
+        },
+        {
+          "name": "operatorMessage",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The operator's message for this turn",
+          "validators": []
+        },
+        {
+          "name": "pricingBootstrapScraper",
+          "type_ref": "Scraper | 'disabled'",
+          "required": false,
+          "default": "",
+          "description": "Optional scraper override for step 3's pricing-bootstrap trigger. 'disabled' skips the trigger entirely (used by tests).",
+          "validators": []
+        },
+        {
+          "name": "pricingBootstrapEnqueue",
+          "type_ref": "PricingBootstrapEnqueue",
+          "required": false,
+          "default": "",
+          "description": "Optional pg-boss job enqueue function. When set, pricing-bootstrap runs as a background job instead of inline. Production wires this; tests stub.",
+          "validators": []
+        },
+        {
+          "name": "phoneProvisioner",
+          "type_ref": "PhoneProvisioner | 'disabled'",
+          "required": false,
+          "default": "",
+          "description": "Optional phone provisioner for step 5. 'disabled' or absent means concierge mode (record operator's preference for manual provision).",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for runOnboarderTurn — a single conversational turn with the onboarding agent.",
+      "owner_component": ""
+    },
+    {
+      "name": "RunOnboarderTurnResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "operatorTurn",
+          "type_ref": "ChatTurn",
+          "required": true,
+          "default": "",
+          "description": "The recorded operator chat turn",
+          "validators": []
+        },
+        {
+          "name": "agentTurn",
+          "type_ref": "ChatTurn",
+          "required": true,
+          "default": "",
+          "description": "The recorded agent chat turn (includes tool-call summary or clarifying question)",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "TenantOnboardingState",
+          "required": true,
+          "default": "",
+          "description": "Updated onboarding state after this turn",
+          "validators": []
+        },
+        {
+          "name": "toolCallsMade",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of tool calls made during this turn (0 or 1)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of a single onboarder turn.",
+      "owner_component": ""
+    },
+    {
+      "name": "DispatchedTool",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "summary",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The text shown to the operator (either tool's summary or error message)",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Readonly<Record<string, unknown>> | null",
+          "required": true,
+          "default": "",
+          "description": "Structured payload attached to the agent chat turn (e.g. onboarding_step_complete detail)",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "TenantOnboardingState | null",
+          "required": true,
+          "default": "",
+          "description": "Updated onboarding state; null if the tool call failed validation",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal result from tool dispatch — carries the summary shown to operator and updated state.",
+      "owner_component": ""
+    },
+    {
+      "name": "DispatchContext",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "LLM transport layer",
+          "validators": []
+        },
+        {
+          "name": "pricingBootstrapScraper",
+          "type_ref": "Scraper | 'disabled'",
+          "required": false,
+          "default": "",
+          "description": "Optional scraper override for pricing-bootstrap (step 3)",
+          "validators": []
+        },
+        {
+          "name": "pricingBootstrapEnqueue",
+          "type_ref": "PricingBootstrapEnqueue",
+          "required": false,
+          "default": "",
+          "description": "Optional pg-boss enqueue function for pricing-bootstrap job",
+          "validators": []
+        },
+        {
+          "name": "phoneProvisioner",
+          "type_ref": "PhoneProvisioner | 'disabled'",
+          "required": false,
+          "default": "",
+          "description": "Optional phone provisioner for step 5",
+          "validators": []
+        },
+        {
+          "name": "signet",
+          "type_ref": "SignetClient",
+          "required": false,
+          "default": "",
+          "description": "Optional Signet client for OAuth credential lookups (steps 4, 6, 7). Defaults to getSignet(); tests inject stubs.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Context passed through tool dispatch to individual tool handlers. Carries optional injection points for tests.",
+      "owner_component": ""
+    },
+    {
+      "name": "ServiceEntry",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Short snake_case identifier (e.g. 'drain_cleaning', 'water_heater_install')",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One-line natural-language description (e.g. 'Drain unclogging for residential customers')",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A single service offered by the operator's business, extracted in step 2.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "loadOnboarderPrompt",
+      "description": "Loads and caches the onboarder agent's system prompt from prompts/onboarder.md. Caches result in module-level variable to avoid repeated disk I/O.",
+      "inputs": [],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "FileReadError",
+          "condition": "File cannot be read or does not exist",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "File prompts/onboarder.md exists and is readable"
+      ],
+      "postconditions": [
+        "Returns the prompt text as a string",
+        "Subsequent calls return cached value"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Reads file from disk on first call",
+        "Caches result in module-level cachedPrompt variable"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "prompts/onboarder.md",
+          "description": "Loads agent system prompt on first call"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runOnboarderTurn",
+      "description": "Executes a single conversational turn with the onboarder agent. Records operator message, loads onboarding state and chat history, calls LLM with tools, dispatches any tool calls, records agent response. Single round-trip: agent either replies with text (clarifying question) or calls one step-completion tool whose summary becomes the agent reply.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RunOnboarderTurnArgs",
+          "required": true,
+          "default": "",
+          "description": "Turn execution arguments including transport, tenant/operator IDs, message, and optional injection points",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<RunOnboarderTurnResult>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database operations (appendChatTurn, ensureOnboardingState, etc.) fail",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "TransportError",
+          "condition": "LLM transport.run fails (network, timeout, rate limit)",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "ToolDispatchError",
+          "condition": "Tool execution fails (validation, provisioning, etc.)",
+          "error_type": "Error",
+          "error_data": {
+            "note": "Some tools catch errors and return graceful summary; others propagate"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId exists in database",
+        "operatorId is valid",
+        "operatorMessage is non-empty string"
+      ],
+      "postconditions": [
+        "Operator turn is recorded in chat history",
+        "Agent turn is recorded in chat history",
+        "If tool called, onboarding state is updated",
+        "Returns updated state, both chat turns, and tool call count"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Writes operator turn to database (appendChatTurn)",
+        "Reads/creates onboarding state (ensureOnboardingState)",
+        "Reads chat history (listChatTurns)",
+        "Calls LLM via transport.run",
+        "May dispatch tool which mutates tenant state (setTenantName, recordStepCompletion, etc.)",
+        "May trigger pricing-bootstrap job (enqueue or inline)",
+        "May provision phone number via Telnyx",
+        "Writes agent turn to database (appendChatTurn)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "operator_chat",
+          "description": "Records operator and agent chat turns"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Updates onboarding state via tool calls"
+        },
+        {
+          "kind": "network_call",
+          "target": "LLM transport",
+          "description": "Calls LLM for agent response"
+        },
+        {
+          "kind": "network_call",
+          "target": "Telnyx",
+          "description": "May provision phone number in step 5"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "tenants",
+          "description": "May update tenant.name in step 1"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "dispatchTool",
+      "description": "Routes tool calls to individual handler functions by name. Returns DispatchedTool with summary, payload, and updated state. Unknown tool names return a polite error summary without throwing.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tool name from LLM response",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input parameters from LLM",
+          "validators": []
+        },
+        {
+          "name": "ctx",
+          "type_ref": "DispatchContext",
+          "required": true,
+          "default": "",
+          "description": "Context with transport and optional injection points",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "ToolHandlerError",
+          "condition": "Individual tool handler throws (most handlers catch and return graceful error)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "name is a string",
+        "input is an object"
+      ],
+      "postconditions": [
+        "Returns DispatchedTool with summary, payload, and state",
+        "Unknown tool names return error summary without throwing"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Delegates to tool-specific handler which may mutate state, call external services, etc."
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "various",
+          "description": "Delegates to tool handlers which mutate tenant state, call Telnyx, Signet, etc."
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "setBusinessName",
+      "description": "Step 1 tool handler. Records the operator's business name on the tenant and advances cursor to step 2. Validates that name is non-empty after trimming.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with name (string) and summary (string)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "ValidationError",
+          "condition": "name is missing, null, or empty after trimming",
+          "error_type": "DispatchedTool",
+          "error_data": {
+            "summary": "I couldn't read a business name from that. What's it called?"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "setTenantName or recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "input.name is present"
+      ],
+      "postconditions": [
+        "If name valid: tenant.name updated, step 1 completed, cursor at step 2",
+        "If name invalid: returns error summary, state unchanged"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls setTenantName (updates tenants table)",
+        "Calls recordStepCompletion (updates tenant_onboarding)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenants.name",
+          "description": "Sets tenant.name to trimmed business name"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 1 completion"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordServices",
+      "description": "Step 2 tool handler. Records the services list AND detected vertical under onboarding state, advances to step 3. Validates that rawText and at least one service are present.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with rawText (string), services (array), vertical (string), summary (string)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "ValidationError",
+          "condition": "rawText missing or services array empty",
+          "error_type": "DispatchedTool",
+          "error_data": {
+            "summary": "I needed both your verbatim answer and at least one structured service to record. Try walking me through the work again?"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "input.rawText is present",
+        "input.services is array",
+        "input.vertical is present"
+      ],
+      "postconditions": [
+        "If valid: step 2 completed with rawText, services, vertical in stepData, cursor at step 3",
+        "If invalid: returns error summary, state unchanged"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls recordStepCompletion (updates tenant_onboarding)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 2 completion with services and vertical"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "normalizeVertical",
+      "description": "Normalizes vertical label to clean snake_case string. Strips non-alphanumeric chars except underscore, lowercases, defaults to 'general_services' when empty.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Raw vertical value from LLM",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns snake_case string",
+        "Empty/invalid input returns 'general_services'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readVertical",
+      "description": "Extracts vertical from step_data['2'] if step 2 completed, otherwise returns null. Used to specialize prompts in steps 3+.",
+      "inputs": [
+        {
+          "name": "state",
+          "type_ref": "TenantOnboardingState",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns vertical string if step 2 completed",
+        "Returns null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordWebPresence",
+      "description": "Step 3 tool handler. Records websiteUrl (optional), currentPhone (optional), businessHours (required), advances to step 4. If websiteUrl present and scraper not disabled, triggers pricing-bootstrap (enqueued job if pricingBootstrapEnqueue set, else inline fire-and-forget).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with websiteUrl (string|null), currentPhone (string|null), businessHours (string), summary (string)",
+          "validators": []
+        },
+        {
+          "name": "ctx",
+          "type_ref": "DispatchContext",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "ValidationError",
+          "condition": "businessHours missing or empty",
+          "error_type": "DispatchedTool",
+          "error_data": {
+            "summary": "I needed at least your business hours for step 3. What hours do you usually work?"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "input.businessHours is present and non-empty"
+      ],
+      "postconditions": [
+        "If valid: step 3 completed with stepData, cursor at step 4",
+        "If websiteUrl present and scraper enabled: pricing-bootstrap triggered (enqueued or inline)",
+        "If invalid: returns error summary, state unchanged"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls recordStepCompletion",
+        "May call pricingBootstrapEnqueue (pg-boss job)",
+        "May call triggerPricingBootstrap (inline scraper)",
+        "Logs errors if pricing-bootstrap enqueue fails"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 3 completion"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "pg-boss queue",
+          "description": "Enqueues pricing-bootstrap job if pricingBootstrapEnqueue set"
+        },
+        {
+          "kind": "network_call",
+          "target": "website scraper",
+          "description": "Triggers inline scraping if pricingBootstrapEnqueue not set and scraper enabled"
+        },
+        {
+          "kind": "logging",
+          "target": "",
+          "description": "Logs pricing-bootstrap enqueue failures"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "triggerPricingBootstrap",
+      "description": "Inline fire-and-forget pricing-bootstrap trigger for step 3. Loads tenant, builds runArgs, calls runPricingBootstrap. Catches and logs errors without propagating (fire-and-forget).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "websiteUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "ctx",
+          "type_ref": "DispatchContext",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "TenantNotFound",
+          "condition": "getTenantById returns null",
+          "error_type": "void",
+          "error_data": {
+            "note": "Silently returns without error"
+          }
+        },
+        {
+          "name": "ScraperError",
+          "condition": "runPricingBootstrap fails (network, timeout, parse error)",
+          "error_type": "void",
+          "error_data": {
+            "note": "Logged but not thrown"
+          }
+        }
+      ],
+      "preconditions": [
+        "websiteUrl is valid URL"
+      ],
+      "postconditions": [
+        "Fires runPricingBootstrap asynchronously",
+        "Errors logged but not thrown"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls getTenantById",
+        "Calls runPricingBootstrap (scrapes website, generates pricing draft, writes to review queue)",
+        "Logs errors"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "website",
+          "description": "Scrapes operator's website for pricing"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "pricing review queue",
+          "description": "Writes pricing draft to review queue"
+        },
+        {
+          "kind": "logging",
+          "target": "",
+          "description": "Logs failures"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordInboxCalendarOauth",
+      "description": "Step 4 tool handler. Verifies Google OAuth access token exists in Signet, advances to step 5 if found. Returns polite refusal if token not found (operator hasn't completed OAuth flow).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with summary (string)",
+          "validators": []
+        },
+        {
+          "name": "ctx",
+          "type_ref": "DispatchContext",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "TokenNotFound",
+          "condition": "signet.get returns null (OAuth not completed)",
+          "error_type": "DispatchedTool",
+          "error_data": {
+            "summary": "I don't see the Gmail/Calendar connection yet. Did you finish the OAuth round-trip? If yes, give me a moment and try again — credentials sync after the redirect."
+          }
+        },
+        {
+          "name": "SignetError",
+          "condition": "signet.get throws",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If token found: step 4 completed, cursor at step 5",
+        "If token not found: returns error summary, state unchanged"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls signet.get for google oauth_access_token",
+        "Calls recordStepCompletion if token found"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Signet",
+          "description": "Checks for Google OAuth token"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 4 completion if token exists"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "skipInboxCalendar",
+      "description": "Step 4 skip path. Records that operator declined Gmail+Calendar, advances to step 5. No validation errors (skip is always allowed).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with reason (string), summary (string)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Step 4 completed with stepData {skipped: true, reason}, cursor at step 5"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls recordStepCompletion"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 4 as skipped"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "provisionPhoneNumber",
+      "description": "Step 5 tool handler. If phoneProvisioner configured: calls it with tenantId and areaCode, records provisioned number, advances to step 6. If phoneProvisioner disabled/absent: records pending preference for manual provision (v0.5 concierge mode). Validation: areaCode must be three digits or null. Provisioning errors are surfaced to operator (not silently swallowed).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with areaCode (string|null), summary (string)",
+          "validators": []
+        },
+        {
+          "name": "ctx",
+          "type_ref": "DispatchContext",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "ProvisioningError",
+          "condition": "phoneProvisioner throws (Telnyx error, network failure)",
+          "error_type": "DispatchedTool",
+          "error_data": {
+            "summary": "I tried to provision your number [in area code XXX] but Telnyx came back with: {error}. Want to try again, pick a different area code, or skip for now?"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If provisioner disabled: step 5 completed with pending=true, cursor at step 6",
+        "If provisioner succeeds: step 5 completed with phoneNumber, cursor at step 6",
+        "If provisioner fails: returns error summary, state unchanged"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "May call phoneProvisioner (Telnyx API)",
+        "Calls recordStepCompletion",
+        "Logs provisioning failures"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Telnyx",
+          "description": "Provisions phone number if provisioner configured"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 5 completion"
+        },
+        {
+          "kind": "logging",
+          "target": "",
+          "description": "Logs provisioning errors"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readAreaCode",
+      "description": "Validates area code as three-digit string. Returns null for invalid input (provisioner picks from anywhere).",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns three-digit string if valid",
+        "Returns null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordPortInRequest",
+      "description": "Step 5 alternative (port-in path). Records operator's port-in request (existing number + carrier) for founder-coordinated Telnyx port. Validates currentNumber is E.164 format. Advances to step 6.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with currentNumber (string), currentCarrier (string|null), summary (string)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "ValidationError",
+          "condition": "currentNumber missing or fails E.164 normalization",
+          "error_type": "DispatchedTool",
+          "error_data": {
+            "summary": "I couldn't read a phone number in E.164 form (looks like +15555550199). What's the number you want to port?"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "input.currentNumber is present"
+      ],
+      "postconditions": [
+        "If valid: step 5 completed with portIn=true, currentNumber, portStatus='pending_founder_action', cursor at step 6",
+        "If invalid: returns error summary, state unchanged"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls recordStepCompletion"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 5 port-in request"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "normalizeE164",
+      "description": "Normalizes phone number to E.164 format (+1XXXXXXXXXX for US). Strips non-digits, prepends +1 if 10-digit US number. Returns null when input can't be parsed.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns E.164 string (+1XXXXXXXXXX) if parseable",
+        "Returns null for invalid input"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordStripeConnect",
+      "description": "Step 6 tool handler. Verifies Stripe connected_account_id exists in Signet, advances to step 7 if found. Returns polite refusal if not found (operator hasn't completed Stripe Connect flow). Note: Stripe KYC may still be in review (1-3 days) — cursor advances anyway; tenant.stripe_pending flag gates send_quote/refund actions.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with summary (string)",
+          "validators": []
+        },
+        {
+          "name": "ctx",
+          "type_ref": "DispatchContext",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "CredentialNotFound",
+          "condition": "signet.get returns null (Stripe Connect not completed)",
+          "error_type": "DispatchedTool",
+          "error_data": {
+            "summary": "I don't see a Stripe Connect account linked yet. Did you finish the Stripe onboarding flow? If you're stuck, want to skip and connect later?"
+          }
+        },
+        {
+          "name": "SignetError",
+          "condition": "signet.get throws",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If connected_account_id found: step 6 completed, cursor at step 7",
+        "If not found: returns error summary, state unchanged"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls signet.get for stripe connected_account_id",
+        "Calls recordStepCompletion if found"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Signet",
+          "description": "Checks for Stripe connected_account_id"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 6 completion if connected"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "skipStripeConnect",
+      "description": "Step 6 skip path. Records that operator deferred Stripe Connect, advances to step 7. No validation errors (skip is always allowed).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with reason (string), summary (string)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Step 6 completed with stepData {skipped: true, reason}, cursor at step 7"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls recordStepCompletion"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 6 as skipped"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordQuickbooks",
+      "description": "Step 7 tool handler (optional). Verifies Intuit oauth_access_token exists in Signet, advances to step 8 if found. Returns polite refusal if not found. QuickBooks is optional; skip path (skipQuickbooks) is common.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with summary (string)",
+          "validators": []
+        },
+        {
+          "name": "ctx",
+          "type_ref": "DispatchContext",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "TokenNotFound",
+          "condition": "signet.get returns null (QuickBooks OAuth not completed)",
+          "error_type": "DispatchedTool",
+          "error_data": {
+            "summary": "I don't see a QuickBooks connection yet. Did you finish the OAuth round-trip? If you'd rather skip QBO entirely, just say so."
+          }
+        },
+        {
+          "name": "SignetError",
+          "condition": "signet.get throws",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If oauth_access_token found: step 7 completed, cursor at step 8",
+        "If not found: returns error summary, state unchanged"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls signet.get for intuit oauth_access_token",
+        "Calls recordStepCompletion if found"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Signet",
+          "description": "Checks for Intuit OAuth token"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 7 completion if connected"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "skipQuickbooks",
+      "description": "Step 7 skip path (the common case). Records that operator doesn't use QuickBooks or wants to connect later, advances to step 8. No validation errors (skip is always allowed).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with reason (string), summary (string)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Step 7 completed with stepData {skipped: true, reason}, cursor at step 8"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls recordStepCompletion"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Records step 7 as skipped"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "completeOnboarding",
+      "description": "Step 8 tool handler (terminal). Marks unwired intermediate steps (4-7) as 'skipped' if not already completed, then stamps step 8 as complete. completedAt is set on step 8, which flips tenant out of onboarding. Does NOT clobber already-completed steps (e.g. if step 5 provisioned a phone, it stays provisioned).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Tool input with summary (string), rehearsalNotes (string, optional)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DispatchedTool>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "ensureOnboardingState or recordStepCompletion fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Steps 4-7 marked as skipped if not already completed",
+        "Step 8 completed with phase1Active=true and optional rehearsalNotes",
+        "Tenant transitioned out of onboarding (completedAt set)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls ensureOnboardingState",
+        "Calls recordStepCompletion for steps 4-7 (skipped)",
+        "Calls recordStepCompletion for step 8 (terminal)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_onboarding",
+          "description": "Marks unwired steps as skipped, completes step 8"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "normalizeWebsiteUrl",
+      "description": "Normalizes website URL. If operator typed bare domain (acmeplumbing.com), prepends https://. Validates with URL constructor. Returns null for invalid input (don't persist garbage).",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns valid URL string if parseable",
+        "Returns null for invalid input"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readString",
+      "description": "Type guard: returns value if string, else null. Used throughout for reading LLM tool inputs.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns value if typeof value === 'string'",
+        "Returns null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readServices",
+      "description": "Parses services array from LLM tool input. Validates each item has name and description strings. Returns empty array for invalid input.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "readonly ServiceEntry[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of ServiceEntry with trimmed name and description",
+        "Returns empty array if input is not array or items are invalid"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:fs/promises",
+    "node:url",
+    "../domain/role-catalog",
+    "../domain/types",
+    "../jobs/pricing-bootstrap-from-onboarding",
+    "../observability/logger",
+    "../persistence/operator-chat",
+    "../persistence/tenant-onboarding",
+    "../persistence/tenants",
+    "../signet/interface",
+    "../signet/stub",
+    "./pricing-bootstrap",
+    "./runtime"
+  ],
+  "dependency_contracts": {
+    "../persistence/operator-chat": [
+      "appendChatTurn",
+      "listChatTurns"
+    ],
+    "../persistence/tenant-onboarding": [
+      "ensureOnboardingState",
+      "recordStepCompletion"
+    ],
+    "../persistence/tenants": [
+      "getTenantById",
+      "setTenantName"
+    ],
+    "../signet/stub": [
+      "getSignet"
+    ],
+    "./pricing-bootstrap": [
+      "runPricingBootstrap"
+    ],
+    "../observability/logger": [
+      "logger.error"
+    ],
+    "../domain/role-catalog": [
+      "registerRole"
+    ],
+    "node:fs/promises": [
+      "readFile"
+    ],
+    "node:url": [
+      "fileURLToPath"
+    ]
+  },
+  "invariants": [
+    "ONBOARDER_TOOLS is a readonly array of 12 tools (set_business_name, record_services, record_web_presence, record_inbox_calendar_oauth, skip_inbox_calendar, provision_phone_number, record_port_in_request, record_stripe_connect, skip_stripe_connect, record_quickbooks, skip_quickbooks, complete_onboarding)",
+    "cachedPrompt is undefined or string — caches prompt text after first load to avoid repeated disk I/O",
+    "Onboarder role registered in role-catalog with id='onboarder', pre-Phase-1 constraints, tools as 'read' kind, empty actions list",
+    "Step progression is sequential 1→2→3→4→5→6→7→8; tools advance currentStep by 1 (except complete_onboarding which stays at 8)",
+    "Skip tools (skip_inbox_calendar, skip_stripe_connect, skip_quickbooks) record {skipped: true, reason} in stepData",
+    "complete_onboarding marks unwired steps (4-7) as skipped UNLESS already completed (preserves completed step data)",
+    "Step 8 is terminal: completedAt is set, transitions tenant out of onboarding",
+    "E.164 format for phone numbers: +1XXXXXXXXXX (US numbers)",
+    "Vertical normalization defaults to 'general_services' when empty/invalid",
+    "Pricing-bootstrap has two trigger modes: enqueued (pg-boss) if pricingBootstrapEnqueue set, else inline fire-and-forget",
+    "Phone provisioning has two modes: real provisioner (calls Telnyx), else concierge mode (records pending=true for manual provision)",
+    "OAuth verification (steps 4, 6, 7) checks Signet for credentials before advancing; returns graceful error if missing",
+    "Tool dispatch never throws for unknown tool names — returns DispatchedTool with error summary",
+    "runOnboarderTurn is single-round-trip: agent either replies with text OR calls one tool whose summary becomes the reply"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "operator_chat (listChatTurns)",
+      "tenant_onboarding (ensureOnboardingState)",
+      "tenants (getTenantById)",
+      "signet (OAuth tokens for google, stripe, intuit)"
+    ],
+    "writes": [
+      "operator_chat (appendChatTurn for operator and agent turns)",
+      "tenant_onboarding (recordStepCompletion)",
+      "tenants (setTenantName)",
+      "pg-boss queue (pricing-bootstrap job enqueue)"
+    ],
+    "rationale": "Onboarder mutates tenant state directly during onboarding flow (pre-Phase-1), records chat turns for audit trail, checks OAuth credentials via Signet, optionally enqueues pricing-bootstrap job.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "LLM transport (Claude/GPT)",
+          "Telnyx (phone provisioning)",
+          "Signet (OAuth credential lookups)",
+          "Website scraper (pricing-bootstrap)"
+        ],
+        "rationale": "Calls LLM for agent response, Telnyx for phone number provisioning, Signet for OAuth token verification, website scraper for pricing extraction"
+      },
+      {
+        "type": "state_mutation",
+        "classification": "database_write",
+        "fields": [
+          "tenants.name",
+          "tenant_onboarding.step_data",
+          "tenant_onboarding.completed_steps",
+          "tenant_onboarding.completed_at",
+          "operator_chat (turns)",
+          "pg-boss queue"
+        ],
+        "rationale": "Updates tenant name, onboarding state, chat history, and optionally enqueues background jobs"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "pricing-bootstrap enqueue failures",
+          "pricing-bootstrap inline scrape failures",
+          "phone provisioning failures"
+        ],
+        "rationale": "Logs errors for failed background operations (pricing-bootstrap, phone provisioning)"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "onboarding flow",
+      "operator chat (onboarding context)",
+      "tenant configuration (business name, services, vertical, web presence, phone number, OAuth connections)"
+    ],
+    "rationale": "Onboarder owns the 8-step onboarding flow and mutates tenant configuration directly during that flow. Pre-Phase-1: operator is the principal, no review queue for onboarding actions."
+  }
+}

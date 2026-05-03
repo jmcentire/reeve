@@ -1,0 +1,272 @@
+{
+  "component_id": "src_jobs_poll-calendar",
+  "name": "Calendar Polling Orchestration",
+  "description": "Orchestrates scheduled calendar polling across all tenants with Google OAuth credentials. Queries tenants with the 'google' vendor, applies backoff logic via polling state, and delegates to calendar-ingest for each eligible tenant. Aggregates results and captures per-tenant errors. Mirrors the architecture of poll-gmail with channel-agnostic backoff predicates.",
+  "version": 1,
+  "types": [
+    {
+      "name": "PollAllCalendarArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetcher",
+          "type_ref": "CalendarFetcher",
+          "required": true,
+          "default": "",
+          "description": "Adapter for fetching calendar events from external provider",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for pollAllTenantsForCalendar; wraps the calendar fetcher adapter.",
+      "owner_component": ""
+    },
+    {
+      "name": "PollAllCalendarResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantsConsidered",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total number of tenants with google vendor OAuth tokens",
+          "validators": []
+        },
+        {
+          "name": "tenantsPolled",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of tenants successfully polled (ingestCalendar completed without exception)",
+          "validators": []
+        },
+        {
+          "name": "tenantsSkipped",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of tenants skipped due to shouldPollNow backoff predicate",
+          "validators": []
+        },
+        {
+          "name": "totalInserted",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Sum of inserted events across all polled tenants",
+          "validators": []
+        },
+        {
+          "name": "totalUpdated",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Sum of updated events across all polled tenants",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "Array<CalendarPollError>",
+          "required": true,
+          "default": "",
+          "description": "List of tenants that failed during ingestCalendar with error messages",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Aggregated polling cycle results: counts of tenants processed, events inserted/updated, and per-tenant errors.",
+      "owner_component": ""
+    },
+    {
+      "name": "CalendarPollError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier that experienced the error",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message string extracted from exception",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Per-tenant error record captured during polling cycle.",
+      "owner_component": ""
+    },
+    {
+      "name": "CalendarFetcher",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "External adapter interface for fetching calendar events (imported from inbound-interface).",
+      "owner_component": "src_adapters_calendar_inbound-interface"
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain type representing a tenant identifier (imported from domain/types).",
+      "owner_component": "src_domain_types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "pollAllTenantsForCalendar",
+      "description": "Entry point for scheduled calendar polling. Retrieves all tenants with google OAuth credentials, filters by backoff state, ingests calendar events for each eligible tenant, and returns aggregated metrics. Errors per tenant are captured and logged but do not halt the cycle.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "PollAllCalendarArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains the CalendarFetcher adapter to retrieve events from external provider",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PollAllCalendarResult>",
+      "error_cases": [
+        {
+          "name": "ListTenantsFailure",
+          "condition": "listTenantsWithVendor throws or rejects",
+          "error_type": "Error",
+          "error_data": {
+            "message": "Database query for tenant list failed"
+          }
+        },
+        {
+          "name": "GetPollingStateFailure",
+          "condition": "getPollingState throws or rejects for a tenant",
+          "error_type": "Error",
+          "error_data": {
+            "message": "Failed to retrieve polling state for tenant"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.fetcher must be a valid CalendarFetcher implementation",
+        "Database connection must be available for listTenantsWithVendor and getPollingState queries",
+        "CALENDAR_CHANNEL constant must be defined in calendar-ingest module"
+      ],
+      "postconditions": [
+        "result.tenantsConsidered equals the count of tenants returned by listTenantsWithVendor(VENDOR, 'oauth_access_token')",
+        "result.tenantsPolled + result.tenantsSkipped + result.errors.length == result.tenantsConsidered",
+        "All tenants where shouldPollNow(state) returns false are counted in tenantsSkipped",
+        "All tenants successfully processed via ingestCalendar are counted in tenantsPolled",
+        "All tenants that throw during ingestCalendar are recorded in errors array with tenantId and error message",
+        "totalInserted is the sum of all result.inserted values from successful ingestCalendar calls",
+        "totalUpdated is the sum of all result.updated values from successful ingestCalendar calls"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Queries database for tenant list with google vendor via listTenantsWithVendor",
+        "Queries database for polling state per tenant via getPollingState",
+        "Calls ingestCalendar which writes calendar events to database and updates polling state",
+        "Logs warnings via logger.warn for each tenant that fails during ingestCalendar"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "Database: tenant credentials with vendor='google' and oauth_access_token",
+          "description": "Via listTenantsWithVendor(VENDOR, 'oauth_access_token')"
+        },
+        {
+          "kind": "reads_file",
+          "target": "Database: tenant polling state for vendor='google', channel=CALENDAR_CHANNEL",
+          "description": "Via getPollingState for each tenant"
+        },
+        {
+          "kind": "writes_file",
+          "target": "Database: calendar events and polling state",
+          "description": "Via ingestCalendar for each eligible tenant"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Logs each tenant failure with tenantId and error message"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/calendar/inbound-interface.js",
+    "../domain/types.js",
+    "../observability/logger.js",
+    "../persistence/tenant-polling-state.js",
+    "./calendar-ingest.js",
+    "./poll-gmail.js"
+  ],
+  "dependency_contracts": {
+    "./poll-gmail.js": [
+      "listTenantsWithVendor",
+      "shouldPollNow"
+    ],
+    "./calendar-ingest.js": [
+      "ingestCalendar",
+      "CALENDAR_CHANNEL"
+    ],
+    "../persistence/tenant-polling-state.js": [
+      "getPollingState"
+    ],
+    "../observability/logger.js": [
+      "logger"
+    ],
+    "../adapters/calendar/inbound-interface.js": [
+      "CalendarFetcher"
+    ],
+    "../domain/types.js": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "VENDOR constant is always 'google'",
+    "OAuth credential type queried is always 'oauth_access_token'",
+    "Tenant failures during ingestCalendar do not halt the polling cycle; errors are captured and logged",
+    "tenantsPolled + tenantsSkipped + errors.length == tenantsConsidered (all tenants are accounted for)",
+    "shouldPollNow backoff predicate is channel-agnostic and reused from poll-gmail module",
+    "Each tenant is processed sequentially (for loop, no parallelization)",
+    "Error messages are extracted via 'err instanceof Error ? err.message : String(err)' pattern"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "Database: tenant table (vendor='google', oauth_access_token)",
+      "Database: tenant_polling_state table (vendor='google', channel=CALENDAR_CHANNEL)"
+    ],
+    "writes": [
+      "Database: calendar events table (via ingestCalendar)",
+      "Database: tenant_polling_state table (via ingestCalendar)"
+    ],
+    "rationale": "Orchestrates polling across tenants; reads tenant credentials and polling state, delegates write operations to ingestCalendar.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "calendar-polling-orchestration"
+    ],
+    "rationale": "Owns the scheduled polling cycle logic for calendar events across all tenants; delegates ingestion to calendar-ingest but owns the cycle coordination, backoff filtering, and result aggregation."
+  }
+}

@@ -1,0 +1,377 @@
+{
+  "component_id": "src_persistence_tenant-context",
+  "name": "Tenant Context Manager",
+  "description": "Database transaction wrapper that enforces row-level security (RLS) by setting tenant context. Provides withTenant for normal multi-tenant queries (sets app.current_tenant_id session variable within a transaction) and withSystem for privileged system operations that bypass tenant scoping. All business-table queries flow through these helpers to ensure RLS policies are enforced correctly.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TenantQuery",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "client",
+          "type_ref": "PoolClient",
+          "required": true,
+          "default": "",
+          "description": "PostgreSQL client from the connection pool",
+          "validators": []
+        }
+      ],
+      "item_type": "Promise<T>",
+      "variants": [],
+      "inner_types": [],
+      "description": "Generic function type that receives a PoolClient and returns a Promise of T. Used as the callback pattern for both withTenant and withSystem.",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "UUID identifying a tenant. Application-supplied but parameterized in queries for defense-in-depth.",
+      "owner_component": "../domain/types"
+    },
+    {
+      "name": "PoolClient",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "PostgreSQL client connection from pg library",
+      "owner_component": "pg"
+    },
+    {
+      "name": "QueryResult",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "PostgreSQL query result with generic row type",
+      "owner_component": "pg"
+    },
+    {
+      "name": "QueryResultRow",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Default row type for PostgreSQL query results",
+      "owner_component": "pg"
+    }
+  ],
+  "functions": [
+    {
+      "name": "withTenant",
+      "description": "Executes a database operation within a transaction scoped to a specific tenant. Sets app.current_tenant_id session variable using set_config (LOCAL to transaction) before executing the provided function. Commits on success, rolls back on error. Always releases the client. This is the primary path for all multi-tenant business queries.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "UUID of the tenant to scope the operation to",
+          "validators": []
+        },
+        {
+          "name": "fn",
+          "type_ref": "TenantQuery<T>",
+          "required": true,
+          "default": "",
+          "description": "Async function that receives a PoolClient and performs the tenant-scoped database operations",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<T>",
+      "error_cases": [
+        {
+          "name": "pool_connection_error",
+          "condition": "pool.connect() fails",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg pool"
+          }
+        },
+        {
+          "name": "begin_transaction_error",
+          "condition": "BEGIN query fails",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg client"
+          }
+        },
+        {
+          "name": "set_config_error",
+          "condition": "set_config query fails (invalid tenantId format or database error)",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg client"
+          }
+        },
+        {
+          "name": "function_execution_error",
+          "condition": "fn(client) throws any error",
+          "error_type": "Error",
+          "error_data": {
+            "source": "user_function",
+            "note": "triggers rollback"
+          }
+        },
+        {
+          "name": "commit_error",
+          "condition": "COMMIT query fails",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg client"
+          }
+        }
+      ],
+      "preconditions": [
+        "Pool must be initialized (getPool() must return valid pool)",
+        "tenantId must be a valid UUID (enforced by type system)",
+        "Database must support set_config with app.current_tenant_id parameter"
+      ],
+      "postconditions": [
+        "Transaction is committed if fn succeeds",
+        "Transaction is rolled back if fn throws",
+        "app.current_tenant_id is set to tenantId for duration of transaction",
+        "Client is released back to pool regardless of success or failure",
+        "Session-local setting is bounded to transaction (LOCAL=true in set_config)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Acquires database connection from pool",
+        "Begins database transaction",
+        "Sets session variable app.current_tenant_id",
+        "Commits or rolls back transaction",
+        "Releases database connection"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database_connection_pool",
+          "description": "Acquires and releases a connection"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database_session",
+          "description": "Sets app.current_tenant_id session variable within transaction scope"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "withSystem",
+      "description": "Executes a database operation in system mode WITHOUT setting tenant context. Used for privileged operations like migrations and pre-authentication flows. Does NOT begin a transaction or set app.current_tenant_id. RLS-protected queries will fail unless they use SECURITY DEFINER functions or operate on non-RLS tables.",
+      "inputs": [
+        {
+          "name": "fn",
+          "type_ref": "TenantQuery<T>",
+          "required": true,
+          "default": "",
+          "description": "Async function that receives a PoolClient and performs system-level database operations",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<T>",
+      "error_cases": [
+        {
+          "name": "pool_connection_error",
+          "condition": "pool.connect() fails",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg pool"
+          }
+        },
+        {
+          "name": "function_execution_error",
+          "condition": "fn(client) throws any error (including RLS policy violations)",
+          "error_type": "Error",
+          "error_data": {
+            "source": "user_function",
+            "note": "no automatic rollback"
+          }
+        }
+      ],
+      "preconditions": [
+        "Pool must be initialized (getPool() must return valid pool)",
+        "Caller must have authorization for system-level operations",
+        "Operations must not require tenant context (or use SECURITY DEFINER functions)"
+      ],
+      "postconditions": [
+        "No transaction is created",
+        "No tenant context is set (app.current_tenant_id remains unset)",
+        "Client is released back to pool regardless of success or failure"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Acquires database connection from pool",
+        "Releases database connection"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database_connection_pool",
+          "description": "Acquires and releases a connection"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "tenantQuery",
+      "description": "Convenience wrapper for executing a single parameterized SQL query within tenant context. Internally uses withTenant to set up the transaction and tenant scope. Returns the raw QueryResult from pg.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "UUID of the tenant to scope the query to",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "SQL query text with optional $1, $2, ... placeholders",
+          "validators": []
+        },
+        {
+          "name": "values",
+          "type_ref": "readonly unknown[]",
+          "required": false,
+          "default": "",
+          "description": "Optional array of parameter values for the query placeholders",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<QueryResult<R>>",
+      "error_cases": [
+        {
+          "name": "withTenant_errors",
+          "condition": "Any error from withTenant (pool, transaction, set_config)",
+          "error_type": "Error",
+          "error_data": {
+            "source": "withTenant"
+          }
+        },
+        {
+          "name": "query_execution_error",
+          "condition": "SQL query fails (syntax error, constraint violation, RLS policy denial, etc.)",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg client.query"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid UUID",
+        "text must be valid SQL",
+        "values length must match number of placeholders in text (if provided)",
+        "Pool must be initialized"
+      ],
+      "postconditions": [
+        "Query is executed within a transaction with tenant context set",
+        "Transaction is committed if query succeeds",
+        "Transaction is rolled back if query fails",
+        "Returns pg QueryResult with rows of type R"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Delegates to withTenant (inherits all its side effects)",
+        "Executes SQL query against database"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "Executes SQL query (may read or write depending on query text)"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "pg",
+    "../domain/types",
+    "./pool"
+  ],
+  "dependency_contracts": {
+    "pg": [
+      "PoolClient",
+      "QueryResult",
+      "QueryResultRow"
+    ],
+    "../domain/types": [
+      "TenantId"
+    ],
+    "./pool": [
+      "getPool"
+    ]
+  },
+  "invariants": [
+    "Every withTenant call sets app.current_tenant_id exactly once per transaction using LOCAL scope",
+    "withTenant always releases the client (via finally block)",
+    "withSystem never sets tenant context",
+    "withSystem always releases the client (via finally block)",
+    "Tenant context is transaction-scoped (SET LOCAL ensures it doesn't leak between transactions)",
+    "ROLLBACK failures are swallowed (catch returns undefined) to ensure release proceeds",
+    "tenantId is parameterized in set_config query for defense-in-depth despite being application-supplied"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "database_connection_pool"
+    ],
+    "writes": [
+      "database_session_variables",
+      "database_transactions"
+    ],
+    "rationale": "Manages database connections, transaction lifecycle, and session-local tenant context variable that RLS policies depend on",
+    "side_effects": [
+      {
+        "type": "session_variable_write",
+        "classification": "tenant_scoping",
+        "fields": [
+          "app.current_tenant_id"
+        ],
+        "rationale": "Required for row-level security policy enforcement"
+      },
+      {
+        "type": "transaction_management",
+        "classification": "transaction_lifecycle",
+        "fields": [
+          "BEGIN",
+          "COMMIT",
+          "ROLLBACK"
+        ],
+        "rationale": "withTenant creates transactional boundaries; withSystem does not"
+      },
+      {
+        "type": "connection_pool_mutation",
+        "classification": "resource_management",
+        "fields": [
+          "pool.connect",
+          "client.release"
+        ],
+        "rationale": "Acquires and releases database connections for all operations"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "tenant_context",
+      "database_session_management"
+    ],
+    "rationale": "This module is the single authority for setting tenant context in database sessions. All business-table queries must flow through withTenant to enforce row-level security policies."
+  }
+}

@@ -1,0 +1,202 @@
+{
+  "component_id": "src_persistence_pool",
+  "name": "Postgres Connection Pool",
+  "description": "Manages a singleton Postgres connection pool for the application. Provides lazy initialization of the pool on first access and cleanup on shutdown. Registers error handlers for pool-level connection errors.",
+  "version": 1,
+  "types": [
+    {
+      "name": "pg.Pool",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Postgres connection pool from pg library (re-exported for convenience)",
+      "owner_component": "pg"
+    },
+    {
+      "name": "PoolClient",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Postgres client connection from pool (re-exported from pg)",
+      "owner_component": "pg"
+    },
+    {
+      "name": "QueryResult",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Query result type from pg library (re-exported from pg)",
+      "owner_component": "pg"
+    }
+  ],
+  "functions": [
+    {
+      "name": "getPool",
+      "description": "Returns the singleton Postgres connection pool, creating it lazily on first call. Subsequent calls return the same pool instance. Registers an error event handler that logs pool errors.",
+      "inputs": [],
+      "output_type": "pg.Pool",
+      "error_cases": [
+        {
+          "name": "MissingDatabaseUrl",
+          "condition": "env.DATABASE_URL is undefined or invalid",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg.Pool constructor"
+          }
+        },
+        {
+          "name": "PoolCreationFailure",
+          "condition": "pg.Pool constructor fails for any reason",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg module"
+          }
+        }
+      ],
+      "preconditions": [
+        "env.DATABASE_URL must be set (loaded from environment)",
+        "pg module must be available"
+      ],
+      "postconditions": [
+        "Returns a pg.Pool instance",
+        "Pool is configured with max=10, idleTimeoutMillis=30000, connectionTimeoutMillis=5000",
+        "Pool error handler is registered to log errors via logger.error",
+        "Module-level pool variable is set to the created instance",
+        "Subsequent calls return the same pool instance"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Mutates module-level pool variable on first call",
+        "Registers error event listener on the pool",
+        "May initiate network connections to DATABASE_URL"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "module-level pool variable",
+          "description": "Sets pool to new pg.Pool instance on first call"
+        },
+        {
+          "kind": "network_call",
+          "target": "env.DATABASE_URL",
+          "description": "Pool may initiate connections to Postgres database"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Registers error handler that logs pool errors"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "closePool",
+      "description": "Closes the Postgres connection pool if it exists, draining all connections gracefully. Sets the pool variable to undefined. No-op if pool has not been initialized.",
+      "inputs": [],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "PoolEndFailure",
+          "condition": "pool.end() throws or rejects (e.g., network error during graceful shutdown)",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg.Pool.end()"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If pool exists, all connections are closed",
+        "Module-level pool variable is set to undefined",
+        "Returns resolved Promise<void>"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Closes all active and idle database connections",
+        "Mutates module-level pool variable to undefined"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "database connections",
+          "description": "Closes TCP connections to Postgres"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "module-level pool variable",
+          "description": "Sets pool to undefined"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "pg",
+    "../config/env",
+    "../observability/logger"
+  ],
+  "dependency_contracts": {
+    "pg": [
+      "Pool",
+      "PoolClient",
+      "QueryResult"
+    ],
+    "../config/env": [
+      "loadEnv"
+    ],
+    "../observability/logger": [
+      "logger"
+    ]
+  },
+  "invariants": [
+    "At most one pool instance exists at any time (singleton pattern)",
+    "Pool configuration is immutable: max=10, idleTimeoutMillis=30000, connectionTimeoutMillis=5000",
+    "Pool uses connectionString from env.DATABASE_URL",
+    "Pool error events are always logged via logger.error"
+  ],
+  "requires": [
+    "DATABASE_URL environment variable must be set and point to valid Postgres connection string",
+    "Postgres database must be reachable at DATABASE_URL",
+    "logger must be initialized before getPool() is called"
+  ],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "DATABASE_URL environment variable via env"
+    ],
+    "writes": [
+      "module-level pool variable"
+    ],
+    "rationale": "Reads database connection configuration from environment and manages mutable singleton pool state",
+    "side_effects": [
+      {
+        "type": "network_io",
+        "classification": "database",
+        "fields": [
+          "connections to Postgres"
+        ],
+        "rationale": "Pool creates and manages TCP connections to Postgres database"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "pool errors"
+        ],
+        "rationale": "Logs pool-level errors for monitoring and debugging"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

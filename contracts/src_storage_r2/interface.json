@@ -1,0 +1,924 @@
+{
+  "component_id": "src_storage_r2",
+  "name": "R2 Object Storage Client",
+  "description": "Cloudflare R2 client wrapper for storing voice-call recordings. R2 is S3-compatible and driven via AWS S3 SDK. Object keys are tenant- and customer-scoped by path prefix (recordings/<tenant_id>/<customer_id>/<call_id>.<ext>). The customer-id segment enables cheap right-to-delete and SAR/export via single-prefix enumeration. Cross-tenant access is prevented at the application layer. Includes in-memory test implementation.",
+  "version": 1,
+  "types": [
+    {
+      "name": "DeleteObjectArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "S3 object key to delete",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for deleting a single object",
+      "owner_component": ""
+    },
+    {
+      "name": "PutRecordingArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier",
+          "validators": []
+        },
+        {
+          "name": "callId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Call identifier",
+          "validators": []
+        },
+        {
+          "name": "extension",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "File extension (mp3, wav)",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "Uint8Array",
+          "required": true,
+          "default": "",
+          "description": "Recording binary data",
+          "validators": []
+        },
+        {
+          "name": "contentType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "MIME type",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for uploading a recording to R2",
+      "owner_component": ""
+    },
+    {
+      "name": "PutRecordingResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "bucket",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Bucket name",
+          "validators": []
+        },
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Object key path",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of a successful recording upload",
+      "owner_component": ""
+    },
+    {
+      "name": "SignedUrlArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier",
+          "validators": []
+        },
+        {
+          "name": "callId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Call identifier",
+          "validators": []
+        },
+        {
+          "name": "extension",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "File extension",
+          "validators": []
+        },
+        {
+          "name": "ttlSeconds",
+          "type_ref": "number",
+          "required": false,
+          "default": "600",
+          "description": "URL expiration time in seconds",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for generating a pre-signed URL",
+      "owner_component": ""
+    },
+    {
+      "name": "GetRecordingArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier",
+          "validators": []
+        },
+        {
+          "name": "callId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Call identifier",
+          "validators": []
+        },
+        {
+          "name": "extension",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "File extension",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for retrieving a recording",
+      "owner_component": ""
+    },
+    {
+      "name": "ListForCustomerArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for listing all recordings for a customer",
+      "owner_component": ""
+    },
+    {
+      "name": "R2Config",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "accountId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Cloudflare account ID",
+          "validators": []
+        },
+        {
+          "name": "accessKeyId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "R2 access key ID",
+          "validators": []
+        },
+        {
+          "name": "secretAccessKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "R2 secret access key",
+          "validators": []
+        },
+        {
+          "name": "bucket",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "R2 bucket name",
+          "validators": []
+        },
+        {
+          "name": "endpoint",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Override endpoint for tests/local minio",
+          "validators": []
+        },
+        {
+          "name": "clientOverride",
+          "type_ref": "S3Client",
+          "required": false,
+          "default": "",
+          "description": "Replace the underlying S3 client",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for R2Storage client",
+      "owner_component": ""
+    },
+    {
+      "name": "ObjectStorage",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface for object storage implementations (R2 and in-memory)",
+      "owner_component": ""
+    },
+    {
+      "name": "R2Storage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "client",
+          "type_ref": "S3Client",
+          "required": true,
+          "default": "",
+          "description": "AWS S3 client instance",
+          "validators": []
+        },
+        {
+          "name": "bucket",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "R2 bucket name",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Production R2 storage implementation using AWS S3 SDK",
+      "owner_component": ""
+    },
+    {
+      "name": "MemoryObjectStorage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "objects",
+          "type_ref": "Map<string, {body: Uint8Array, contentType: string}>",
+          "required": true,
+          "default": "",
+          "description": "In-memory object store",
+          "validators": []
+        },
+        {
+          "name": "bucket",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Fixed bucket name 'memory'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "In-memory storage implementation for tests",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "recordingKey",
+      "description": "Constructs an S3 object key for a recording using the pattern: recordings/<tenant_id>/<customer_id>/<call_id>.<extension>. Used by all storage operations to ensure consistent key layout.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier",
+          "validators": []
+        },
+        {
+          "name": "callId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Call identifier",
+          "validators": []
+        },
+        {
+          "name": "extension",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "File extension (mp3, wav)",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns key in format 'recordings/<tenantId>/<customerId>/<callId>.<extension>'",
+        "Key includes trailing slash before filename to ensure prefix-based listing works correctly"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "customerPrefix",
+      "description": "Constructs a prefix for listing all objects belonging to a customer. Includes trailing slash to prevent matching customer IDs that share a prefix (e.g., 1234 vs 12345).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns prefix in format 'recordings/<tenantId>/<customerId>/'",
+        "Includes trailing slash to ensure exact customer match during prefix listing"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "R2Storage.constructor",
+      "description": "Initializes R2Storage with configuration. If clientOverride is provided, uses it; otherwise constructs S3Client with R2 credentials and endpoint.",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "R2Config",
+          "required": true,
+          "default": "",
+          "description": "R2 configuration",
+          "validators": []
+        }
+      ],
+      "output_type": "R2Storage",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "this.bucket is set to config.bucket",
+        "this.client is either config.clientOverride or a new S3Client with region='auto' and R2 endpoint"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Creates S3Client instance if clientOverride not provided"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this.client",
+          "description": "Initializes S3 client"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "this.bucket",
+          "description": "Stores bucket name"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "R2Storage.putRecording",
+      "description": "Uploads a recording to R2 storage. Constructs the object key from tenant/customer/call identifiers and sends the recording body with specified content type.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "PutRecordingArgs",
+          "required": true,
+          "default": "",
+          "description": "Recording upload parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PutRecordingResult>",
+      "error_cases": [
+        {
+          "name": "S3ClientError",
+          "condition": "S3 client send fails (network, auth, quota)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Recording is stored in R2 at the constructed key",
+        "Returns bucket and key of stored object"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes recording to R2 bucket"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "R2/S3 API",
+          "description": "PutObjectCommand to upload recording"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "R2Storage.getRecordingSignedUrl",
+      "description": "Generates a pre-signed URL for downloading a recording. URL expires after ttlSeconds (default 600).",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "SignedUrlArgs",
+          "required": true,
+          "default": "",
+          "description": "Signed URL generation parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "SigningError",
+          "condition": "URL signing fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns pre-signed URL valid for args.ttlSeconds or 600 seconds",
+        "URL allows GET access to the recording object"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "R2Storage.getRecording",
+      "description": "Downloads a recording from R2 and returns its binary content as Uint8Array. Throws error if the response body is missing.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "GetRecordingArgs",
+          "required": true,
+          "default": "",
+          "description": "Recording retrieval parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Uint8Array>",
+      "error_cases": [
+        {
+          "name": "MissingBodyError",
+          "condition": "response.Body is falsy",
+          "error_type": "Error",
+          "error_data": {
+            "message": "r2: getRecording returned no body for key ${key}"
+          }
+        },
+        {
+          "name": "S3ClientError",
+          "condition": "S3 client send fails (network, auth, not found)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns recording binary data as Uint8Array"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads from R2 bucket"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "R2/S3 API",
+          "description": "GetObjectCommand to download recording"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "R2Storage.listRecordingsForCustomer",
+      "description": "Lists all recording keys for a customer. Implements pagination to handle >1000 recordings by following NextContinuationToken until IsTruncated is false. Critical for compliance (SAR/delete-on-request).",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ListForCustomerArgs",
+          "required": true,
+          "default": "",
+          "description": "Customer listing parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly string[]>",
+      "error_cases": [
+        {
+          "name": "S3ClientError",
+          "condition": "S3 client send fails during listing",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns all object keys matching the customer prefix",
+        "Handles pagination for customers with >1000 recordings",
+        "Returns empty array if no recordings exist"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads bucket listing from R2"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "R2/S3 API",
+          "description": "ListObjectsV2Command, possibly multiple calls for pagination"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "R2Storage.deleteObject",
+      "description": "Deletes a single object by key. Idempotent - deleting a missing key is a no-op.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "DeleteObjectArgs",
+          "required": true,
+          "default": "",
+          "description": "Object deletion parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "S3ClientError",
+          "condition": "S3 client send fails (network, auth)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Object at args.key is deleted if it existed",
+        "No-op if object did not exist"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Deletes object from R2 bucket"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "R2/S3 API",
+          "description": "DeleteObjectCommand to remove object"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryObjectStorage.putRecording",
+      "description": "Stores a recording in memory for testing. Constructs key and stores body and contentType in Map.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "PutRecordingArgs",
+          "required": true,
+          "default": "",
+          "description": "Recording upload parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PutRecordingResult>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Recording is stored in this.objects Map",
+        "Returns bucket='memory' and constructed key"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Modifies this.objects Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this.objects",
+          "description": "Stores recording in memory"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryObjectStorage.getRecordingSignedUrl",
+      "description": "Generates a fake signed URL for testing. Returns memory:// URL with TTL query parameter. Throws if object does not exist.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "SignedUrlArgs",
+          "required": true,
+          "default": "",
+          "description": "Signed URL generation parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "NotFoundError",
+          "condition": "!this.objects.has(key)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "memory r2: no object at ${key}"
+          }
+        }
+      ],
+      "preconditions": [
+        "Object must exist in this.objects Map"
+      ],
+      "postconditions": [
+        "Returns URL in format 'memory://<bucket>/<key>?ttl=<ttlSeconds>'"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryObjectStorage.getRecording",
+      "description": "Retrieves a recording from memory. Throws if object does not exist.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "GetRecordingArgs",
+          "required": true,
+          "default": "",
+          "description": "Recording retrieval parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Uint8Array>",
+      "error_cases": [
+        {
+          "name": "NotFoundError",
+          "condition": "!this.objects.get(key)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "memory r2: no object at ${key}"
+          }
+        }
+      ],
+      "preconditions": [
+        "Object must exist in this.objects Map"
+      ],
+      "postconditions": [
+        "Returns recording body as Uint8Array"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryObjectStorage.listRecordingsForCustomer",
+      "description": "Lists all recording keys for a customer by filtering in-memory keys by prefix.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ListForCustomerArgs",
+          "required": true,
+          "default": "",
+          "description": "Customer listing parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly string[]>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns all keys from this.objects that start with the customer prefix",
+        "Returns empty array if no matching keys"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryObjectStorage.deleteObject",
+      "description": "Deletes an object from memory. Idempotent - no error if key does not exist.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "DeleteObjectArgs",
+          "required": true,
+          "default": "",
+          "description": "Object deletion parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Object is removed from this.objects if it existed",
+        "No-op if object did not exist"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Modifies this.objects Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this.objects",
+          "description": "Removes object from memory"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "@aws-sdk/client-s3",
+    "@aws-sdk/s3-request-presigner",
+    "../domain/types"
+  ],
+  "dependency_contracts": {
+    "@aws-sdk/client-s3": [
+      "S3Client",
+      "PutObjectCommand",
+      "GetObjectCommand",
+      "ListObjectsV2Command",
+      "DeleteObjectCommand",
+      "S3ClientConfig"
+    ],
+    "@aws-sdk/s3-request-presigner": [
+      "getSignedUrl"
+    ],
+    "../domain/types": [
+      "TenantId",
+      "CustomerId"
+    ]
+  },
+  "invariants": [
+    "DEFAULT_TTL_SECONDS = 600 (default signed URL expiration)",
+    "Recording keys always follow pattern: recordings/<tenant_id>/<customer_id>/<call_id>.<extension>",
+    "Customer prefix always includes trailing slash: recordings/<tenant_id>/<customer_id>/",
+    "R2Storage.bucket is immutable after construction",
+    "MemoryObjectStorage.bucket is always 'memory'",
+    "listRecordingsForCustomer must paginate through all results to avoid silent data loss in compliance flows",
+    "deleteObject is idempotent - deleting missing keys does not error"
+  ],
+  "requires": [
+    "R2 bucket must be configured and accessible",
+    "Valid R2 credentials (accountId, accessKeyId, secretAccessKey)",
+    "TenantId and CustomerId types from domain layer",
+    "AWS S3 SDK client and presigner libraries"
+  ],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "R2/S3 bucket"
+    ],
+    "writes": [
+      "R2/S3 bucket"
+    ],
+    "rationale": "Primary data store for voice-call recordings; accessed via S3 SDK for R2 operations",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "recordings"
+        ],
+        "rationale": "All R2Storage methods interact with Cloudflare R2 via AWS S3 SDK"
+      },
+      {
+        "type": "mutates_state",
+        "classification": "in_memory",
+        "fields": [
+          "objects"
+        ],
+        "rationale": "MemoryObjectStorage mutates in-memory Map for testing"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "voice-call-recordings"
+    ],
+    "rationale": "Owns storage and retrieval of voice-call recordings for compliance, SAR, and delete-on-request flows"
+  }
+}

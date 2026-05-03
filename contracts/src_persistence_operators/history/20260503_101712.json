@@ -1,0 +1,556 @@
+{
+  "component_id": "src_persistence_operators",
+  "name": "Operator Persistence",
+  "description": "Persistence layer for operator CRUD operations. Most operations require tenant context and use tenant-scoped connections with RLS; the email lookup for magic-link authentication uses a privileged auth pool to bypass RLS before tenant context is established.",
+  "version": 1,
+  "types": [
+    {
+      "name": "OperatorRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator identifier",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator email address",
+          "validators": []
+        },
+        {
+          "name": "display_name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator display name",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "OperatorStatus",
+          "required": true,
+          "default": "",
+          "description": "Current operator status",
+          "validators": []
+        },
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "Operator role",
+          "validators": []
+        },
+        {
+          "name": "skill_profile",
+          "type_ref": "OperatorSkillProfile | null",
+          "required": true,
+          "default": "",
+          "description": "Optional skill profile",
+          "validators": []
+        },
+        {
+          "name": "invited_by",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "ID of inviting operator",
+          "validators": []
+        },
+        {
+          "name": "invited_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Invitation timestamp",
+          "validators": []
+        },
+        {
+          "name": "joined_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Join timestamp",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Creation timestamp",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Last update timestamp",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation of an operator record",
+      "owner_component": ""
+    },
+    {
+      "name": "CreateOperatorInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator email address",
+          "validators": []
+        },
+        {
+          "name": "displayName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator display name",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "OperatorStatus",
+          "required": false,
+          "default": "",
+          "description": "Operator status (defaults to 'invited')",
+          "validators": []
+        },
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": false,
+          "default": "",
+          "description": "Operator role (defaults to 'owner')",
+          "validators": []
+        },
+        {
+          "name": "skillProfile",
+          "type_ref": "OperatorSkillProfile | null",
+          "required": false,
+          "default": "",
+          "description": "Optional skill profile",
+          "validators": []
+        },
+        {
+          "name": "invitedBy",
+          "type_ref": "OperatorId | null",
+          "required": false,
+          "default": "",
+          "description": "ID of inviting operator",
+          "validators": []
+        },
+        {
+          "name": "invitedAt",
+          "type_ref": "Date | null",
+          "required": false,
+          "default": "",
+          "description": "Invitation timestamp",
+          "validators": []
+        },
+        {
+          "name": "joinedAt",
+          "type_ref": "Date | null",
+          "required": false,
+          "default": "",
+          "description": "Join timestamp",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input parameters for creating a new operator",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToOperator",
+      "description": "Converts a database row representation to an Operator domain object",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "OperatorRow",
+          "required": true,
+          "default": "",
+          "description": "Database row to convert",
+          "validators": []
+        }
+      ],
+      "output_type": "Operator",
+      "error_cases": [],
+      "preconditions": [
+        "row must be a valid OperatorRow object"
+      ],
+      "postconditions": [
+        "Returns an Operator domain object with all fields mapped from the row",
+        "id and tenant_id are converted using toOperatorId and toTenantId",
+        "invited_by is converted to OperatorId if present, null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "createOperator",
+      "description": "Creates a new operator record in the database within tenant context. Defaults status to 'invited' and role to 'owner' if not provided.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "CreateOperatorInput",
+          "required": true,
+          "default": "",
+          "description": "Operator creation parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Operator>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database INSERT returns no row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert operator returned no row"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (e.g., constraint violation, connection error)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid TenantId",
+        "input.email must be a string",
+        "input.displayName must be a string"
+      ],
+      "postconditions": [
+        "Returns a newly created Operator with all fields populated",
+        "Database row is inserted into operators table",
+        "status defaults to 'invited' if not provided",
+        "role defaults to 'owner' if not provided"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts a row into the operators table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "operators table",
+          "description": "Inserts new operator record"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getOperatorById",
+      "description": "Retrieves an operator by ID within tenant context. Returns null if not found.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Operator identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Operator | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (e.g., connection error)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid TenantId",
+        "id must be a valid OperatorId"
+      ],
+      "postconditions": [
+        "Returns an Operator object if found",
+        "Returns null if no operator matches the ID",
+        "RLS ensures only operators from the specified tenant are accessible"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listActiveOperatorsForTenant",
+      "description": "Lists all active operators for a tenant ordered by creation date. Used by morning-summary cycle to address emails and append chat turns.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Operator[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (e.g., connection error)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid TenantId"
+      ],
+      "postconditions": [
+        "Returns a readonly array of Operator objects with status='active'",
+        "Results are ordered by created_at ascending",
+        "Returns empty array if no active operators exist"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listActiveOperatorsByRole",
+      "description": "Lists active operators for a tenant filtered by role. Drives role-scoped review-queue visibility and skill-job routing. Returns empty array immediately if roles array is empty.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "roles",
+          "type_ref": "readonly OperatorRole[]",
+          "required": true,
+          "default": "",
+          "description": "Array of roles to filter by",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Operator[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (e.g., connection error) when roles.length > 0",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid TenantId",
+        "roles must be an array of OperatorRole"
+      ],
+      "postconditions": [
+        "Returns empty array if roles.length === 0",
+        "Returns a readonly array of Operator objects with status='active' and role in roles array",
+        "Results are ordered by created_at ascending",
+        "Returns empty array if no matching operators exist"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "lookupOperatorByEmail",
+      "description": "PRIVILEGED. Looks up an operator by email without tenant context using the auth pool. Used exclusively by magic-link auth flow. Excludes archived operators.",
+      "inputs": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address to search for",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Operator | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (e.g., connection error)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "email must be a string"
+      ],
+      "postconditions": [
+        "Returns an Operator object if found with matching email and status != 'archived'",
+        "Returns null if no matching operator exists",
+        "Bypasses RLS by using auth pool instead of tenant context"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Uses privileged auth pool connection"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": "Read-only query but uses privileged connection pool"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types.js",
+    "./auth-pool.js",
+    "./tenant-context.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "OPERATOR_COLUMNS defines the standard column set for all operator queries",
+    "All non-privileged operations execute within tenant context via withTenant",
+    "lookupOperatorByEmail is the only function that bypasses tenant context using auth pool",
+    "createOperator defaults status to 'invited' and role to 'owner' via SQL COALESCE",
+    "Active operator queries filter on status='active'",
+    "lookupOperatorByEmail excludes operators with status='archived'"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "operators table"
+    ],
+    "writes": [
+      "operators table"
+    ],
+    "rationale": "Persistence layer for operator CRUD. Reads from operators table for all queries; writes only in createOperator. Most operations use tenant-scoped RLS; lookupOperatorByEmail uses privileged auth pool.",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "tenant-scoped",
+        "fields": [
+          "id",
+          "tenant_id",
+          "email",
+          "display_name",
+          "status",
+          "role",
+          "skill_profile",
+          "invited_by",
+          "invited_at",
+          "joined_at",
+          "created_at",
+          "updated_at"
+        ],
+        "rationale": "getOperatorById, listActiveOperatorsForTenant, listActiveOperatorsByRole read through tenant context"
+      },
+      {
+        "type": "database_read",
+        "classification": "privileged",
+        "fields": [
+          "email",
+          "status"
+        ],
+        "rationale": "lookupOperatorByEmail bypasses RLS using auth pool for magic-link authentication"
+      },
+      {
+        "type": "database_write",
+        "classification": "tenant-scoped",
+        "fields": [
+          "tenant_id",
+          "email",
+          "display_name",
+          "status",
+          "role",
+          "skill_profile",
+          "invited_by",
+          "invited_at",
+          "joined_at"
+        ],
+        "rationale": "createOperator inserts new operator records within tenant context"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "operator persistence"
+    ],
+    "rationale": "This module owns the persistence layer for operator entities, including CRUD operations and specialized queries for authentication and role-based filtering"
+  }
+}

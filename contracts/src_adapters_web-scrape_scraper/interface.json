@@ -1,0 +1,639 @@
+{
+  "component_id": "src_adapters_web-scrape_scraper",
+  "name": "Web Scraper",
+  "description": "Minimal website scraper for the pricing-bootstrap agent. Fetches a landing page and follows pricing-related links up to a hard cap (default 5 pages). Returns plain-text content with HTML tags stripped. Designed to be bounded, polite, and narrow in scope. Does not handle JavaScript-rendered content, does not consult robots.txt (assumes operator consent), and uses naive URL normalization.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ScrapedPage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "url",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The URL that was fetched",
+          "validators": []
+        },
+        {
+          "name": "title",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Extracted page title from <title> tag, null if not found or empty",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plain-text content with HTML tags stripped",
+          "validators": []
+        },
+        {
+          "name": "fetchedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when the page was fetched",
+          "validators": []
+        },
+        {
+          "name": "httpStatus",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "HTTP status code from the response",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A successfully fetched and parsed page",
+      "owner_component": ""
+    },
+    {
+      "name": "ScrapeError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "url",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The URL that failed",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message describing the failure",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "An error encountered while fetching a URL",
+      "owner_component": ""
+    },
+    {
+      "name": "ScrapeArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "startUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The initial URL to begin scraping",
+          "validators": []
+        },
+        {
+          "name": "maxPages",
+          "type_ref": "number",
+          "required": false,
+          "default": "5",
+          "description": "Maximum number of pages to fetch",
+          "validators": []
+        },
+        {
+          "name": "maxBytesPerPage",
+          "type_ref": "number",
+          "required": false,
+          "default": "200000",
+          "description": "Maximum bytes to read from each page",
+          "validators": []
+        },
+        {
+          "name": "timeoutMs",
+          "type_ref": "number",
+          "required": false,
+          "default": "10000",
+          "description": "Timeout in milliseconds for each fetch",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": false,
+          "default": "",
+          "description": "Custom fetch implementation (for testing)",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string",
+          "required": false,
+          "default": "reeve.tools/0.0 (+https://reeve.tools)",
+          "description": "User-Agent header value",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for the scrapeWebsite function",
+      "owner_component": ""
+    },
+    {
+      "name": "ScrapeResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "pages",
+          "type_ref": "ScrapedPage[]",
+          "required": true,
+          "default": "",
+          "description": "Successfully scraped pages",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "ScrapeError[]",
+          "required": true,
+          "default": "",
+          "description": "Errors encountered during scraping",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of scraping a website",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchPageDeps",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "timeoutMs",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "maxBytes",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Dependencies for fetching a single page",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchPageResult",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "FetchPageOk",
+        "FetchPageErr"
+      ],
+      "inner_types": [
+        "{ kind: 'ok'; page: ScrapedPage; html: string }",
+        "{ kind: 'err'; error: string }"
+      ],
+      "description": "Result of fetching a single page (discriminated union)",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "scrapeWebsite",
+      "description": "Scrapes a website starting from startUrl, following pricing-related links up to maxPages. Fetches the landing page first; if successful, extracts candidate links matching PRICING_LINK_HINTS and fetches them sequentially. Returns both successful pages and errors encountered.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ScrapeArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ScrapeResult>",
+      "error_cases": [
+        {
+          "name": "InvalidStartUrl",
+          "condition": "startUrl cannot be parsed as a URL by normalizeUrl",
+          "error_type": "Error",
+          "error_data": {
+            "message": "URL constructor throws"
+          }
+        },
+        {
+          "name": "StartPageFetchFailure",
+          "condition": "Initial fetch of startUrl fails",
+          "error_type": "ScrapeError in errors array",
+          "error_data": {
+            "url": "startUrl",
+            "error": "error message"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.startUrl must be a valid URL parseable by URL constructor"
+      ],
+      "postconditions": [
+        "Result contains at most maxPages (default 5) scraped pages",
+        "All returned page URLs are normalized (no fragment)",
+        "pages array contains unique URLs (visited set prevents duplicates)",
+        "If start page fails, returns immediately with empty pages array and one error",
+        "Candidate links are restricted to the same registrable domain (with subdomains allowed)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP GET requests to startUrl and discovered candidate URLs",
+        "Sequential network calls (not parallel) for politeness"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "HTTP GET to startUrl and candidate URLs",
+          "description": "Fetches HTML content from web pages"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "fetchPage",
+      "description": "Fetches a single URL and parses it into a ScrapedPage. Sets up an abort controller with timeout, validates response status and content-type, truncates content to maxBytes, extracts title and converts HTML to plain text. Returns a discriminated union indicating success or failure.",
+      "inputs": [
+        {
+          "name": "url",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "deps",
+          "type_ref": "FetchPageDeps",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FetchPageResult>",
+      "error_cases": [
+        {
+          "name": "HttpNonOk",
+          "condition": "response.ok is false",
+          "error_type": "FetchPageResult with kind='err'",
+          "error_data": {
+            "error": "HTTP {status}"
+          }
+        },
+        {
+          "name": "NonHtmlContentType",
+          "condition": "Content-Type header does not match text/html or application/xhtml+xml",
+          "error_type": "FetchPageResult with kind='err'",
+          "error_data": {
+            "error": "non-html content-type: {contentType}"
+          }
+        },
+        {
+          "name": "FetchTimeout",
+          "condition": "Fetch exceeds deps.timeoutMs",
+          "error_type": "FetchPageResult with kind='err'",
+          "error_data": {
+            "error": "AbortError message"
+          }
+        },
+        {
+          "name": "NetworkError",
+          "condition": "Fetch throws (network error, DNS failure, etc.)",
+          "error_type": "FetchPageResult with kind='err'",
+          "error_data": {
+            "error": "err.message or String(err)"
+          }
+        }
+      ],
+      "preconditions": [
+        "url is a valid URL string",
+        "deps.timeoutMs > 0",
+        "deps.maxBytes >= 0"
+      ],
+      "postconditions": [
+        "If successful, result.kind === 'ok' and result.page contains url, title, text, fetchedAt, httpStatus",
+        "If successful, result.html contains the raw (possibly truncated) HTML",
+        "If failed, result.kind === 'err' and result.error contains error message",
+        "HTML content is truncated to deps.maxBytes if longer",
+        "Timeout timer is always cleared (in finally block)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP GET request to url with User-Agent and Accept headers",
+        "Sets up AbortController and timeout timer"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "HTTP GET to url",
+          "description": "Fetches HTML content with redirect follow"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "htmlToText",
+      "description": "Strips HTML to plain text by removing comments, script, style, and noscript tags; converting block elements to newlines; stripping all remaining tags; decoding HTML entities; and collapsing whitespace while preserving paragraph breaks.",
+      "inputs": [
+        {
+          "name": "html",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns trimmed plain text with no HTML tags",
+        "HTML comments, <script>, <style>, <noscript> are completely removed",
+        "Block elements (p, div, li, h1-h6, tr, article, section, header, footer, br) are replaced with newlines",
+        "HTML entities are decoded",
+        "Multiple spaces/tabs collapsed to single space",
+        "Multiple newlines (3+) collapsed to double newline",
+        "Leading and trailing whitespace removed"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "decodeEntities",
+      "description": "Decodes common HTML entities including named entities (nbsp, amp, lt, gt, quot, apos) and numeric entities (decimal and hexadecimal character references).",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Common HTML entities (&nbsp;, &amp;, &lt;, &gt;, &quot;, &#39;, &apos;) are replaced with their characters",
+        "Decimal numeric entities (&#N;) are converted using String.fromCodePoint",
+        "Hexadecimal numeric entities (&#xN;) are converted using String.fromCodePoint"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "extractTitle",
+      "description": "Extracts and decodes the content of the <title> tag from HTML. Returns null if no title tag found or if the decoded content is empty after trimming.",
+      "inputs": [
+        {
+          "name": "html",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if no <title> tag found or if content is empty after decoding and trimming",
+        "Returns decoded title with whitespace normalized to single spaces and trimmed",
+        "Case-insensitive match for <title> tag"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "extractCandidateLinks",
+      "description": "Extracts absolute URLs from HTML anchor tags where the link text or path contains pricing-related hints (pric, rate, service, book, quote, estimate, fee, cost). Restricts results to the same registrable domain (including subdomains). Returns deduplicated normalized URLs (no fragment, trailing slash removed).",
+      "inputs": [
+        {
+          "name": "html",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "baseUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string[]",
+      "error_cases": [],
+      "preconditions": [
+        "baseUrl must be a valid URL parseable by URL constructor"
+      ],
+      "postconditions": [
+        "Returns only http: or https: URLs",
+        "All URLs are absolute",
+        "All URLs are within the same registrable domain as baseUrl (subdomains allowed)",
+        "All URLs match at least one PRICING_LINK_HINT in path or link text",
+        "URLs are deduplicated (no fragments, trailing slashes removed)",
+        "Skips anchor-only (#), mailto:, and tel: links",
+        "Invalid URLs (URL constructor throws) are skipped"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "normalizeUrl",
+      "description": "Normalizes a URL by removing the fragment identifier (#hash).",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [
+        {
+          "name": "InvalidUrl",
+          "condition": "input cannot be parsed by URL constructor",
+          "error_type": "Error",
+          "error_data": {
+            "message": "URL constructor throws"
+          }
+        }
+      ],
+      "preconditions": [
+        "input must be a valid URL parseable by URL constructor"
+      ],
+      "postconditions": [
+        "Returns URL with fragment removed",
+        "URL.hash is set to empty string"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "registrableDomain",
+      "description": "Extracts the registrable domain using a trailing-two-labels heuristic. Returns the last two labels of the hostname. NOTE: This is incorrect for ccTLD second-level domains like .co.uk, .com.au (v0 limitation documented in code).",
+      "inputs": [
+        {
+          "name": "host",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns lowercased domain",
+        "If host has 2 or fewer labels, returns the entire host",
+        "If host has more than 2 labels, returns the last 2 labels joined by dot"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "hostInDomain",
+      "description": "Checks if a host is within a given domain. Returns true if host exactly matches domain or is a subdomain of domain (ends with .domain).",
+      "inputs": [
+        {
+          "name": "host",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "domain",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if lowercased host equals domain",
+        "Returns true if lowercased host ends with '.{domain}'",
+        "Otherwise returns false"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "DEFAULT_MAX_PAGES = 5",
+    "DEFAULT_MAX_BYTES_PER_PAGE = 200000",
+    "DEFAULT_TIMEOUT_MS = 10000",
+    "DEFAULT_USER_AGENT = 'reeve.tools/0.0 (+https://reeve.tools)'",
+    "PRICING_LINK_HINTS = ['pric', 'rate', 'service', 'book', 'quote', 'estimate', 'fee', 'cost']",
+    "Scraper does not consult robots.txt (assumes operator consent)",
+    "Scraper does not handle JavaScript-rendered content (SPAs)",
+    "URL normalization is naive (no canonical-link parsing, basic trailing-slash dedup)",
+    "Registered domain detection uses trailing-two-labels heuristic (wrong for ccTLD second-level domains)",
+    "Fetches are sequential, not parallel (politeness constraint)",
+    "Only http: and https: protocols are allowed for candidate links"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Web scraper makes external HTTP requests to fetch HTML content from websites. No database or persistent storage access.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_http",
+        "fields": [
+          "url",
+          "userAgent"
+        ],
+        "rationale": "Makes HTTP GET requests to scrape pricing-related pages from operator-owned websites with consent"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "web-scraping",
+      "html-parsing"
+    ],
+    "rationale": "This component is the authoritative implementation for web scraping and HTML-to-text conversion within the pricing-bootstrap agent workflow"
+  }
+}

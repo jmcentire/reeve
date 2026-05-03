@@ -1,0 +1,321 @@
+{
+  "component_id": "src_adapters_email_inbound-interface",
+  "name": "Inbound Email Interface",
+  "description": "Tenant-scoped inbound email fetcher interface for polling email messages from vendor APIs (Gmail, IMAP, etc.). Defines contracts for fetching messages using opaque cursors for pagination. Implementations read tenant credentials from Signet vault. Designed for polling in v0 with future push-based support (Gmail Pub/Sub, IMAP IDLE) possible under the same interface.",
+  "version": 1,
+  "types": [
+    {
+      "name": "InboundEmailMessage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor's unique message identifier (e.g., Gmail message id)",
+          "validators": []
+        },
+        {
+          "name": "externalThreadId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor's thread identifier for grouping related messages",
+          "validators": []
+        },
+        {
+          "name": "from",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "RFC 5322 formatted address (e.g., 'Bob <bob@example.com>')",
+          "validators": []
+        },
+        {
+          "name": "fromAddress",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Bare email address (e.g., bob@example.com), suitable for citext-comparable lookups",
+          "validators": []
+        },
+        {
+          "name": "to",
+          "type_ref": "list[string]",
+          "required": true,
+          "default": "",
+          "description": "List of recipient addresses",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email subject line",
+          "validators": []
+        },
+        {
+          "name": "bodyText",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Plain text body, null if not available",
+          "validators": []
+        },
+        {
+          "name": "bodyHtml",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "HTML body, null if not available",
+          "validators": []
+        },
+        {
+          "name": "receivedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when the message was received by the vendor",
+          "validators": []
+        },
+        {
+          "name": "inReplyToExternalId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "External ID of the message this is replying to, null if not a reply",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Vendor-specific metadata for round-tripping (e.g., Gmail historyId)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A single inbound email message fetched from a vendor API, with vendor-neutral fields plus raw vendor data for round-tripping",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchInboundArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for scoping the fetch",
+          "validators": []
+        },
+        {
+          "name": "cursor",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Opaque cursor from previous fetch; null/undefined on first call",
+          "validators": []
+        },
+        {
+          "name": "bootstrapSince",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "Backstop date: don't ingest messages older than this. Used on first poll or when cursor is lost.",
+          "validators": []
+        },
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Soft cap on number of messages returned in one fetch",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for fetching inbound messages. Supports pagination via opaque cursor and bootstrap filtering.",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchInboundResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "messages",
+          "type_ref": "list[InboundEmailMessage]",
+          "required": true,
+          "default": "",
+          "description": "Array of fetched email messages",
+          "validators": []
+        },
+        {
+          "name": "nextCursor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Opaque cursor to pass on the next fetch (vendor-specific: history id, timestamp, etc.)",
+          "validators": []
+        },
+        {
+          "name": "hasMore",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if more messages exist beyond the limit; caller may re-poll immediately",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of fetching inbound messages, including messages, pagination cursor, and hasMore flag",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundEmailFetcher",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor identifier string (e.g., 'gmail', 'imap')",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface contract for vendor-specific inbound email fetcher implementations",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier type imported from domain types",
+      "owner_component": "domain.types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "fetch",
+      "description": "Fetches inbound email messages for a tenant from the vendor API. Uses opaque cursor for pagination. Returns messages, next cursor, and hasMore flag. Implementations retrieve tenant credentials from Signet vault.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchInboundArgs",
+          "required": true,
+          "default": "",
+          "description": "Fetch arguments including tenantId, optional cursor, bootstrapSince, and limit",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FetchInboundResult>",
+      "error_cases": [
+        {
+          "name": "InvalidCredentials",
+          "condition": "Tenant credentials are missing or invalid in Signet vault",
+          "error_type": "AuthenticationError",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidCursor",
+          "condition": "Provided cursor is malformed or expired",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "VendorAPIError",
+          "condition": "Vendor API returns an error (rate limit, service unavailable, etc.)",
+          "error_type": "ExternalServiceError",
+          "error_data": {}
+        },
+        {
+          "name": "NetworkError",
+          "condition": "Network failure communicating with vendor API",
+          "error_type": "NetworkError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be a valid TenantId",
+        "If cursor is provided, it must be a valid cursor previously returned by this fetcher",
+        "If bootstrapSince is provided, it must be a valid Date",
+        "If limit is provided, it must be a positive number"
+      ],
+      "postconditions": [
+        "Returns FetchInboundResult with messages array (may be empty)",
+        "nextCursor is always a non-empty string suitable for the next fetch",
+        "hasMore accurately reflects whether more messages exist beyond the returned set",
+        "Messages are ordered consistently (vendor-specific, typically by receivedAt)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads tenant credentials from Signet vault",
+        "Makes network calls to vendor email API (Gmail, IMAP, etc.)",
+        "May update internal cursor state in vendor API"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Vendor email API (Gmail, IMAP, etc.)",
+          "description": "Fetches messages from external email provider"
+        },
+        {
+          "kind": "reads_file",
+          "target": "Signet vault",
+          "description": "Retrieves tenant-scoped email credentials"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../domain/types"
+  ],
+  "dependency_contracts": {
+    "../../domain/types": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "Cursor opacity: callers must pass cursor values unchanged; internal structure is vendor-specific",
+    "Tenant isolation: each fetch is scoped to exactly one tenant via tenantId",
+    "Credentials are always retrieved from Signet vault, never passed directly",
+    "Messages are read-only; fetching does not modify message state in vendor systems (unless vendor API requires acknowledgment)",
+    "bootstrapSince is a backstop for first-time polls or cursor loss; behavior is vendor-specific"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "Signet vault (tenant credentials)",
+      "Vendor email API (Gmail, IMAP, etc.)"
+    ],
+    "writes": [],
+    "rationale": "Interface reads tenant credentials from Signet vault and fetches messages from external email providers. No writes to persistent storage; cursor state is returned to caller.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "inbound-email-polling"
+    ],
+    "rationale": "Owns the contract for fetching inbound email messages across all vendor implementations. Defines the abstraction boundary between email adapters and the rest of the system."
+  }
+}

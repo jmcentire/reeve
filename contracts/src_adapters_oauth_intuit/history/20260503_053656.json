@@ -1,0 +1,565 @@
+{
+  "component_id": "src_adapters_oauth_intuit",
+  "name": "Intuit OAuth Provider",
+  "description": "OAuth 2.0 provider adapter for Intuit QuickBooks Online. Handles authorization URL generation, OAuth code exchange, and token refresh using HTTP Basic authentication. Captures QuickBooks realmId (company ID) from callback parameters for storage alongside tokens.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TokenResponse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "access_token",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "OAuth access token",
+          "validators": []
+        },
+        {
+          "name": "refresh_token",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "OAuth refresh token",
+          "validators": []
+        },
+        {
+          "name": "expires_in",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Token expiration in seconds",
+          "validators": []
+        },
+        {
+          "name": "x_refresh_token_expires_in",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Refresh token expiration in seconds",
+          "validators": []
+        },
+        {
+          "name": "scope",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Granted OAuth scopes",
+          "validators": []
+        },
+        {
+          "name": "token_type",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Token type (typically Bearer)",
+          "validators": []
+        },
+        {
+          "name": "id_token",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "OpenID Connect ID token",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Raw token response from Intuit OAuth API endpoint",
+      "owner_component": ""
+    },
+    {
+      "name": "IntuitOauthConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "clientId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth client ID from Intuit developer portal",
+          "validators": []
+        },
+        {
+          "name": "clientSecret",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth client secret from Intuit developer portal",
+          "validators": []
+        },
+        {
+          "name": "scopes",
+          "type_ref": "list[string]",
+          "required": false,
+          "default": "",
+          "description": "OAuth scopes to request (defaults to QuickBooks accounting, openid, email)",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "function",
+          "required": false,
+          "default": "",
+          "description": "Custom fetch implementation (defaults to global fetch)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for Intuit OAuth provider",
+      "owner_component": ""
+    },
+    {
+      "name": "IntuitOauthProvider",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Always set to 'intuit'",
+          "validators": []
+        },
+        {
+          "name": "config",
+          "type_ref": "IntuitOauthConfig",
+          "required": true,
+          "default": "",
+          "description": "Provider configuration",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "function",
+          "required": true,
+          "default": "",
+          "description": "Fetch implementation (from config or global)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "OAuth provider implementation for Intuit QuickBooks Online",
+      "owner_component": ""
+    },
+    {
+      "name": "BuildAuthUrlArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "redirectUri",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth redirect URI",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth state parameter for CSRF protection",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for building authorization URL (from interface.js)",
+      "owner_component": "src_adapters_oauth_interface"
+    },
+    {
+      "name": "ExchangeCodeArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "code",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Authorization code from OAuth callback",
+          "validators": []
+        },
+        {
+          "name": "redirectUri",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Must match the redirect URI used in authorization request",
+          "validators": []
+        },
+        {
+          "name": "callbackParams",
+          "type_ref": "object",
+          "required": false,
+          "default": "",
+          "description": "Additional callback parameters (may contain realmId for QuickBooks)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for exchanging authorization code for tokens (from interface.js)",
+      "owner_component": "src_adapters_oauth_interface"
+    },
+    {
+      "name": "TokenSet",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "accessToken",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth access token",
+          "validators": []
+        },
+        {
+          "name": "refreshToken",
+          "type_ref": "string|null",
+          "required": true,
+          "default": "",
+          "description": "OAuth refresh token or null",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date|null",
+          "required": true,
+          "default": "",
+          "description": "Token expiration timestamp or null",
+          "validators": []
+        },
+        {
+          "name": "scope",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Granted scopes",
+          "validators": []
+        },
+        {
+          "name": "tokenType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Token type",
+          "validators": []
+        },
+        {
+          "name": "idToken",
+          "type_ref": "string|null",
+          "required": true,
+          "default": "",
+          "description": "OpenID Connect ID token or null",
+          "validators": []
+        },
+        {
+          "name": "extra",
+          "type_ref": "object",
+          "required": true,
+          "default": "",
+          "description": "Additional provider-specific data (may contain realmId)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Normalized token response (from interface.js)",
+      "owner_component": "src_adapters_oauth_interface"
+    }
+  ],
+  "functions": [
+    {
+      "name": "IntuitOauthProvider.constructor",
+      "description": "Initializes the Intuit OAuth provider with configuration. Sets vendor to 'intuit' and uses provided fetch implementation or falls back to global fetch.",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "IntuitOauthConfig",
+          "required": true,
+          "default": "",
+          "description": "OAuth configuration containing client credentials and optional scopes/fetch implementation",
+          "validators": []
+        }
+      ],
+      "output_type": "IntuitOauthProvider",
+      "error_cases": [],
+      "preconditions": [
+        "config.clientId must be provided",
+        "config.clientSecret must be provided"
+      ],
+      "postconditions": [
+        "this.vendor === 'intuit'",
+        "this.config === config",
+        "this.fetchImpl is set to config.fetchImpl or global fetch"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Initializes instance properties"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "IntuitOauthProvider instance",
+          "description": "Sets vendor, config, and fetchImpl properties"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "IntuitOauthProvider.buildAuthUrl",
+      "description": "Constructs the OAuth authorization URL for Intuit with client_id, redirect_uri, response_type=code, scopes, and state parameters.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "BuildAuthUrlArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains redirectUri and state for the OAuth flow",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "args.redirectUri must be provided",
+        "args.state must be provided"
+      ],
+      "postconditions": [
+        "Returns URL starting with 'https://appcenter.intuit.com/connect/oauth2'",
+        "URL contains client_id, redirect_uri, response_type=code, scope, and state query parameters",
+        "Scopes default to ['com.intuit.quickbooks.accounting', 'openid', 'email'] if not configured"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "IntuitOauthProvider.exchangeCodeForTokens",
+      "description": "Exchanges an authorization code for OAuth tokens. If callbackParams contains realmId (QuickBooks company ID), it is captured and added to the TokenSet.extra field.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ExchangeCodeArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains authorization code, redirect URI, and optional callback parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "TokenSet",
+      "error_cases": [
+        {
+          "name": "TokenExchangeFailed",
+          "condition": "HTTP response is not ok (status not 2xx)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "intuit token exchange failed: {status} {response_text}"
+          }
+        },
+        {
+          "name": "NetworkError",
+          "condition": "Network request fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.code must be a valid authorization code",
+        "args.redirectUri must match the URI used in buildAuthUrl"
+      ],
+      "postconditions": [
+        "Returns TokenSet with accessToken, refreshToken, expiresAt, scope, tokenType, idToken",
+        "If args.callbackParams.realmId exists, it is included in TokenSet.extra.realmId",
+        "expiresAt is calculated as current time + expires_in seconds if provided in response"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP POST request to Intuit token endpoint"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer",
+          "description": "POST request with grant_type=authorization_code, code, and redirect_uri"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "IntuitOauthProvider.refreshAccessToken",
+      "description": "Refreshes an access token using a refresh token. Calls the token endpoint with grant_type=refresh_token.",
+      "inputs": [
+        {
+          "name": "refreshToken",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Valid refresh token from previous token exchange",
+          "validators": []
+        }
+      ],
+      "output_type": "TokenSet",
+      "error_cases": [
+        {
+          "name": "TokenExchangeFailed",
+          "condition": "HTTP response is not ok (status not 2xx)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "intuit token exchange failed: {status} {response_text}"
+          }
+        },
+        {
+          "name": "NetworkError",
+          "condition": "Network request fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "refreshToken must be a valid, non-expired refresh token"
+      ],
+      "postconditions": [
+        "Returns new TokenSet with refreshed access token",
+        "May include new refresh token depending on Intuit API behavior"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP POST request to Intuit token endpoint"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer",
+          "description": "POST request with grant_type=refresh_token and refresh_token"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "IntuitOauthProvider.postTokenRequest",
+      "description": "Private method that executes the token exchange HTTP request with HTTP Basic authentication. Parses the response and converts to normalized TokenSet format.",
+      "inputs": [
+        {
+          "name": "body",
+          "type_ref": "URLSearchParams",
+          "required": true,
+          "default": "",
+          "description": "Form-encoded request body with grant_type and other parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "TokenSet",
+      "error_cases": [
+        {
+          "name": "TokenExchangeFailed",
+          "condition": "HTTP response status is not ok",
+          "error_type": "Error",
+          "error_data": {
+            "message": "intuit token exchange failed: {status} {response_text}"
+          }
+        },
+        {
+          "name": "NetworkError",
+          "condition": "Network request fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "JSONParseError",
+          "condition": "Response body is not valid JSON",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "body must contain valid grant_type parameter",
+        "config.clientId and config.clientSecret must be set"
+      ],
+      "postconditions": [
+        "Returns TokenSet with all fields populated (using defaults where API doesn't provide values)",
+        "accessToken defaults to empty string if not in response",
+        "refreshToken is null if not in response",
+        "tokenType defaults to 'Bearer' if not in response",
+        "expiresAt is null if expires_in not in response",
+        "extra is always an empty object"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP POST request with Basic authentication"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer",
+          "description": "POST with Authorization: Basic base64(clientId:clientSecret), Content-Type: application/x-www-form-urlencoded"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./interface.js"
+  ],
+  "dependency_contracts": {
+    "./interface.js": [
+      "BuildAuthUrlArgs",
+      "ExchangeCodeArgs",
+      "OauthProvider",
+      "TokenSet"
+    ]
+  },
+  "invariants": [
+    "AUTH_URL = 'https://appcenter.intuit.com/connect/oauth2'",
+    "TOKEN_URL = 'https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer'",
+    "DEFAULT_SCOPES = ['com.intuit.quickbooks.accounting', 'openid', 'email']",
+    "vendor field is always 'intuit'",
+    "Token requests always use HTTP Basic authentication with clientId:clientSecret",
+    "realmId is NOT returned in token response; must be captured from callback params"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Makes HTTP requests to Intuit OAuth endpoints for token exchange and refresh",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "access_token",
+          "refresh_token",
+          "expires_in",
+          "scope",
+          "token_type",
+          "id_token"
+        ],
+        "rationale": "Calls Intuit OAuth API to exchange authorization codes and refresh tokens"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "oauth_intuit"
+    ],
+    "rationale": "Owns the implementation of Intuit/QuickBooks OAuth 2.0 flow including realmId capture"
+  }
+}

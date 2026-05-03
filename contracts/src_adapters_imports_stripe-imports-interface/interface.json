@@ -1,0 +1,546 @@
+{
+  "component_id": "src_adapters_imports_stripe-imports-interface",
+  "name": "Stripe Imports Interface",
+  "description": "TypeScript interface definitions for Stripe Connect data import adapter. Provides tenant-scoped access to Stripe customers and payment charges via connected account context. Used for customer deduplication (via email) and historical revenue signals for pricing model analysis. All data access is scoped to the operator's connected_account_id stored in the signet vault.",
+  "version": 1,
+  "types": [
+    {
+      "name": "StripeCustomer",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe customer ID in format 'cus_xxx'",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Lowercased email address for deduplication",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer display name",
+          "validators": []
+        },
+        {
+          "name": "phone",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer phone number",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer description field",
+          "validators": []
+        },
+        {
+          "name": "metaCreatedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when customer was created in Stripe",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Complete raw Stripe API response object",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Represents a Stripe customer record with normalized fields and raw API response data. Email is lowercased for deduplication against reeve customers.",
+      "owner_component": ""
+    },
+    {
+      "name": "StripePayment",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe charge ID (ch_xxx) or payment intent ID (pi_xxx)",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Associated Stripe customer ID in format 'cus_xxx'",
+          "validators": []
+        },
+        {
+          "name": "amountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Payment amount in cents",
+          "validators": []
+        },
+        {
+          "name": "currency",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Lowercase ISO-4217 currency code",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "PaymentStatus",
+          "required": true,
+          "default": "",
+          "description": "Current payment status",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Payment description",
+          "validators": []
+        },
+        {
+          "name": "occurredAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp from charge.created field",
+          "validators": []
+        },
+        {
+          "name": "refundedAmountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total amount refunded in cents",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Complete raw Stripe API response object",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Represents a Stripe charge or payment intent with normalized payment data. Provides historical revenue signal for pricing model analysis.",
+      "owner_component": ""
+    },
+    {
+      "name": "PaymentStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "succeeded",
+        "pending",
+        "failed",
+        "refunded",
+        "partially_refunded",
+        "canceled",
+        "unknown"
+      ],
+      "inner_types": [],
+      "description": "Enumeration of possible Stripe payment statuses",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchStripeCustomersArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for scoped data access",
+          "validators": []
+        },
+        {
+          "name": "pageSize",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Number of customers to fetch per page",
+          "validators": []
+        },
+        {
+          "name": "cursor",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Stripe pagination cursor (customer ID for starting_after parameter)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input parameters for paginated customer fetching. Cursor is a Stripe record ID (cus_xxx) passed via starting_after parameter.",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchStripeCustomersResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customers",
+          "type_ref": "StripeCustomer[]",
+          "required": true,
+          "default": "",
+          "description": "Array of customer records in current page",
+          "validators": []
+        },
+        {
+          "name": "nextCursor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Cursor for next page, null if no more pages",
+          "validators": []
+        },
+        {
+          "name": "hasMore",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if additional pages are available",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Paginated result set of Stripe customers with continuation cursor",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchStripePaymentsArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for scoped data access",
+          "validators": []
+        },
+        {
+          "name": "pageSize",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Number of payments to fetch per page",
+          "validators": []
+        },
+        {
+          "name": "cursor",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Stripe pagination cursor (charge/payment intent ID for starting_after parameter)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input parameters for paginated payment fetching. Cursor is a Stripe record ID passed via starting_after parameter.",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchStripePaymentsResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "payments",
+          "type_ref": "StripePayment[]",
+          "required": true,
+          "default": "",
+          "description": "Array of payment records in current page",
+          "validators": []
+        },
+        {
+          "name": "nextCursor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Cursor for next page, null if no more pages",
+          "validators": []
+        },
+        {
+          "name": "hasMore",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if additional pages are available",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Paginated result set of Stripe payments with continuation cursor",
+      "owner_component": ""
+    },
+    {
+      "name": "StripeImporter",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetchCustomers",
+          "type_ref": "Function",
+          "required": true,
+          "default": "",
+          "description": "Async method to fetch paginated Stripe customers",
+          "validators": []
+        },
+        {
+          "name": "fetchPayments",
+          "type_ref": "Function",
+          "required": true,
+          "default": "",
+          "description": "Async method to fetch paginated Stripe payments",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface contract for Stripe data import operations. Implementations must fetch data using tenant-scoped connected account context from signet vault.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "fetchCustomers",
+      "description": "Fetches paginated Stripe customer records for a tenant. Uses the operator's connected_account_id from signet vault to make tenant-scoped API calls. Returns customer data normalized for deduplication against reeve customers via email.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchStripeCustomersArgs",
+          "required": true,
+          "default": "",
+          "description": "Request parameters including tenant ID, page size, and optional cursor",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FetchStripeCustomersResult>",
+      "error_cases": [
+        {
+          "name": "MissingConnectedAccount",
+          "condition": "Tenant does not have connected_account_id in signet vault",
+          "error_type": "ConfigurationError",
+          "error_data": {}
+        },
+        {
+          "name": "StripeAPIError",
+          "condition": "Stripe API returns error response",
+          "error_type": "ExternalServiceError",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidCursor",
+          "condition": "Provided cursor is not a valid Stripe customer ID",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "AuthenticationFailure",
+          "condition": "Connected account credentials are invalid or expired",
+          "error_type": "AuthenticationError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be a valid TenantId",
+        "Tenant must have connected_account_id stored in signet vault under (stripe, 'connected_account_id')",
+        "If args.cursor is provided, it must be a valid Stripe customer ID from a previous result",
+        "If args.pageSize is provided, it should be a positive integer"
+      ],
+      "postconditions": [
+        "Returns customers array with normalized StripeCustomer objects",
+        "All email addresses in returned customers are lowercased",
+        "nextCursor is null if and only if hasMore is false",
+        "customers array is readonly",
+        "All customer raw fields contain the complete Stripe API response"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Makes external API call to Stripe API with connected account context",
+        "Reads connected_account_id from signet vault for tenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Stripe API",
+          "description": "Fetches customer data via Stripe Connect API using tenant's connected account"
+        },
+        {
+          "kind": "reads_file",
+          "target": "signet vault",
+          "description": "Retrieves connected_account_id for tenant scoping"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "fetchPayments",
+      "description": "Fetches paginated Stripe payment (charge/payment intent) records for a tenant. Uses the operator's connected_account_id from signet vault to make tenant-scoped API calls. Returns payment data including amounts, refunds, and status for pricing model analysis.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchStripePaymentsArgs",
+          "required": true,
+          "default": "",
+          "description": "Request parameters including tenant ID, page size, and optional cursor",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FetchStripePaymentsResult>",
+      "error_cases": [
+        {
+          "name": "MissingConnectedAccount",
+          "condition": "Tenant does not have connected_account_id in signet vault",
+          "error_type": "ConfigurationError",
+          "error_data": {}
+        },
+        {
+          "name": "StripeAPIError",
+          "condition": "Stripe API returns error response",
+          "error_type": "ExternalServiceError",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidCursor",
+          "condition": "Provided cursor is not a valid Stripe charge or payment intent ID",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "AuthenticationFailure",
+          "condition": "Connected account credentials are invalid or expired",
+          "error_type": "AuthenticationError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be a valid TenantId",
+        "Tenant must have connected_account_id stored in signet vault under (stripe, 'connected_account_id')",
+        "If args.cursor is provided, it must be a valid Stripe charge or payment intent ID from a previous result",
+        "If args.pageSize is provided, it should be a positive integer"
+      ],
+      "postconditions": [
+        "Returns payments array with normalized StripePayment objects",
+        "All currency codes in returned payments are lowercase ISO-4217",
+        "nextCursor is null if and only if hasMore is false",
+        "payments array is readonly",
+        "All payment raw fields contain the complete Stripe API response",
+        "occurredAt timestamp is derived from charge.created field"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Makes external API call to Stripe API with connected account context",
+        "Reads connected_account_id from signet vault for tenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Stripe API",
+          "description": "Fetches charge/payment intent data via Stripe Connect API using tenant's connected account"
+        },
+        {
+          "kind": "reads_file",
+          "target": "signet vault",
+          "description": "Retrieves connected_account_id for tenant scoping"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../domain/types"
+  ],
+  "dependency_contracts": {
+    "../../domain/types": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "All operations are tenant-scoped via connected_account_id from signet vault",
+    "Stripe API calls use connected account context, never platform context",
+    "Customer emails are always lowercased for consistent deduplication",
+    "Currency codes are always lowercase ISO-4217 format",
+    "Pagination cursors are opaque Stripe record IDs (cus_xxx, ch_xxx, pi_xxx)",
+    "nextCursor is null if and only if hasMore is false",
+    "All raw fields preserve complete Stripe API response data"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "external:stripe_api",
+      "vault:signet"
+    ],
+    "writes": [],
+    "rationale": "Adapter interface for importing Stripe customer and payment data. Reads from external Stripe API and signet vault for tenant configuration.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "connected_account_id",
+          "customers",
+          "charges",
+          "payment_intents"
+        ],
+        "rationale": "Fetches customer and payment data from Stripe Connect API using tenant's connected account"
+      },
+      {
+        "type": "vault_read",
+        "classification": "configuration",
+        "fields": [
+          "connected_account_id"
+        ],
+        "rationale": "Retrieves tenant's Stripe connected account ID from signet vault for API authentication"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "stripe_imports"
+    ],
+    "rationale": "Defines the contract for Stripe data import operations, including customer and payment data structures and fetching interface"
+  }
+}

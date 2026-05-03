@@ -1,0 +1,162 @@
+{
+  "component_id": "src_observability_pii-scrub",
+  "name": "PII Scrubber",
+  "description": "Recursive PII scrubber that redacts sensitive information from structured objects and strings before transmission to Sentry. Handles cycle detection for self-referential objects (Hono request contexts, pg error objects, Error.cause chains) and performs case-insensitive field name matching to catch PII in headers and other mixed-case keys. Also provides pattern-based string redaction for free-text fields containing emails and phone numbers.",
+  "version": 1,
+  "types": [
+    {
+      "name": "unknown",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "null",
+        "boolean",
+        "number",
+        "string",
+        "object",
+        "array"
+      ],
+      "description": "TypeScript unknown type - can be any value but requires type checking before use",
+      "owner_component": ""
+    },
+    {
+      "name": "WeakSet<object>",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "TypeScript WeakSet containing object references for cycle detection; automatically garbage collected when objects are no longer referenced elsewhere",
+      "owner_component": "typescript.stdlib"
+    }
+  ],
+  "functions": [
+    {
+      "name": "scrubObject",
+      "description": "Recursively scrubs PII from structured objects by redacting fields whose keys match PII_FIELD_NAMES_SET (case-insensitive). Protects against cycles using a WeakSet tracker, returning '[CYCLE]' sentinel for circular references. Preserves primitives and null unchanged, recursively processes arrays and object values.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "The value to scrub - can be primitive, null, array, or object",
+          "validators": []
+        },
+        {
+          "name": "seen",
+          "type_ref": "WeakSet<object>",
+          "required": false,
+          "default": "new WeakSet()",
+          "description": "Cycle-detection tracker; defaults to new WeakSet on first call",
+          "validators": []
+        }
+      ],
+      "output_type": "unknown",
+      "error_cases": [],
+      "preconditions": [
+        "PII_FIELD_NAMES_SET is populated with lowercase field names to redact"
+      ],
+      "postconditions": [
+        "Returns original value if primitive or null",
+        "Returns '[CYCLE]' string if value has already been seen (cycle detected)",
+        "Returns array with each element recursively scrubbed if input is array",
+        "Returns new object with same keys but values redacted (to '[REDACTED]') if key.toLowerCase() is in PII_FIELD_NAMES_SET, otherwise values are recursively scrubbed",
+        "Mutates the seen WeakSet by adding processed objects"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates the 'seen' WeakSet parameter by adding objects as they are processed"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "seen WeakSet parameter",
+          "description": "Adds processed objects to cycle-detection tracker"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "redactPiiInString",
+      "description": "Redacts PII patterns from free-text strings using regex replacement. Targets email addresses (RFC-loose pattern: word characters, dots, plus, hyphen before @, domain with TLD) and E.164 phone numbers (+ followed by 7-15 digits). Conservative patterns to avoid mangling non-PII error messages.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The string to scan and redact PII from",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "All email addresses matching pattern [\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+ are replaced with '[REDACTED]'",
+        "All E.164 phone numbers matching pattern \\+\\d{7,15}\\b are replaced with '[REDACTED]'",
+        "Non-matching text is preserved unchanged",
+        "Returns new string; input is not mutated"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./pii-fields.js"
+  ],
+  "dependency_contracts": {
+    "./pii-fields.js": [
+      "PII_FIELD_NAMES_SET"
+    ]
+  },
+  "invariants": [
+    "REDACTED constant is '[REDACTED]' - used as replacement sentinel for PII values",
+    "CYCLE constant is '[CYCLE]' - used as replacement sentinel for circular references",
+    "EMAIL_RE pattern is /[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+/g - matches email addresses globally",
+    "E164_RE pattern is /\\+\\d{7,15}\\b/g - matches E.164 phone numbers globally",
+    "Field name matching is always case-insensitive via key.toLowerCase()",
+    "PII_FIELD_NAMES_SET must contain lowercase field names for matching to work correctly"
+  ],
+  "requires": [
+    "PII_FIELD_NAMES_SET must be initialized and contain lowercase field names before scrubObject is called"
+  ],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "pii-fields.PII_FIELD_NAMES_SET"
+    ],
+    "writes": [],
+    "rationale": "Reads the centralized PII field name set to determine which object keys should be redacted. No persistent writes; operates on in-memory data structures before transmission.",
+    "side_effects": [
+      {
+        "type": "mutates_state",
+        "classification": "transient",
+        "fields": [
+          "seen WeakSet"
+        ],
+        "rationale": "The seen WeakSet is mutated during scrubbing to track visited objects for cycle detection, but this is transient state scoped to a single scrub operation"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "pii-redaction",
+      "observability-data-sanitization"
+    ],
+    "rationale": "This component owns the logic for identifying and scrubbing PII from observability data before transmission to Sentry. It is the authoritative implementation of field-based and pattern-based PII detection for the Reeve observability pipeline."
+  }
+}

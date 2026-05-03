@@ -1,0 +1,890 @@
+{
+  "component_id": "src_domain_types",
+  "name": "Domain Types",
+  "description": "Foundational domain type definitions for the Reeve system. Pure TypeScript types with no I/O or vendor SDK dependencies. Defines branded ID types (TenantId, OperatorId, CustomerId), entity interfaces (Tenant, Operator, Customer), contact information structures (CustomerPhone, CustomerEmail, CustomerAddress), and enumerated statuses mirroring SQL CHECK constraints. Includes onboarding state tracking types.",
+  "version": 1,
+  "types": [
+    {
+      "name": "Brand",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Generic branded type that adds a compile-time brand to a base type T, preventing accidental mixing of semantically different values of the same underlying type.",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type representing a unique tenant identifier. Prevents accidental mixing with other string-based IDs.",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "OperatorId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type representing a unique operator identifier. Prevents accidental mixing with other string-based IDs.",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "CustomerId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type representing a unique customer identifier. Prevents accidental mixing with other string-based IDs.",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "TenantStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "pending",
+        "active",
+        "suspended",
+        "archived"
+      ],
+      "inner_types": [],
+      "description": "Tenant lifecycle status. Mirrors SQL CHECK constraint on tenants.status.",
+      "owner_component": ""
+    },
+    {
+      "name": "VoiceMode",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "voicemail",
+        "live"
+      ],
+      "inner_types": [],
+      "description": "Inbound voice call handling policy. 'voicemail' uses TTS greeting + record + transcribe (Sprint 3c flow). 'live' uses open-ended greeting for more context capture; v0 still records/transcribes, real-time turn-taking via Telnyx AI Assistants in v0.1.",
+      "owner_component": ""
+    },
+    {
+      "name": "OperatorStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "active",
+        "invited",
+        "suspended",
+        "archived"
+      ],
+      "inner_types": [],
+      "description": "Operator account status. Mirrors SQL CHECK constraint on operators.status.",
+      "owner_component": ""
+    },
+    {
+      "name": "OperatorRole",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "owner",
+        "journeyman",
+        "apprentice",
+        "bookkeeper",
+        "read_only"
+      ],
+      "inner_types": [],
+      "description": "Operator role within tenant. Determines authority (which actions they may propose), visibility (which review-queue entries they see), and review-class escalation. owner=full authority/visibility; journeyman=independent tech, proposes work actions; apprentice=supervised tech, higher review class; bookkeeper=financial ops only; read_only=view-only access. Mirrors SQL CHECK constraint on operators.role.",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "active",
+        "archived",
+        "merged"
+      ],
+      "inner_types": [],
+      "description": "Customer lifecycle status. Mirrors SQL CHECK constraint on customers.status.",
+      "owner_component": ""
+    },
+    {
+      "name": "OnboardingStep",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ],
+      "description": "Onboarding step number 1-8. Represents current position in tenant onboarding flow. Step semantics documented in migration db/migrations/20260430065057_tenant_onboarding_state.sql and docs/onboarding-flow-design.md.",
+      "owner_component": ""
+    },
+    {
+      "name": "Tenant",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Unique tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant organization name",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "TenantStatus",
+          "required": true,
+          "default": "",
+          "description": "Current lifecycle status",
+          "validators": []
+        },
+        {
+          "name": "timezone",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant timezone for scheduling and display",
+          "validators": []
+        },
+        {
+          "name": "voiceMode",
+          "type_ref": "VoiceMode",
+          "required": true,
+          "default": "",
+          "description": "Inbound voice call handling policy",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when tenant was created",
+          "validators": []
+        },
+        {
+          "name": "updatedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when tenant was last updated",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Core tenant entity representing an organization using the Reeve system.",
+      "owner_component": ""
+    },
+    {
+      "name": "OperatorSkillProfile",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "certifications",
+          "type_ref": "string[]",
+          "required": false,
+          "default": "",
+          "description": "List of operator certifications",
+          "validators": []
+        },
+        {
+          "name": "jobCategories",
+          "type_ref": "string[]",
+          "required": false,
+          "default": "",
+          "description": "Job categories operator can handle",
+          "validators": []
+        },
+        {
+          "name": "dailyCapacityHours",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Daily work capacity in hours",
+          "validators": []
+        },
+        {
+          "name": "preferredWindows",
+          "type_ref": "Array<{start: string, end: string}>",
+          "required": false,
+          "default": "",
+          "description": "Preferred time windows for scheduling",
+          "validators": []
+        },
+        {
+          "name": "serviceRadiusMiles",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Service area radius in miles",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Operator skill and capacity profile stored as JSONB. Used by Logistics agent for job-tech matching and Scheduler for capacity planning. Null means no constraints (operator takes any job, any time, any place — v0 single-operator default).",
+      "owner_component": ""
+    },
+    {
+      "name": "Operator",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Unique operator identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant this operator belongs to",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator email address",
+          "validators": []
+        },
+        {
+          "name": "displayName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable operator name",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "OperatorStatus",
+          "required": true,
+          "default": "",
+          "description": "Current operator status",
+          "validators": []
+        },
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "Operator role determining authority and visibility",
+          "validators": []
+        },
+        {
+          "name": "skillProfile",
+          "type_ref": "OperatorSkillProfile | null",
+          "required": true,
+          "default": "",
+          "description": "Skill and capacity profile, null means no constraints",
+          "validators": []
+        },
+        {
+          "name": "invitedBy",
+          "type_ref": "OperatorId | null",
+          "required": true,
+          "default": "",
+          "description": "Operator who invited this operator, null if not invited",
+          "validators": []
+        },
+        {
+          "name": "invitedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when invitation was sent, null if not invited",
+          "validators": []
+        },
+        {
+          "name": "joinedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when operator accepted invitation, null if not yet joined",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when operator record was created",
+          "validators": []
+        },
+        {
+          "name": "updatedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when operator record was last updated",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Operator (technician/staff member) within a tenant organization.",
+      "owner_component": ""
+    },
+    {
+      "name": "Customer",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Unique customer identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant this customer belongs to",
+          "validators": []
+        },
+        {
+          "name": "displayName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Human-readable customer name, null if not set",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Freeform notes about customer, null if empty",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "CustomerStatus",
+          "required": true,
+          "default": "",
+          "description": "Current customer status",
+          "validators": []
+        },
+        {
+          "name": "mergedIntoId",
+          "type_ref": "CustomerId | null",
+          "required": true,
+          "default": "",
+          "description": "Target customer ID if this customer was merged, null otherwise",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when customer was created",
+          "validators": []
+        },
+        {
+          "name": "updatedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when customer was last updated",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer entity representing a client of the tenant organization.",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerPhone",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique phone record identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant this phone belongs to",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer this phone belongs to",
+          "validators": []
+        },
+        {
+          "name": "phoneE164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Phone number in E.164 format",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional label (e.g., 'mobile', 'home'), null if not set",
+          "validators": []
+        },
+        {
+          "name": "verifiedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when phone was verified, null if unverified",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when phone record was created",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer phone number stored in E.164 format.",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerEmail",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique email record identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant this email belongs to",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer this email belongs to",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional label (e.g., 'work', 'personal'), null if not set",
+          "validators": []
+        },
+        {
+          "name": "verifiedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when email was verified, null if unverified",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when email record was created",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer email address.",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerAddress",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique address record identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant this address belongs to",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer this address belongs to",
+          "validators": []
+        },
+        {
+          "name": "line1",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Address line 1 (street address)",
+          "validators": []
+        },
+        {
+          "name": "line2",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Address line 2 (apt/suite), null if not applicable",
+          "validators": []
+        },
+        {
+          "name": "city",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "City name",
+          "validators": []
+        },
+        {
+          "name": "region",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "State/province/region",
+          "validators": []
+        },
+        {
+          "name": "postalCode",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Postal/ZIP code",
+          "validators": []
+        },
+        {
+          "name": "country",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Country code or name",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional label (e.g., 'home', 'business'), null if not set",
+          "validators": []
+        },
+        {
+          "name": "geoLat",
+          "type_ref": "number | null",
+          "required": true,
+          "default": "",
+          "description": "Geocoded latitude, null if not geocoded",
+          "validators": []
+        },
+        {
+          "name": "geoLng",
+          "type_ref": "number | null",
+          "required": true,
+          "default": "",
+          "description": "Geocoded longitude, null if not geocoded",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when address record was created",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer physical address with optional geocoding.",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantOnboardingState",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique onboarding state record identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant this onboarding state belongs to",
+          "validators": []
+        },
+        {
+          "name": "currentStep",
+          "type_ref": "OnboardingStep",
+          "required": true,
+          "default": "",
+          "description": "Current step in onboarding flow (1-8), cursor for resuming mid-flow",
+          "validators": []
+        },
+        {
+          "name": "stepData",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Schema-on-read JSON storing step-specific data",
+          "validators": []
+        },
+        {
+          "name": "completedSteps",
+          "type_ref": "OnboardingStep[]",
+          "required": true,
+          "default": "",
+          "description": "List of steps already completed",
+          "validators": []
+        },
+        {
+          "name": "completedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when all onboarding steps completed, null if in progress",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when onboarding state was created",
+          "validators": []
+        },
+        {
+          "name": "updatedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when onboarding state was last updated",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Snapshot of tenant onboarding progress. stepData is schema-on-read JSON that evolves faster than migrations; shape documented per-step in src/agents/onboarder.ts (future slice).",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "tenantId",
+      "description": "Casts a plain string to a branded TenantId type. Performs no validation or transformation, only type assertion.",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plain string to brand as TenantId",
+          "validators": []
+        }
+      ],
+      "output_type": "TenantId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns input string cast to TenantId branded type"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "operatorId",
+      "description": "Casts a plain string to a branded OperatorId type. Performs no validation or transformation, only type assertion.",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plain string to brand as OperatorId",
+          "validators": []
+        }
+      ],
+      "output_type": "OperatorId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns input string cast to OperatorId branded type"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "customerId",
+      "description": "Casts a plain string to a branded CustomerId type. Performs no validation or transformation, only type assertion.",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plain string to brand as CustomerId",
+          "validators": []
+        }
+      ],
+      "output_type": "CustomerId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns input string cast to CustomerId branded type"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "ONBOARDING_STEPS is a readonly array containing [1, 2, 3, 4, 5, 6, 7, 8]",
+    "TenantStatus values mirror SQL CHECK constraint: 'pending' | 'active' | 'suspended' | 'archived'",
+    "OperatorStatus values mirror SQL CHECK constraint: 'active' | 'invited' | 'suspended' | 'archived'",
+    "CustomerStatus values mirror SQL CHECK constraint: 'active' | 'archived' | 'merged'",
+    "OperatorRole values mirror SQL CHECK constraint: 'owner' | 'journeyman' | 'apprentice' | 'bookkeeper' | 'read_only'",
+    "VoiceMode values: 'voicemail' | 'live'",
+    "OnboardingStep values are integers 1 through 8 inclusive",
+    "All entity interfaces use readonly fields",
+    "CustomerPhone.phoneE164 must be in E.164 format",
+    "Brand type adds compile-time safety without runtime overhead via type assertion"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Pure type definitions with no I/O operations. No database or external service access.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "tenant_identity",
+      "operator_identity",
+      "customer_identity",
+      "onboarding_state"
+    ],
+    "rationale": "Owns the canonical type definitions for core domain entities (Tenant, Operator, Customer) and their identifiers. Defines the schema for onboarding state tracking."
+  }
+}

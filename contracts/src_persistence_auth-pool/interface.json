@@ -1,0 +1,229 @@
+{
+  "component_id": "src_persistence_auth-pool",
+  "name": "Auth Pool Manager",
+  "description": "Privileged auth-flow connection pool for database operations that need to bypass row-level security (RLS). Manages a dedicated PostgreSQL connection pool using the reeve_auth role in production or a superuser in development for pre-tenant authentication operations: looking up operators by email, reading/writing magic_links, inserting auth_events, and creating operator_sessions.",
+  "version": 1,
+  "types": [
+    {
+      "name": "pg.Pool",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "PostgreSQL connection pool from the 'pg' library",
+      "owner_component": "pg"
+    }
+  ],
+  "functions": [
+    {
+      "name": "defaultAuthConnectionString",
+      "description": "Constructs the database connection string for the privileged auth pool. Returns AUTH_DATABASE_URL if set, otherwise constructs a superuser connection string from DATABASE_URL for dev/test environments only. Throws if NODE_ENV is production/staging without AUTH_DATABASE_URL to prevent silent failures.",
+      "inputs": [],
+      "output_type": "string",
+      "error_cases": [
+        {
+          "name": "missing_auth_url_in_production",
+          "condition": "AUTH_DATABASE_URL is not set AND NODE_ENV is neither 'development' nor 'test'",
+          "error_type": "Error",
+          "error_data": {
+            "message": "AUTH_DATABASE_URL is required when NODE_ENV=${nodeEnv}. The Mac-superuser fallback is dev-only."
+          }
+        },
+        {
+          "name": "invalid_database_url",
+          "condition": "DATABASE_URL cannot be parsed as a valid URL in dev/test fallback mode",
+          "error_type": "TypeError",
+          "error_data": {
+            "cause": "URL constructor throws on invalid URL"
+          }
+        }
+      ],
+      "preconditions": [
+        "If AUTH_DATABASE_URL is not set and NODE_ENV is not 'development' or 'test', function will throw"
+      ],
+      "postconditions": [
+        "Returns a valid PostgreSQL connection string",
+        "If AUTH_DATABASE_URL is set, returns that value unchanged",
+        "If NODE_ENV is 'development' or 'test' and AUTH_DATABASE_URL is unset, returns a derived connection string using process.env.USER or 'postgres' as username"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Reads environment variables: AUTH_DATABASE_URL, NODE_ENV, DATABASE_URL, USER"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "process.env.AUTH_DATABASE_URL",
+          "description": "Reads AUTH_DATABASE_URL environment variable"
+        },
+        {
+          "kind": "reads_file",
+          "target": "process.env.NODE_ENV",
+          "description": "Reads NODE_ENV to determine if fallback is allowed"
+        },
+        {
+          "kind": "reads_file",
+          "target": "process.env.DATABASE_URL",
+          "description": "Reads DATABASE_URL in dev/test mode for connection string derivation"
+        },
+        {
+          "kind": "reads_file",
+          "target": "process.env.USER",
+          "description": "Reads USER environment variable for superuser username in dev/test mode"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getAuthPool",
+      "description": "Returns a singleton PostgreSQL connection pool configured for privileged auth operations. Creates the pool lazily on first call with BYPASSRLS permissions. Pool is configured with max 5 connections, 30s idle timeout, and 5s connection timeout. Registers an error handler that logs pool errors.",
+      "inputs": [],
+      "output_type": "pg.Pool",
+      "error_cases": [
+        {
+          "name": "connection_string_error",
+          "condition": "defaultAuthConnectionString() throws due to missing AUTH_DATABASE_URL in production",
+          "error_type": "Error",
+          "error_data": {
+            "propagated_from": "defaultAuthConnectionString"
+          }
+        },
+        {
+          "name": "pool_creation_error",
+          "condition": "pg.Pool constructor fails due to invalid connection string or configuration",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg.Pool constructor"
+          }
+        }
+      ],
+      "preconditions": [
+        "Environment variables required by defaultAuthConnectionString must be valid"
+      ],
+      "postconditions": [
+        "Returns the singleton authPool instance",
+        "On first call, creates a new pg.Pool with connectionString from defaultAuthConnectionString()",
+        "Pool is configured with max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 5000",
+        "Pool has an error event handler that logs errors via logger.error",
+        "Subsequent calls return the same pool instance"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Creates and stores a singleton pg.Pool instance on first call",
+        "Mutates module-level authPool variable",
+        "Registers an 'error' event handler on the pool that logs to logger.error"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "authPool module variable",
+          "description": "Sets authPool to a new pg.Pool instance on first call"
+        },
+        {
+          "kind": "network_call",
+          "target": "PostgreSQL database",
+          "description": "Pool may establish database connections when first query is made"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.error",
+          "description": "Logs pool errors via registered error event handler"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "closeAuthPool",
+      "description": "Gracefully shuts down the auth connection pool if it exists. Ends all connections in the pool and resets the singleton to undefined. Safe to call multiple times or when pool doesn't exist.",
+      "inputs": [],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "pool_end_error",
+          "condition": "authPool.end() rejects due to connection cleanup failure",
+          "error_type": "Error",
+          "error_data": {
+            "source": "pg.Pool.end() method"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If authPool exists, all connections in the pool are closed",
+        "authPool module variable is set to undefined",
+        "If authPool is already undefined, function completes without error"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Closes all database connections in the pool",
+        "Mutates module-level authPool variable to undefined"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "PostgreSQL database",
+          "description": "Closes active database connections"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "authPool module variable",
+          "description": "Resets authPool to undefined"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "pg",
+    "observability.logger"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "authPool is either undefined or a valid pg.Pool instance (singleton pattern)",
+    "In production/staging environments, AUTH_DATABASE_URL must be explicitly set",
+    "In development/test environments, AUTH_DATABASE_URL fallback uses superuser credentials",
+    "Pool max connections is always 5",
+    "Pool idle timeout is always 30,000 milliseconds",
+    "Pool connection timeout is always 5,000 milliseconds"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "environment-variables"
+    ],
+    "writes": [
+      "module-state"
+    ],
+    "rationale": "Reads AUTH_DATABASE_URL, NODE_ENV, DATABASE_URL, and USER environment variables. Manages authPool singleton state. Does not directly read/write database data but provides the connection pool for other components to do so.",
+    "side_effects": [
+      {
+        "type": "network_connection",
+        "classification": "database",
+        "fields": [
+          "PostgreSQL connections"
+        ],
+        "rationale": "Creates and manages database connection pool"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "pool errors"
+        ],
+        "rationale": "Logs pool-level errors via logger.error"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "authentication-database-connection",
+      "privileged-database-access"
+    ],
+    "rationale": "This component owns the privileged database connection pool for auth operations that bypass row-level security. It is the sole authority for creating and managing connections with BYPASSRLS permissions."
+  }
+}

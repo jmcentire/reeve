@@ -1,0 +1,576 @@
+{
+  "component_id": "src_persistence_beta-interest",
+  "name": "Beta Interest Persistence",
+  "description": "Pre-tenant lead-capture persistence layer for beta interest submissions from the marketing site. Stores and manages lead data outside the tenant-scoped RLS regime, using the auth pool to bypass row-level security. Supports creation, tracking of ingested messages, and querying of beta interest records by disposition.",
+  "version": 1,
+  "types": [
+    {
+      "name": "BetaInterestDisposition",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "pending",
+        "contacted",
+        "onboarded",
+        "declined"
+      ],
+      "inner_types": [],
+      "description": "Possible states for a beta interest lead",
+      "owner_component": ""
+    },
+    {
+      "name": "BetaInterest",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for the beta interest record",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Submitter's email address",
+          "validators": []
+        },
+        {
+          "name": "businessName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the submitter's business",
+          "validators": []
+        },
+        {
+          "name": "vertical",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Industry vertical",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Additional notes from the submitter",
+          "validators": []
+        },
+        {
+          "name": "source",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Source of the submission (e.g., marketing page identifier)",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "IP address of the submitter",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "User agent string from the submission",
+          "validators": []
+        },
+        {
+          "name": "disposition",
+          "type_ref": "BetaInterestDisposition",
+          "required": true,
+          "default": "",
+          "description": "Current state of the lead",
+          "validators": []
+        },
+        {
+          "name": "ingestedMessageId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "ID of the synthesized inbound message in founder's tenant",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when the record was created",
+          "validators": []
+        },
+        {
+          "name": "contactedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when the lead was contacted",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Public interface for a beta interest record with camelCase field names",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "business_name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vertical",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "source",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "ip_address",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "user_agent",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "disposition",
+          "type_ref": "BetaInterestDisposition",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "ingested_message_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "contacted_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row representation with snake_case field names",
+      "owner_component": ""
+    },
+    {
+      "name": "AppendBetaInterestArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Submitter's email address",
+          "validators": []
+        },
+        {
+          "name": "businessName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the submitter's business",
+          "validators": []
+        },
+        {
+          "name": "vertical",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Industry vertical",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Additional notes from the submitter",
+          "validators": []
+        },
+        {
+          "name": "source",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Source of the submission",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "IP address of the submitter",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "User agent string from the submission",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for creating a new beta interest record",
+      "owner_component": ""
+    },
+    {
+      "name": "ListBetaInterestArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "disposition",
+          "type_ref": "BetaInterestDisposition",
+          "required": false,
+          "default": "",
+          "description": "Filter by disposition state",
+          "validators": []
+        },
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Maximum number of records to return (default: 100)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for querying beta interest records",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToInterest",
+      "description": "Transforms a database Row (snake_case) into a BetaInterest object (camelCase)",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "Database row with snake_case field names",
+          "validators": []
+        }
+      ],
+      "output_type": "BetaInterest",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns BetaInterest with all fields mapped from Row",
+        "All snake_case field names are converted to camelCase"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "appendBetaInterest",
+      "description": "Inserts a new beta-interest row into the database and returns the persisted record with generated id for downstream actions (e.g., synthesizing inbound email in founder's tenant)",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AppendBetaInterestArgs",
+          "required": true,
+          "default": "",
+          "description": "Beta interest submission data",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<BetaInterest>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database INSERT does not return a row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "appendBetaInterest: no row returned"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (connection error, constraint violation, etc.)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.email must be provided",
+        "args.businessName must be provided"
+      ],
+      "postconditions": [
+        "New row inserted into beta_interest table",
+        "Returned BetaInterest contains database-generated id, createdAt, and default disposition",
+        "Optional fields are coalesced to null if not provided"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to beta_interest database table via auth pool (BYPASSRLS)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "beta_interest database table",
+          "description": "Inserts new row via auth pool bypassing RLS"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "setIngestedMessage",
+      "description": "Records the synthesized inbound message id on the beta-interest row for audit correlation between the lead and the founder's queue item",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Beta interest record id",
+          "validators": []
+        },
+        {
+          "name": "messageId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Synthesized inbound message id from founder's tenant",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (connection error, etc.)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "ingested_message_id field is updated to messageId for the row matching id"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Updates beta_interest table row via auth pool (BYPASSRLS)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "beta_interest database table",
+          "description": "Updates ingested_message_id field via auth pool bypassing RLS"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listBetaInterest",
+      "description": "Retrieves beta interest records ordered by creation date descending, with optional filtering by disposition and configurable limit (default 100)",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ListBetaInterestArgs",
+          "required": true,
+          "default": "{}",
+          "description": "Query filters and pagination options",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly BetaInterest[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (connection error, etc.)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of BetaInterest records in descending created_at order",
+        "If args.disposition is provided, only records matching that disposition are returned",
+        "Number of records limited to args.limit (default 100)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads from beta_interest database table via auth pool (BYPASSRLS)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "beta_interest database table",
+          "description": "Reads via auth pool bypassing RLS"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./auth-pool.js"
+  ],
+  "dependency_contracts": {
+    "./auth-pool.js": [
+      "getAuthPool"
+    ]
+  },
+  "invariants": [
+    "All database access uses auth pool (BYPASSRLS) - table is NOT tenant-scoped",
+    "COLUMNS constant defines the canonical field list for SELECT and RETURNING clauses",
+    "Default limit for listBetaInterest is 100 records",
+    "Optional fields (vertical, notes, source, ipAddress, userAgent) are coalesced to null when not provided"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "beta_interest table"
+    ],
+    "writes": [
+      "beta_interest table"
+    ],
+    "rationale": "Pre-tenant lead capture that bypasses RLS entirely; production access gated at application layer",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "non-tenant-scoped",
+        "fields": [
+          "id",
+          "email",
+          "business_name",
+          "vertical",
+          "notes",
+          "source",
+          "ip_address",
+          "user_agent",
+          "disposition",
+          "ingested_message_id",
+          "created_at",
+          "contacted_at"
+        ],
+        "rationale": "Reads use auth pool to bypass RLS for pre-tenant lead data"
+      },
+      {
+        "type": "database_write",
+        "classification": "non-tenant-scoped",
+        "fields": [
+          "email",
+          "business_name",
+          "vertical",
+          "notes",
+          "source",
+          "ip_address",
+          "user_agent",
+          "ingested_message_id"
+        ],
+        "rationale": "Writes use auth pool to bypass RLS for pre-tenant lead capture and message correlation"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "beta-interest-leads",
+      "pre-tenant-capture"
+    ],
+    "rationale": "Owns the beta interest lead capture domain, operating outside the tenant-scoped RLS regime for marketing site submissions"
+  }
+}

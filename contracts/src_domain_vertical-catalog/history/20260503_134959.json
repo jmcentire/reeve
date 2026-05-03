@@ -1,0 +1,327 @@
+{
+  "component_id": "src_domain_vertical-catalog",
+  "name": "Vertical Archetype Catalog",
+  "description": "Declarative metadata catalog for small business vertical archetypes. Maintains registry of business types (plumbing, HVAC, salon, etc.) with operational shape, typical services, pricing units, compliance requirements, and operator policies. Intentionally non-load-bearing: used for onboarding defaults, UI display, and compliance suggestions without creating industry-specific code paths. Module-level state initialized at import time with 25+ canonical vertical definitions.",
+  "version": 1,
+  "types": [
+    {
+      "name": "PricingUnit",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "flat",
+        "per_hour",
+        "per_visit",
+        "per_session",
+        "per_room",
+        "per_square_foot",
+        "per_minute_emergency",
+        "per_dog_size",
+        "per_student",
+        "parts_plus_labor",
+        "tiered_by_complexity"
+      ],
+      "description": "Pricing-unit hints that bias the onboarder's pricing model proposals. Operator has final say.",
+      "owner_component": ""
+    },
+    {
+      "name": "VerticalShape",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "multiResource",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Multiple workers with their own calendars (salon, tutoring, multi-truck plumbing). Drives multi-resource booking UX.",
+          "validators": []
+        },
+        {
+          "name": "routeBased",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Worker drives between customer locations (mobile groomer, plumber, mobile mechanic). Drives route-clustering bias.",
+          "validators": []
+        },
+        {
+          "name": "recurring",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Recurring sessions are the norm (tutoring, therapy, salon repeat-cycles). Drives proactive rebook reminders.",
+          "validators": []
+        },
+        {
+          "name": "emergencyEligible",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Emergency/after-hours surcharges are part of the model (plumbing, locksmith, pest control). Drives review-class for off-hours pricing escalation.",
+          "validators": []
+        },
+        {
+          "name": "householdCustomer",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Customer record is a household, not an individual (tutoring with parent-payer dynamic). Drives per-tenant household model.",
+          "validators": []
+        },
+        {
+          "name": "regulated",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Standardly regulated; one or more compliance components are typically active. Drives the onboarder's regulatory walkthrough.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Operational shape flags read by Scheduler agent to bias planning (e.g., route-based verticals get tighter clustering).",
+      "owner_component": ""
+    },
+    {
+      "name": "VerticalArchetype",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Snake_case identifier matching the value the onboarder records on tenant_onboarding_state.step_data.vertical.",
+          "validators": []
+        },
+        {
+          "name": "label",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable label. Used in UI; matches the way an operator describes their business in plain English.",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One-line description for the operator UI catalog page.",
+          "validators": []
+        },
+        {
+          "name": "canonicalScenario",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "The example operator scenario this archetype models. Optional; not every vertical has a documented scenario.",
+          "validators": []
+        },
+        {
+          "name": "typicalServices",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "Typical services the onboarder offers as a starting list. The operator confirms/edits/adds. Empty array for unfamiliar verticals.",
+          "validators": []
+        },
+        {
+          "name": "typicalPricingUnits",
+          "type_ref": "readonly PricingUnit[]",
+          "required": true,
+          "default": "",
+          "description": "Common pricing units for this vertical.",
+          "validators": []
+        },
+        {
+          "name": "shape",
+          "type_ref": "VerticalShape",
+          "required": true,
+          "default": "",
+          "description": "Operational characteristics that drive scheduler and UI behavior.",
+          "validators": []
+        },
+        {
+          "name": "suggestedComplianceComponents",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "Compliance component ids (matches docs/compliance-components.md catalog: 'hipaa', 'tcpa', 'ccpa', 'fdcpa', 'pci_dss', 'gdpr', 'state_contractor_licensing', etc.). The compliance framework activates these for a tenant; this list is just a suggestion the onboarder uses to drive detection questions.",
+          "validators": []
+        },
+        {
+          "name": "commonOperatorPolicies",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "Soft directives commonly heard from operators in this vertical. Surfaced by the onboarder as 'operators in your space often have rules like these — want any of them as policies?' Each is a human-readable statement; a real policy lands via the operator-facing agent's propose_tenant_policy flow if accepted.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Complete specification of a business vertical archetype: identity, typical services, pricing, operational shape, compliance requirements, and common operator policies.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "registerVertical",
+      "description": "Register a new vertical archetype in the module-level catalog. Called at module initialization to populate the registry with canonical vertical definitions. Enforces uniqueness of vertical IDs.",
+      "inputs": [
+        {
+          "name": "def",
+          "type_ref": "VerticalArchetype",
+          "required": true,
+          "default": "",
+          "description": "The vertical archetype definition to register",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [
+        {
+          "name": "DuplicateVerticalId",
+          "condition": "archetypes.has(def.id) is true",
+          "error_type": "Error",
+          "error_data": {
+            "message": "vertical-catalog: archetype '{id}' already registered"
+          }
+        }
+      ],
+      "preconditions": [
+        "def.id must not already exist in the archetypes registry"
+      ],
+      "postconditions": [
+        "archetypes Map contains the new entry keyed by def.id",
+        "Future calls to getVertical(def.id) will return the registered archetype",
+        "Future calls to listVerticals() will include the registered archetype"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates module-level archetypes Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "archetypes Map",
+          "description": "Adds new entry to the module-level registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "__test_clearVerticalCatalog",
+      "description": "Clear all registered vertical archetypes from the catalog. Exported for tests that want to reset registry state. Production code never calls this.",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "archetypes Map is empty",
+        "listVerticals() returns empty array",
+        "getVertical() returns undefined for any id"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates module-level archetypes Map, removing all entries"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "archetypes Map",
+          "description": "Clears all entries from the registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listVerticals",
+      "description": "Return all registered vertical archetypes, sorted alphabetically by ID. Provides complete catalog snapshot for UI display and onboarder selection.",
+      "inputs": [],
+      "output_type": "readonly VerticalArchetype[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returned array contains all verticals in the archetypes Map",
+        "Returned array is sorted lexicographically by id field",
+        "Returned array is read-only (no modifications affect the registry)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getVertical",
+      "description": "Retrieve a specific vertical archetype by its snake_case identifier. Used by onboarder when operator selects a vertical, and by compliance framework to fetch suggested components.",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Snake_case vertical identifier (e.g., 'plumbing', 'salon', 'tutoring')",
+          "validators": []
+        }
+      ],
+      "output_type": "VerticalArchetype | undefined",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If id exists in registry, returns the corresponding VerticalArchetype",
+        "If id does not exist in registry, returns undefined",
+        "Returned object is the actual registry entry (not a copy)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "archetypes Map is initialized as empty and populated via registerVertical calls at module load time",
+    "Each vertical ID in the registry is unique (enforced by registerVertical)",
+    "Module registers 25+ canonical verticals at import time: plumbing, hvac, electrical, handyman, garage_door, roofing, painting, pest_control, mobile_mechanic, locksmith, landscaping, cleaning, salon, grooming, therapy, tutoring, appliance_repair, mobile_detailing, septic, well_water, masonry, deck_building, general_services",
+    "general_services is the fallback vertical with minimal defaults for unknown business types",
+    "All registered verticals contain non-empty id, label, and description fields",
+    "typicalServices may be empty array for unfamiliar verticals",
+    "Module-level state is immutable after module initialization completes (except via __test_clearVerticalCatalog)",
+    "The catalog is intentionally non-load-bearing: no code paths fork on vertical id values"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Pure in-memory registry with module-level state. No database, file system, or external data tier access.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

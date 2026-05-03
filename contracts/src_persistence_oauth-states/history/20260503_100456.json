@@ -1,0 +1,469 @@
+{
+  "component_id": "src_persistence_oauth-states",
+  "name": "OAuth State Token Persistence",
+  "description": "Manages OAuth state token lifecycle for CSRF protection. Issues single-use 256-bit random state tokens (hashed at rest) before OAuth redirects, and atomically redeems them on callback with 5-minute default expiry. Ensures vendor-agnostic OAuth flow security by verifying operator, vendor, and time constraints.",
+  "version": 1,
+  "types": [
+    {
+      "name": "OauthPendingState",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for the state record",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant owning this OAuth flow",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Operator initiating the OAuth flow",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth vendor identifier",
+          "validators": []
+        },
+        {
+          "name": "redirectUri",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "URI to redirect to after OAuth callback",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Expiration timestamp for the state token",
+          "validators": []
+        },
+        {
+          "name": "redeemedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when token was redeemed, null if not yet redeemed",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Represents a redeemed or pending OAuth state token record",
+      "owner_component": ""
+    },
+    {
+      "name": "IssueOauthStateArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant ID for tenant-scoped storage",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Operator initiating OAuth flow",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth vendor name",
+          "validators": []
+        },
+        {
+          "name": "redirectUri",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Callback URI after OAuth completion",
+          "validators": []
+        },
+        {
+          "name": "ttlMs",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Time-to-live in milliseconds, defaults to 300000 (5 minutes)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for issuing a new OAuth state token",
+      "owner_component": ""
+    },
+    {
+      "name": "IssuedOauthState",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Database record ID",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plaintext state token to embed in OAuth URL (256-bit random)",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "When this state token expires",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Newly issued OAuth state token with plaintext state value",
+      "owner_component": ""
+    },
+    {
+      "name": "StateRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "operator_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "redirect_uri",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "expires_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "redeemed_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation for oauth_pending_states table",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain type identifier for tenant",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "OperatorId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain type identifier for operator",
+      "owner_component": "src_domain_types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "issueOauthState",
+      "description": "Issues a new single-use OAuth state token. Generates a 256-bit random plaintext token, hashes it for storage, inserts a record into oauth_pending_states table via tenant-scoped connection, and returns the plaintext token with metadata. The plaintext is only returned once and never stored.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IssueOauthStateArgs",
+          "required": true,
+          "default": "",
+          "description": "Token issuance parameters including tenant, operator, vendor, redirect URI, and optional TTL",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IssuedOauthState>",
+      "error_cases": [
+        {
+          "name": "InsertReturnedNoRow",
+          "condition": "Database INSERT returns no rows",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert oauth_pending_state returned no row"
+          }
+        },
+        {
+          "name": "DatabaseConnectionError",
+          "condition": "withTenant fails to establish database connection",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidTenantId",
+          "condition": "args.tenantId does not correspond to valid tenant",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be a valid tenant identifier",
+        "args.operatorId must be a valid operator identifier",
+        "args.vendor must be a non-empty string",
+        "args.redirectUri must be a valid URI string",
+        "Database connection must be available via withTenant"
+      ],
+      "postconditions": [
+        "A new record is inserted into oauth_pending_states table with hashed token",
+        "Returns unique ID, plaintext state token, and expiration timestamp",
+        "State token is 256-bit cryptographically random value",
+        "expiresAt is set to current time + ttlMs (default 300000ms)",
+        "Record is tenant-scoped and unexpired",
+        "redeemed_at is initially NULL"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to oauth_pending_states table",
+        "Dynamically imports '../web/auth/tokens.js' module",
+        "Calls generateToken() to create random token",
+        "Executes SQL INSERT within tenant-scoped transaction"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "oauth_pending_states table",
+          "description": "Inserts new state token record"
+        },
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "INSERT query via withTenant client"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 200,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    },
+    {
+      "name": "redeemOauthState",
+      "description": "Atomically redeems a single-use OAuth state token. Hashes the plaintext state, performs an UPDATE that sets redeemed_at to NOW() only if the token matches expectedOperatorId, expectedVendor, is unredeemed (redeemed_at IS NULL), and unexpired (expires_at > now()). Uses auth pool to bypass RLS for CSRF verification independent of session state. Returns the full state record on success, null if token is invalid/expired/already-redeemed.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "{ state: string; expectedOperatorId: OperatorId; expectedVendor: string }",
+          "required": true,
+          "default": "",
+          "description": "Redemption parameters: plaintext state token, expected operator and vendor for verification",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<OauthPendingState | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseQueryError",
+          "condition": "Database query execution fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "AuthPoolUnavailable",
+          "condition": "getAuthPool() import or invocation fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.state must be a valid plaintext state token string",
+        "args.expectedOperatorId must be a valid OperatorId",
+        "args.expectedVendor must be a non-empty string",
+        "Auth pool must be accessible via getAuthPool()"
+      ],
+      "postconditions": [
+        "If matching unredeemed unexpired token found: sets redeemed_at to current timestamp and returns OauthPendingState",
+        "If no match (wrong hash, wrong operator, wrong vendor, already redeemed, or expired): returns null without side effects",
+        "Redemption is atomic via UPDATE ... WHERE ... RETURNING query",
+        "Token can only be redeemed once (single-use guarantee)",
+        "Bypasses Row-Level Security for cross-tenant CSRF verification"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Updates redeemed_at column in oauth_pending_states table if conditions met",
+        "Dynamically imports './auth-pool.js' module",
+        "Calls getAuthPool() to obtain database connection pool",
+        "Executes SQL UPDATE with WHERE conditions and RETURNING clause"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "oauth_pending_states.redeemed_at",
+          "description": "Sets redeemed_at to now() if token valid and unredeemed"
+        },
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "UPDATE query via auth pool (bypasses RLS)"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 150,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "../web/auth/tokens",
+    "./tenant-context",
+    "./auth-pool"
+  ],
+  "dependency_contracts": {
+    "../web/auth/tokens": [
+      "hashToken",
+      "generateToken"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ],
+    "./auth-pool": [
+      "getAuthPool"
+    ],
+    "../domain/types": [
+      "TenantId",
+      "OperatorId"
+    ]
+  },
+  "invariants": [
+    "DEFAULT_TTL_MS = 300000 (5 minutes in milliseconds)",
+    "State tokens are always 256-bit random values",
+    "State tokens are hashed using hashToken() before storage",
+    "Plaintext state tokens are never persisted to database",
+    "Each state token can only be redeemed once (single-use)",
+    "Expired tokens (expires_at <= now()) cannot be redeemed",
+    "Already-redeemed tokens (redeemed_at IS NOT NULL) cannot be redeemed again",
+    "Redemption requires exact match on state_hash, operator_id, and vendor",
+    "issueOauthState uses tenant-scoped connection (respects RLS)",
+    "redeemOauthState uses auth pool (bypasses RLS for CSRF verification)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "oauth_pending_states"
+    ],
+    "writes": [
+      "oauth_pending_states"
+    ],
+    "rationale": "Manages OAuth state token lifecycle with create (INSERT) and atomic single-use redemption (UPDATE). issueOauthState writes new tokens via tenant-scoped connection; redeemOauthState reads and updates via auth pool to bypass RLS for session-independent CSRF verification.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "oauth_state_issuance",
+        "fields": [
+          "tenant_id",
+          "operator_id",
+          "vendor",
+          "state_hash",
+          "redirect_uri",
+          "expires_at"
+        ],
+        "rationale": "issueOauthState inserts hashed state tokens with tenant/operator/vendor metadata"
+      },
+      {
+        "type": "database_update",
+        "classification": "oauth_state_redemption",
+        "fields": [
+          "redeemed_at"
+        ],
+        "rationale": "redeemOauthState atomically marks tokens as redeemed via UPDATE with multi-condition WHERE clause"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "oauth_state_tokens",
+      "csrf_protection"
+    ],
+    "rationale": "This module is the authoritative source for OAuth state token lifecycle management, including issuance, storage, and atomic single-use redemption for CSRF protection in vendor OAuth flows."
+  }
+}

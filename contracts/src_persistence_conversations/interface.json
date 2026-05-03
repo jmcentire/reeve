@@ -1,0 +1,405 @@
+{
+  "component_id": "src_persistence_conversations",
+  "name": "Conversation Persistence",
+  "description": "Manages persistence of conversation records in a multi-tenant database. Conversations are customer-keyed and support external thread linkage (via external_thread_id + external_thread_vendor) to map external systems like Gmail threads to internal conversations across polling operations.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ConversationId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type for conversation identifiers",
+      "owner_component": ""
+    },
+    {
+      "name": "Conversation",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "Unique conversation identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant this conversation belongs to",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer associated with this conversation",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Conversation status: 'active' or 'archived'",
+          "validators": []
+        },
+        {
+          "name": "externalThreadId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "External system thread identifier (e.g., Gmail thread ID)",
+          "validators": []
+        },
+        {
+          "name": "externalThreadVendor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "External system vendor name (e.g., 'gmail')",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model representing a conversation record",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_thread_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_thread_vendor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation with snake_case column names",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "conversationId",
+      "description": "Type guard/constructor that casts a string to a branded ConversationId type",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "String to brand as ConversationId",
+          "validators": []
+        }
+      ],
+      "output_type": "ConversationId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns the input string cast to ConversationId type"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowToConversation",
+      "description": "Transforms a database row (snake_case) into a domain Conversation object (camelCase)",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "Database row to transform",
+          "validators": []
+        }
+      ],
+      "output_type": "Conversation",
+      "error_cases": [],
+      "preconditions": [
+        "row must contain all required fields"
+      ],
+      "postconditions": [
+        "Returns a Conversation with all fields mapped from row"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getConversationById",
+      "description": "Retrieves a conversation by its ID from the tenant-specific database",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the query",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "Conversation ID to lookup",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Conversation | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails or connection error",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Conversation if found",
+        "Returns null if no conversation with given ID exists"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Executes database SELECT query"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "conversations table",
+          "description": "Reads from conversations table via SQL query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findConversationByExternalThread",
+      "description": "Finds a conversation by external thread vendor and ID mapping (e.g., Gmail thread to conversation)",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the query",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "External thread vendor (e.g., 'gmail')",
+          "validators": []
+        },
+        {
+          "name": "externalThreadId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "External thread identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Conversation | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails or connection error",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns first Conversation matching vendor and externalThreadId",
+        "Returns null if no matching conversation exists"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Executes database SELECT query with LIMIT 1"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "conversations table",
+          "description": "Reads from conversations table filtering by external thread"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "createConversation",
+      "description": "Creates a new conversation record in the database and returns the persisted entity",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the insert",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "object",
+          "required": true,
+          "default": "",
+          "description": "Conversation creation parameters containing customerId and optional external thread info",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Conversation>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database INSERT returns no row (RETURNING clause fails)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "createConversation returned no row"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database insert fails (constraint violation, connection error, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.customerId must be provided"
+      ],
+      "postconditions": [
+        "Inserts a new row into conversations table",
+        "Returns the created Conversation with generated ID and default status",
+        "externalThreadId and externalThreadVendor default to null if not provided"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Executes database INSERT query"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "conversations table",
+          "description": "Inserts new conversation record into database"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "CustomerId",
+      "TenantId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All database operations are scoped to a tenant via withTenant wrapper",
+    "Conversation status is either 'active' or 'archived'",
+    "External thread linkage requires both external_thread_id and external_thread_vendor to be set or both null",
+    "Conversation IDs are generated by the database on insert"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "conversations table"
+    ],
+    "writes": [
+      "conversations table"
+    ],
+    "rationale": "This module provides the persistence layer for conversation records, executing SQL queries against the conversations table within tenant-scoped database connections",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "conversation persistence"
+    ],
+    "rationale": "Owns all database interactions for conversation records including creation, retrieval by ID, and lookup by external thread mapping"
+  }
+}

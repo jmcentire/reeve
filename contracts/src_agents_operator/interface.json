@@ -1,0 +1,1107 @@
+{
+  "component_id": "src_agents_operator",
+  "name": "Operator-Facing Agent",
+  "description": "Synchronous conversational agent for operators. Provides read-only lookups (customer search, timeline, technician ranking) and queues configuration proposals through the hypervisor. Implements a bounded tool-use loop (MAX_TURNS=4) to prevent unbounded token consumption. Rendering tools produce structured UI payloads; proposal tools queue actions for operator review; action-only tools fire background jobs.",
+  "version": 1,
+  "types": [
+    {
+      "name": "RunOperatorTurnArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "LLM transport for agent inference.",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant scope for data access.",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable tenant name for prompt personalization.",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Operator issuing the message.",
+          "validators": []
+        },
+        {
+          "name": "pricingBootstrapEnqueue",
+          "type_ref": "PricingBootstrapEnqueue | undefined",
+          "required": false,
+          "default": "",
+          "description": "Optional pg-boss-backed enqueue for pricing scrape jobs. Falls back to inline when unset (dev/test).",
+          "validators": []
+        },
+        {
+          "name": "operatorRole",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "Operator's role for authority checks and hypervisor classification.",
+          "validators": []
+        },
+        {
+          "name": "operatorMessage",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The operator's chat message.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input parameters for executing one operator chat turn.",
+      "owner_component": ""
+    },
+    {
+      "name": "RunOperatorTurnResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "operatorTurn",
+          "type_ref": "ChatTurn",
+          "required": true,
+          "default": "",
+          "description": "Persisted operator message.",
+          "validators": []
+        },
+        {
+          "name": "agentTurn",
+          "type_ref": "ChatTurn",
+          "required": true,
+          "default": "",
+          "description": "Persisted agent reply with optional view payload or action_id.",
+          "validators": []
+        },
+        {
+          "name": "toolCallsMade",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of tools invoked during the turn.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of executing one operator chat turn.",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerCandidate",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customerId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique customer identifier.",
+          "validators": []
+        },
+        {
+          "name": "displayName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer display name (null when found by email).",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer email (null when found by name).",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A customer search result.",
+      "owner_component": ""
+    },
+    {
+      "name": "RenderedView",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "summary",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Agent's one-line summary (becomes chat turn content).",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown> | null",
+          "required": true,
+          "default": "",
+          "description": "Structured view payload for the UI. Null when rendering failed.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of a rendering tool (customer profile, operator ranking).",
+      "owner_component": ""
+    },
+    {
+      "name": "ProposalResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "summary",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Agent's one-line summary (becomes chat turn content).",
+          "validators": []
+        },
+        {
+          "name": "actionId",
+          "type_ref": "ActionId | null",
+          "required": true,
+          "default": "",
+          "description": "ID of the queued action. Null when proposal rejected or failed.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of a proposal tool (policy change).",
+      "owner_component": ""
+    },
+    {
+      "name": "ActionOnlyResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "summary",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Agent's one-line summary (becomes chat turn content).",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of an action-only tool (background job trigger).",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentTool",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "inputSchema",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tool specification for agent runtime.",
+      "owner_component": "src_agents_runtime"
+    }
+  ],
+  "functions": [
+    {
+      "name": "loadOperatorPrompt",
+      "description": "Loads and caches the operator agent's system prompt from disk. Returns cached value on subsequent calls.",
+      "inputs": [],
+      "output_type": "Promise<string>",
+      "error_cases": [],
+      "preconditions": [
+        "prompts/operator.md exists at import.meta.url"
+      ],
+      "postconditions": [
+        "Result is cached in cachedPrompt for subsequent calls"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "reads_file"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "./prompts/operator.md",
+          "description": "Reads system prompt from filesystem on first call"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runOperatorTurn",
+      "description": "Executes one synchronous operator chat turn. Persists operator message, runs agent tool-use loop (up to MAX_TURNS), persists agent reply with optional view payload or action_id. Handles three tool categories: rendering (structured UI), proposal (hypervisor-gated actions), action-only (background jobs).",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RunOperatorTurnArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<RunOperatorTurnResult>",
+      "error_cases": [
+        {
+          "name": "transport_failure",
+          "condition": "LLM transport fails",
+          "error_type": "propagated exception",
+          "error_data": {}
+        },
+        {
+          "name": "persistence_failure",
+          "condition": "appendChatTurn or createAction fails",
+          "error_type": "propagated exception",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.transport is connected and operational",
+        "args.tenantId exists in database",
+        "args.operatorId exists and belongs to tenant"
+      ],
+      "postconditions": [
+        "Operator message persisted as ChatTurn with role='operator'",
+        "Agent reply persisted as ChatTurn with role='agent'",
+        "toolCallsMade <= MAX_TURNS (4)",
+        "If rendering tool called: agentTurn.payload.view contains structured data",
+        "If proposal tool called: agentTurn.actionId points to queued action",
+        "If MAX_TURNS exceeded: agent reply is fallback error message"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes operator message to operator-chat",
+        "Writes agent reply to operator-chat",
+        "Calls LLM via transport (up to MAX_TURNS times)",
+        "May create action via hypervisor (proposal tools)",
+        "May enqueue background job (action-only tools)",
+        "Logs warning if MAX_TURNS exceeded"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "operator-chat",
+          "description": "Persists operator and agent turns"
+        },
+        {
+          "kind": "network_call",
+          "target": "LLM transport",
+          "description": "Agent inference loop (up to 4 calls)"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Logs MAX_TURNS exceeded events"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runTool",
+      "description": "Dispatches read-only tool calls (find_customer_by_query, get_customer_timeline). Returns tool result or error object.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<unknown>",
+      "error_cases": [
+        {
+          "name": "unknown_tool",
+          "condition": "name is not 'find_customer_by_query' or 'get_customer_timeline'",
+          "error_type": "error object: {error: 'unknown tool: <name>'}",
+          "error_data": {
+            "structure": "object with error field"
+          }
+        },
+        {
+          "name": "missing_customer_id",
+          "condition": "get_customer_timeline called without customerId",
+          "error_type": "error object: {error: 'customerId is required'}",
+          "error_data": {
+            "structure": "object with error field"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns structured data for known tools",
+        "Returns {error: string} for unknown tools or invalid inputs"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads customer data from persistence layer"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customer persistence",
+          "description": "Queries customer and timeline data"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findCustomerByQuery",
+      "description": "Searches customers by email (exact match via index) or display name (substring scan). Returns up to FIND_CUSTOMER_LIMIT (5) candidates.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "query",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly CustomerCandidate[]>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns empty array if query is empty after trim",
+        "Returns 0-1 results if query contains '@' (email exact match)",
+        "Returns 0-5 results otherwise (display name substring)",
+        "Display name matches are case-insensitive"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Queries customer-emails index (when query contains '@')",
+        "Scans all customers for display name (when query does not contain '@')"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customer persistence",
+          "description": "Email index or full customer scan"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runRenderingTool",
+      "description": "Executes rendering tools (render_customer_profile, find_eligible_operators) that produce structured UI payloads. Returns RenderedView with summary and payload.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<RenderedView>",
+      "error_cases": [
+        {
+          "name": "unknown_rendering_tool",
+          "condition": "name is not recognized",
+          "error_type": "RenderedView with null payload and error summary",
+          "error_data": {}
+        },
+        {
+          "name": "missing_customer_id",
+          "condition": "render_customer_profile called without customerId",
+          "error_type": "RenderedView with null payload and error summary",
+          "error_data": {}
+        },
+        {
+          "name": "customer_not_found",
+          "condition": "getCustomerProfile returns null",
+          "error_type": "RenderedView with null payload and error summary",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns payload=null and error summary when rendering fails",
+        "Returns payload with kind='customer_profile' or 'eligible_operators' on success"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads customer profile (render_customer_profile)",
+        "Reads active operators and ranks them (find_eligible_operators)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customer and operator persistence",
+          "description": "Queries customer profile or operator list"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findEligibleOperators",
+      "description": "Ranks tenant's active job-eligible operators (owner, journeyman, apprentice) against job parameters using domain/job-routing.rankCandidates. Returns RenderedView with ranked candidates.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Job parameters: summary, requiredCertifications, requiredCategories, timeWindow, duration, location",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<RenderedView>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns payload=null if no active operators exist",
+        "Returns payload.kind='eligible_operators' with ranked candidates otherwise",
+        "Scores are rounded to 3 decimal places"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads active operators with roles [owner, journeyman, apprentice]",
+        "Calls domain/job-routing.rankCandidates"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "operator persistence",
+          "description": "Queries active operators by role"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "serializeCustomerProfile",
+      "description": "Converts CustomerProfile domain object to wire-format JSON. Dates become ISO strings for JSONB roundtrip through Postgres.",
+      "inputs": [
+        {
+          "name": "profile",
+          "type_ref": "CustomerProfile",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Record<string, unknown>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "All Date fields converted to ISO 8601 strings",
+        "Structure matches wire-format schema for customer_profile view"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "runActionOnlyTool",
+      "description": "Executes action-only tools (refresh_pricing_scrape) that fire background jobs without producing view payloads or queued actions. Returns ActionOnlyResult with summary.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "enqueue",
+          "type_ref": "PricingBootstrapEnqueue | undefined",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ActionOnlyResult>",
+      "error_cases": [
+        {
+          "name": "unknown_action_tool",
+          "condition": "name is not recognized",
+          "error_type": "ActionOnlyResult with error summary",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns summary explaining outcome (success, missing URL, enqueue disabled, enqueue failure)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "May enqueue pricing-bootstrap job when enqueue function provided"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "job queue",
+          "description": "Enqueues background pricing scrape job"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "refreshPricingScrape",
+      "description": "Enqueues a pricing-bootstrap job to scrape the tenant's website. Reads website URL from onboarding state. Refuses politely if URL missing or enqueue function unavailable.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Contains summary field",
+          "validators": []
+        },
+        {
+          "name": "enqueue",
+          "type_ref": "PricingBootstrapEnqueue | undefined",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ActionOnlyResult>",
+      "error_cases": [
+        {
+          "name": "missing_website_url",
+          "condition": "Onboarding state does not contain websiteUrl in step 3",
+          "error_type": "ActionOnlyResult with error summary",
+          "error_data": {}
+        },
+        {
+          "name": "enqueue_unavailable",
+          "condition": "enqueue parameter is undefined",
+          "error_type": "ActionOnlyResult with error summary (production-only message)",
+          "error_data": {}
+        },
+        {
+          "name": "enqueue_failure",
+          "condition": "enqueue function throws",
+          "error_type": "ActionOnlyResult with error summary containing exception message",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Job enqueued if websiteUrl exists in onboarding step 3 and enqueue function provided",
+        "Returns error summary if websiteUrl missing, enqueue undefined, or enqueue throws"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads onboarding state from persistence",
+        "Enqueues pricing-bootstrap job when conditions met",
+        "Logs error on enqueue failure"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant-onboarding persistence",
+          "description": "Reads onboarding state for website URL"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "job queue",
+          "description": "Enqueues pricing-bootstrap job"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.error",
+          "description": "Logs enqueue failures"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runProposalTool",
+      "description": "Executes proposal tools (propose_tenant_policy) that queue hypervisor-gated actions. Returns ProposalResult with summary and actionId.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "proposerRole",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ProposalResult>",
+      "error_cases": [
+        {
+          "name": "unknown_proposal_tool",
+          "condition": "name is not recognized",
+          "error_type": "ProposalResult with null actionId and error summary",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns actionId=null and error summary for unknown tools or failed proposals",
+        "Returns actionId and summary for successful proposals"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Creates action in persistence layer (even when rejected, for audit trail)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "action persistence",
+          "description": "Creates action record"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "proposeTenantPolicy",
+      "description": "Queues a set_tenant_policy action through the hypervisor. Gates on operator role (owner-only via canProposePolicyChanges). Even rejected proposals are persisted for audit trail with disposition='rejected'.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Contains key, value, summary, optional notes",
+          "validators": []
+        },
+        {
+          "name": "proposerRole",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ProposalResult>",
+      "error_cases": [
+        {
+          "name": "insufficient_authority",
+          "condition": "canProposePolicyChanges(proposerRole) returns false",
+          "error_type": "ProposalResult with null actionId and authority error summary",
+          "error_data": {}
+        },
+        {
+          "name": "missing_key_or_value",
+          "condition": "input.key or input.value is missing/invalid",
+          "error_type": "ProposalResult with null actionId and validation error summary",
+          "error_data": {}
+        },
+        {
+          "name": "hypervisor_rejection",
+          "condition": "decideWithPolicies returns decision.kind='reject'",
+          "error_type": "ProposalResult with actionId (rejected) and rejection reason summary",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns actionId=null if proposerRole lacks policy-change authority",
+        "Returns actionId=null if key or value missing",
+        "Action persisted with disposition='rejected' if hypervisor rejects",
+        "Action persisted with disposition='pending' if hypervisor queues",
+        "Confidence is always 1.0 (operator-initiated, not agent guess)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Checks operator authority via canProposePolicyChanges",
+        "Classifies action via hypervisor/classifyAction",
+        "Gets current phase via hypervisor/getCurrentPhase",
+        "Decides with policies via hypervisor/decideWithPolicies",
+        "Creates action in persistence"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "action persistence",
+          "description": "Creates action with pending or rejected disposition"
+        },
+        {
+          "kind": "reads_file",
+          "target": "hypervisor",
+          "description": "Classifies action and decides disposition"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readString",
+      "description": "Safely extracts string from unknown value. Returns null for non-strings.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns value if typeof value === 'string'",
+        "Returns null otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readNumber",
+      "description": "Safely extracts finite number from unknown value. Returns null for non-numbers or non-finite values.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "number | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns value if typeof value === 'number' and Number.isFinite(value)",
+        "Returns null otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readObject",
+      "description": "Safely extracts plain object from unknown value. Returns null for non-objects, arrays, or null.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Record<string, unknown> | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns value if typeof value === 'object' and value is not null and not an array",
+        "Returns null otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readStringArray",
+      "description": "Safely extracts array of strings from unknown value. Filters out non-string items. Returns null for non-arrays or empty results.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "readonly string[] | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of string items if value is array containing at least one string",
+        "Returns null if value is not array or contains no strings"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readDate",
+      "description": "Safely parses ISO 8601 string to Date. Returns null for non-strings or invalid dates.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Date | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Date if value is string and new Date(value) produces valid date",
+        "Returns null otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:fs/promises",
+    "node:url",
+    "../domain/job-routing.js",
+    "../domain/operator-authority.js",
+    "../domain/role-catalog.js",
+    "../domain/types.js",
+    "../hypervisor/index.js",
+    "../jobs/pricing-bootstrap-from-onboarding.js",
+    "../observability/logger.js",
+    "../persistence/actions.js",
+    "../persistence/conversation-timeline.js",
+    "../persistence/customer-emails.js",
+    "../persistence/customer-profile.js",
+    "../persistence/customers.js",
+    "../persistence/operator-chat.js",
+    "../persistence/operators.js",
+    "../persistence/tenant-onboarding.js",
+    "./runtime.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "MAX_TURNS = 4 — agent tool-use loop bounded to prevent unbounded token consumption",
+    "MAX_TIMELINE_ITEMS = 20 — timeline queries capped at 20 items",
+    "FIND_CUSTOMER_LIMIT = 5 — customer search returns at most 5 candidates",
+    "RENDERING_TOOLS = {'render_customer_profile', 'find_eligible_operators'} — tools that produce structured UI payloads and terminate the loop",
+    "PROPOSAL_TOOLS = {'propose_tenant_policy'} — tools that queue hypervisor-gated actions and terminate the loop",
+    "ACTION_ONLY_TOOLS = {'refresh_pricing_scrape'} — tools that fire background jobs without view payloads or queued actions",
+    "cachedPrompt cached after first loadOperatorPrompt call",
+    "Policy proposals always have confidence=1.0 (operator-initiated)",
+    "Rejected proposals are persisted with disposition='rejected' for audit trail",
+    "Only owner role can propose policy changes (enforced at tool boundary before hypervisor)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "operator-chat",
+      "customer persistence (emails, profiles, timeline, list)",
+      "operator persistence (by role)",
+      "tenant-onboarding state",
+      "filesystem (prompts/operator.md)"
+    ],
+    "writes": [
+      "operator-chat (operator and agent turns)",
+      "action persistence (proposals)"
+    ],
+    "rationale": "Synchronous chat agent: reads conversation history, customer/operator data for lookups; writes chat turns and queued action proposals. Pricing scrape enqueue is side-effect via external job queue.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "LLM inference",
+        "fields": [
+          "transport.run"
+        ],
+        "rationale": "Agent tool-use loop calls LLM transport up to MAX_TURNS times per turn"
+      },
+      {
+        "type": "mutates_state",
+        "classification": "job_queue",
+        "fields": [
+          "pricingBootstrapEnqueue"
+        ],
+        "rationale": "refresh_pricing_scrape enqueues background pricing scrape job when configured"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "logger.warn",
+          "logger.error"
+        ],
+        "rationale": "Logs MAX_TURNS exceeded events and enqueue failures"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "operator-chat",
+      "operator-facing agent actions"
+    ],
+    "rationale": "Owns the operator-facing conversational interface and queuing of operator-initiated configuration proposals."
+  }
+}

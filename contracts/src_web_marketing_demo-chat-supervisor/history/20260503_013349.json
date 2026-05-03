@@ -1,0 +1,469 @@
+{
+  "component_id": "src_web_marketing_demo-chat-supervisor",
+  "name": "Demo Chat Supervisor",
+  "description": "A gatekeeper classifier for Reeve's public demo chat that evaluates visitor messages to decide if they warrant engaging the receptionist. Provides two modes: intentCheck (validates first message or retry after soft-reject) and qualityCheck (decides whether to extend message budget from 3 to 7 after visitor exhausts default budget). Bias: when uncertain, approve. Acts as fifth defense gate before visitor reaches full four-layer architecture.",
+  "version": 1,
+  "types": [
+    {
+      "name": "SupervisorVerdict",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "approved",
+        "soft_rejected",
+        "locked"
+      ],
+      "inner_types": [],
+      "description": "Verdict returned by intentCheck: approved (pass through), soft_rejected (first rejection, can retry), locked (second rejection after retry)",
+      "owner_component": ""
+    },
+    {
+      "name": "QualityVerdict",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "extend_budget",
+        "end_conversation"
+      ],
+      "inner_types": [],
+      "description": "Verdict returned by qualityCheck: extend_budget (give 4 more messages) or end_conversation (prompt for email)",
+      "owner_component": ""
+    },
+    {
+      "name": "SupervisorIntentArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Agent transport for running LLM inference",
+          "validators": []
+        },
+        {
+          "name": "visitorMessage",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The visitor's message to evaluate",
+          "validators": []
+        },
+        {
+          "name": "isRetryAfterSoftReject",
+          "type_ref": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "True when this is the second visitor message after a soft-reject. Soft-reject verdict on retry becomes locked.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input for checkIntent function",
+      "owner_component": ""
+    },
+    {
+      "name": "SupervisorIntentResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "verdict",
+          "type_ref": "SupervisorVerdict",
+          "required": true,
+          "default": "",
+          "description": "The decision: approved, soft_rejected, or locked",
+          "validators": []
+        },
+        {
+          "name": "reasoning",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One-sentence explanation (<=160 chars) from the LLM",
+          "validators": []
+        },
+        {
+          "name": "inputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of input tokens consumed",
+          "validators": []
+        },
+        {
+          "name": "outputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of output tokens generated",
+          "validators": []
+        },
+        {
+          "name": "cachedTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of cached input tokens (always 0 for intentCheck)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Output from checkIntent function",
+      "owner_component": ""
+    },
+    {
+      "name": "SupervisorQualityArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Agent transport for running LLM inference",
+          "validators": []
+        },
+        {
+          "name": "conversationContext",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The conversation so far, formatted as alternating turns",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input for checkQuality function",
+      "owner_component": ""
+    },
+    {
+      "name": "SupervisorQualityResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "verdict",
+          "type_ref": "QualityVerdict",
+          "required": true,
+          "default": "",
+          "description": "The decision: extend_budget or end_conversation",
+          "validators": []
+        },
+        {
+          "name": "reasoning",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One-sentence explanation (<=160 chars) from the LLM",
+          "validators": []
+        },
+        {
+          "name": "inputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of input tokens consumed",
+          "validators": []
+        },
+        {
+          "name": "outputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of output tokens generated",
+          "validators": []
+        },
+        {
+          "name": "cachedTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of cached input tokens (currently always 0)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Output from checkQuality function",
+      "owner_component": ""
+    },
+    {
+      "name": "EstimateCostArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "inputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of input tokens",
+          "validators": []
+        },
+        {
+          "name": "outputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of output tokens",
+          "validators": []
+        },
+        {
+          "name": "cachedTokens",
+          "type_ref": "number",
+          "required": false,
+          "default": "0",
+          "description": "Number of cached input tokens (90% discount)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input for estimateCallCostMicroUsd function",
+      "owner_component": ""
+    },
+    {
+      "name": "ParsedVerdict",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "verdict",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Either 'APPROVED' or 'REJECTED' (uppercase)",
+          "validators": []
+        },
+        {
+          "name": "reasoning",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Reasoning string, truncated to 160 chars",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal parsed verdict structure from LLM response",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "checkIntent",
+      "description": "Evaluates a visitor's message to determine if it warrants engaging the receptionist. Uses an LLM to classify the message as legitimate inquiry vs probe/attack/spam. Returns 'approved' if LLM says APPROVED, 'soft_rejected' if REJECTED (and not a retry), or 'locked' if REJECTED and isRetryAfterSoftReject is true. Bias: when uncertain, approve.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "SupervisorIntentArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains transport, visitorMessage, and optional isRetryAfterSoftReject flag",
+          "validators": []
+        }
+      ],
+      "output_type": "SupervisorIntentResult",
+      "error_cases": [
+        {
+          "name": "TransportError",
+          "condition": "If args.transport.run() throws an error",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.transport must be a valid AgentTransport instance",
+        "args.visitorMessage must be a string"
+      ],
+      "postconditions": [
+        "Returns verdict 'approved' when LLM responds with APPROVED",
+        "Returns verdict 'soft_rejected' when LLM responds with REJECTED and isRetryAfterSoftReject is false/undefined",
+        "Returns verdict 'locked' when LLM responds with REJECTED and isRetryAfterSoftReject is true",
+        "reasoning field is truncated to 160 characters",
+        "cachedTokens is always 0"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls args.transport.run() with INTENT_SYSTEM_PROMPT and visitor message",
+        "Consumes LLM tokens (input + output)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "args.transport.run()",
+          "description": "Invokes LLM via transport with maxTokens=200"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "checkQuality",
+      "description": "Reviews the conversation history after visitor exhausts default budget (3 messages) and decides whether to extend to 7 messages. Uses an LLM to evaluate if conversation is substantive and worth continuing. Returns 'extend_budget' if LLM says APPROVED, 'end_conversation' if REJECTED. Bias: when uncertain, approve.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "SupervisorQualityArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains transport and conversationContext (formatted as alternating turns)",
+          "validators": []
+        }
+      ],
+      "output_type": "SupervisorQualityResult",
+      "error_cases": [
+        {
+          "name": "TransportError",
+          "condition": "If args.transport.run() throws an error",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.transport must be a valid AgentTransport instance",
+        "args.conversationContext must be a string containing the conversation so far"
+      ],
+      "postconditions": [
+        "Returns verdict 'extend_budget' when LLM responds with APPROVED",
+        "Returns verdict 'end_conversation' when LLM responds with REJECTED",
+        "reasoning field is truncated to 160 characters",
+        "cachedTokens is always 0 (prompt caching mentioned in comments but not implemented)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls args.transport.run() with QUALITY_SYSTEM_PROMPT and conversation context",
+        "Consumes LLM tokens (input + output)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "args.transport.run()",
+          "description": "Invokes LLM via transport with maxTokens=200"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseVerdict",
+      "description": "Parses LLM response text to extract verdict and reasoning. Expects format: first line is 'APPROVED' or 'REJECTED', second line is reasoning. Defaults to 'REJECTED' if first line doesn't start with 'APPROVED'. Truncates reasoning to 160 chars.",
+      "inputs": [
+        {
+          "name": "text",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Raw LLM response text",
+          "validators": []
+        }
+      ],
+      "output_type": "ParsedVerdict",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "verdict is 'APPROVED' if first line (trimmed, uppercased) starts with 'APPROVED', otherwise 'REJECTED'",
+        "reasoning is second line trimmed and truncated to 160 chars, or empty string if no second line",
+        "Always returns a valid ParsedVerdict object"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "estimateCallCostMicroUsd",
+      "description": "Calculates estimated cost in micro-USD (1000 = $0.001) for an LLM call based on Sonnet 4.6 pricing: $3/M input, $15/M output, $0.30/M cached input. Returns rounded integer micro-USD.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "EstimateCostArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains inputTokens, outputTokens, and optional cachedTokens",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [
+        "args.inputTokens >= 0",
+        "args.outputTokens >= 0",
+        "args.cachedTokens >= 0 (defaults to 0 if undefined)"
+      ],
+      "postconditions": [
+        "Returns non-negative integer representing micro-USD",
+        "newInput is max(0, inputTokens - cachedTokens)",
+        "Cost formula: (newInput/1M * $3 + cached/1M * $0.30 + output/1M * $15) * 1M, rounded"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../agents/runtime.js"
+  ],
+  "dependency_contracts": {
+    "../../agents/runtime.js": [
+      "AgentTransport"
+    ]
+  },
+  "invariants": [
+    "INTENT_SYSTEM_PROMPT defines approval/rejection criteria for visitor messages",
+    "QUALITY_SYSTEM_PROMPT defines criteria for extending conversation budget",
+    "INPUT_PRICE_PER_M_USD = 3 (Sonnet 4.6 pricing)",
+    "OUTPUT_PRICE_PER_M_USD = 15 (Sonnet 4.6 pricing)",
+    "CACHED_INPUT_PRICE_PER_M_USD = 0.3 (90% discount)",
+    "Default message budget is 3, extended budget is 7",
+    "LLM response format: first line = verdict token, second line = reasoning (<=160 chars)",
+    "maxTokens = 200 for both checkIntent and checkQuality calls",
+    "Supervisor bias: when uncertain, APPROVE",
+    "cachedTokens always returned as 0 in current implementation despite prompt caching mention in comments"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "This module does not directly read or write to any data tiers. It orchestrates LLM calls via AgentTransport and performs in-memory text parsing and cost calculations.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "transport.run"
+        ],
+        "rationale": "Makes network calls to LLM API via AgentTransport.run() in both checkIntent and checkQuality functions"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

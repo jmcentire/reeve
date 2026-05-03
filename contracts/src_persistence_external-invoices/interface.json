@@ -1,0 +1,1949 @@
+{
+  "component_id": "src_persistence_external-invoices",
+  "name": "External Invoice Persistence",
+  "description": "Manages persistence of external vendor invoices and line items with temporal versioning. Upserts invoices by (tenant_id, external_vendor, external_id), maintains header version history, and reconciles line items additively to track changes over time. Tenant-scoped via RLS; supports re-import idempotency and audit trails.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ExternalInvoiceId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type for external invoice identifiers",
+      "owner_component": ""
+    },
+    {
+      "name": "InvoiceStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "paid",
+        "partial",
+        "unpaid",
+        "void",
+        "unknown"
+      ],
+      "inner_types": [],
+      "description": "Status of an external invoice",
+      "owner_component": ""
+    },
+    {
+      "name": "ExternalInvoice",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "ExternalInvoiceId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "docNumber",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "txnDate",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "dueDate",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "totalCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "balanceCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "InvoiceStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vendorUpdatedAt",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model for an external vendor invoice",
+      "owner_component": ""
+    },
+    {
+      "name": "ExternalInvoiceLine",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoiceId",
+          "type_ref": "ExternalInvoiceId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "lineNumber",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalItemId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalItemName",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "quantity",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "unitPriceCents",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "amountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "serviceDate",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model for an invoice line item",
+      "owner_component": ""
+    },
+    {
+      "name": "InvoiceRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "doc_number",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_customer_id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "txn_date",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "due_date",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "total_cents",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "balance_cents",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "InvoiceStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vendor_updated_at",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row schema for external_invoices table",
+      "owner_component": ""
+    },
+    {
+      "name": "LineRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoice_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "line_number",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_item_id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_item_name",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "quantity",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "unit_price_cents",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "amount_cents",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "service_date",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row schema for external_invoice_lines table",
+      "owner_component": ""
+    },
+    {
+      "name": "UpsertInvoiceArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "docNumber",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "txnDate",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "dueDate",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "totalCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "balanceCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "InvoiceStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vendorUpdatedAt",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "lines",
+          "type_ref": "UpsertInvoiceLineArgs[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for upserting an external invoice",
+      "owner_component": ""
+    },
+    {
+      "name": "UpsertInvoiceLineArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "lineNumber",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalItemId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalItemName",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "quantity",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "unitPriceCents",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "amountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "serviceDate",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for a single invoice line in an upsert",
+      "owner_component": ""
+    },
+    {
+      "name": "UpsertInvoiceResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "invoice",
+          "type_ref": "ExternalInvoice",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "action",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Either 'inserted' or 'updated'",
+          "validators": []
+        },
+        {
+          "name": "lineCount",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of an invoice upsert operation",
+      "owner_component": ""
+    },
+    {
+      "name": "ReconcileLinesArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "client",
+          "type_ref": "PgClient",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoiceId",
+          "type_ref": "ExternalInvoiceId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "incoming",
+          "type_ref": "UpsertInvoiceLineArgs[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal arguments for line reconciliation",
+      "owner_component": ""
+    },
+    {
+      "name": "CurrentLineRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "line_number",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_item_id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_item_name",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "quantity",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "unit_price_cents",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "amount_cents",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "service_date",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Currently valid line row from database",
+      "owner_component": ""
+    },
+    {
+      "name": "ListLinesOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "version",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Either 'current' (default) or 'all'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Options for listing invoice lines",
+      "owner_component": ""
+    },
+    {
+      "name": "ExternalInvoiceHeaderVersion",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoiceId",
+          "type_ref": "ExternalInvoiceId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "docNumber",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "txnDate",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "dueDate",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "totalCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "balanceCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "InvoiceStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vendorUpdatedAt",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "validFrom",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "validUntil",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Historical snapshot of an invoice header",
+      "owner_component": ""
+    },
+    {
+      "name": "HeaderVersionRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoice_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "doc_number",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_customer_id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "txn_date",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "due_date",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "total_cents",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "balance_cents",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "InvoiceStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vendor_updated_at",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "valid_from",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "valid_until",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row for header version table",
+      "owner_component": ""
+    },
+    {
+      "name": "PgClient",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Type alias for pg.PoolClient — database connection from withTenant",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "externalInvoiceId",
+      "description": "Creates a branded ExternalInvoiceId from a string",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "ExternalInvoiceId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns the input string cast to ExternalInvoiceId brand"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowToInvoice",
+      "description": "Converts a database InvoiceRow to domain ExternalInvoice model",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "InvoiceRow",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "ExternalInvoice",
+      "error_cases": [
+        {
+          "name": "ParseError",
+          "condition": "If total_cents or balance_cents cannot be parsed as integers",
+          "error_type": "NaN",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "row.total_cents and row.balance_cents must be parseable integers"
+      ],
+      "postconditions": [
+        "Returns ExternalInvoice with parsed numeric fields"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowToLine",
+      "description": "Converts a database LineRow to domain ExternalInvoiceLine model",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "LineRow",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "ExternalInvoiceLine",
+      "error_cases": [
+        {
+          "name": "ParseError",
+          "condition": "If amount_cents cannot be parsed as integer",
+          "error_type": "NaN",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "row.amount_cents must be parseable integer"
+      ],
+      "postconditions": [
+        "Returns ExternalInvoiceLine with parsed quantity and price fields"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "upsertExternalInvoice",
+      "description": "Upserts an external invoice with temporal versioning. Snapshots header changes to history table, reconciles lines additively with version tracking. Transaction-wrapped for atomicity.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "UpsertInvoiceArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<UpsertInvoiceResult>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "If INSERT...RETURNING returns no row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "upsert external_invoices returned no row"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "If any query fails (connection, constraint violation, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "args.externalVendor and args.externalId identify the invoice uniquely within tenant",
+        "Database connection via withTenant must succeed"
+      ],
+      "postconditions": [
+        "Invoice header is inserted or updated in external_invoices",
+        "If header changed materially, prior state is snapshot to external_invoice_header_versions",
+        "Lines are reconciled: missing lines closed, new/changed lines versioned",
+        "Returns invoice, action (inserted|updated), and current line count",
+        "Transaction committed on success, rolled back on failure"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to external_invoices table (INSERT or UPDATE)",
+        "May write to external_invoice_header_versions table",
+        "Writes to external_invoice_lines table (UPDATE valid_until, INSERT new versions)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_invoices",
+          "description": "Upserts invoice header"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "external_invoice_header_versions",
+          "description": "Snapshots prior header on material change"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "external_invoice_lines",
+          "description": "Reconciles line versions"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "headerMaterialDiff",
+      "description": "Determines if incoming invoice header differs materially from prior state. Excludes customer_id (local interpretation) from comparison.",
+      "inputs": [
+        {
+          "name": "prior",
+          "type_ref": "InvoiceRow & { raw?: unknown }",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "incoming",
+          "type_ref": "UpsertInvoiceArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if any vendor-sourced field changed, false otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getExternalInvoiceByExternalId",
+      "description": "Retrieves a single external invoice by vendor and external ID",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ExternalInvoice | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "If query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid"
+      ],
+      "postconditions": [
+        "Returns ExternalInvoice if found, null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "external_invoices",
+          "description": "SELECT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listInvoiceLines",
+      "description": "Lists invoice lines for a given invoice. Can return only current versions or all historical versions.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoiceId",
+          "type_ref": "ExternalInvoiceId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "ListLinesOptions",
+          "required": true,
+          "default": "{}",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly ExternalInvoiceLine[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "If query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId and invoiceId must be valid"
+      ],
+      "postconditions": [
+        "Returns array of lines ordered by line_number ASC, valid_from ASC",
+        "If options.version is 'current' or omitted, returns only lines with valid_until IS NULL",
+        "If options.version is 'all', returns all line versions"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "external_invoice_lines",
+          "description": "SELECT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "backfillInvoiceCustomerLinks",
+      "description": "Updates customer_id on invoices that arrived before their customer was imported. Used by customer-import to clean up dangling references.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<number>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "If query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId and customerId must be valid"
+      ],
+      "postconditions": [
+        "Returns count of invoices updated with customer_id"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Updates external_invoices.customer_id for matching invoices with NULL customer_id"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_invoices",
+          "description": "Sets customer_id on invoices with matching external_customer_id"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "reconcileLinesAdditively",
+      "description": "Internal function. Reconciles invoice lines additively: closes removed lines, inserts new lines, versions changed lines. Idempotent on identical re-imports.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ReconcileLinesArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<number>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "If any query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.client must be a valid PgClient within a transaction",
+        "args.invoiceId must exist in external_invoices"
+      ],
+      "postconditions": [
+        "Lines no longer in incoming set are closed (valid_until set to now())",
+        "Lines matching existing are left unchanged",
+        "Lines differing from existing: old closed, new inserted",
+        "Returns count of currently-valid lines after reconciliation"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Updates external_invoice_lines (sets valid_until)",
+        "Inserts into external_invoice_lines"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_invoice_lines",
+          "description": "Closes and inserts line versions"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "closeLineRow",
+      "description": "Internal helper. Sets valid_until to now() on a specific line row.",
+      "inputs": [
+        {
+          "name": "client",
+          "type_ref": "PgClient",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "lineRowId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "If UPDATE fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "client must be valid PgClient",
+        "lineRowId must be a valid line ID"
+      ],
+      "postconditions": [
+        "Line row with given ID has valid_until set to now()"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Updates external_invoice_lines"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_invoice_lines",
+          "description": "Sets valid_until"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "insertLineRow",
+      "description": "Internal helper. Inserts a new line version into external_invoice_lines.",
+      "inputs": [
+        {
+          "name": "client",
+          "type_ref": "PgClient",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoiceId",
+          "type_ref": "ExternalInvoiceId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "line",
+          "type_ref": "UpsertInvoiceLineArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "If INSERT fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "client must be valid PgClient",
+        "invoiceId must reference an existing invoice"
+      ],
+      "postconditions": [
+        "New line row inserted with valid_from defaulting to now(), valid_until NULL"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts into external_invoice_lines"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_invoice_lines",
+          "description": "Inserts new line version"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowMatchesIncoming",
+      "description": "Compares a current line row against incoming line args to detect material differences",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "CurrentLineRow",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "incoming",
+          "type_ref": "UpsertInvoiceLineArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if all relevant fields match, false otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseQuantity",
+      "description": "Parses a string quantity to number, returning null if invalid or null input",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "number | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns finite number or null"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseInt2",
+      "description": "Parses a string integer to number, returning null if invalid or null input",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "number | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns finite integer or null"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowToHeaderVersion",
+      "description": "Converts database HeaderVersionRow to domain ExternalInvoiceHeaderVersion",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "HeaderVersionRow",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "ExternalInvoiceHeaderVersion",
+      "error_cases": [
+        {
+          "name": "ParseError",
+          "condition": "If total_cents or balance_cents cannot be parsed",
+          "error_type": "NaN",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "row.total_cents and balance_cents must be parseable integers"
+      ],
+      "postconditions": [
+        "Returns domain model with parsed numeric fields"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listInvoiceHeaderVersions",
+      "description": "Returns audit history of an invoice's header — all closed snapshots in chronological order. Current state lives on external_invoices; this returns superseded versions.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoiceId",
+          "type_ref": "ExternalInvoiceId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly ExternalInvoiceHeaderVersion[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "If query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId and invoiceId must be valid"
+      ],
+      "postconditions": [
+        "Returns array of header versions ordered by valid_from ASC"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "external_invoice_header_versions",
+          "description": "SELECT query"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types.js",
+    "./tenant-context.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "All database access is tenant-scoped via withTenant and RLS",
+    "Invoice headers uniquely identified by (tenant_id, external_vendor, external_id)",
+    "Header versions chain via valid_from/valid_until timestamps",
+    "Line versions are temporal: valid_until NULL indicates current version",
+    "Upsert operations are transactional (BEGIN/COMMIT/ROLLBACK)",
+    "Re-imports of unchanged invoices do not create new line versions (idempotent)",
+    "Numeric amounts stored as cents (integer) in database, parsed on read",
+    "Dates stored as strings or Date objects depending on field"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "external_invoices",
+      "external_invoice_lines",
+      "external_invoice_header_versions"
+    ],
+    "writes": [
+      "external_invoices",
+      "external_invoice_lines",
+      "external_invoice_header_versions"
+    ],
+    "rationale": "Manages external vendor invoice snapshots with temporal versioning for audit trails and change tracking",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "tenant_scoped",
+        "fields": [
+          "id",
+          "tenant_id",
+          "external_vendor",
+          "external_id",
+          "doc_number",
+          "customer_id",
+          "external_customer_id",
+          "txn_date",
+          "due_date",
+          "total_cents",
+          "balance_cents",
+          "status",
+          "vendor_updated_at",
+          "raw"
+        ],
+        "rationale": "Reads invoice headers and lines to support upsert diffing and queries"
+      },
+      {
+        "type": "database_write",
+        "classification": "tenant_scoped",
+        "fields": [
+          "tenant_id",
+          "external_vendor",
+          "external_id",
+          "doc_number",
+          "customer_id",
+          "external_customer_id",
+          "txn_date",
+          "due_date",
+          "total_cents",
+          "balance_cents",
+          "status",
+          "vendor_updated_at",
+          "raw"
+        ],
+        "rationale": "Upserts invoice headers and versions header history on material changes"
+      },
+      {
+        "type": "database_write",
+        "classification": "tenant_scoped",
+        "fields": [
+          "tenant_id",
+          "invoice_id",
+          "line_number",
+          "external_item_id",
+          "external_item_name",
+          "description",
+          "quantity",
+          "unit_price_cents",
+          "amount_cents",
+          "service_date",
+          "valid_until"
+        ],
+        "rationale": "Reconciles line versions: closes old, inserts new"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "external_invoices",
+      "external_invoice_lines",
+      "external_invoice_header_versions"
+    ],
+    "rationale": "Owns persistence and versioning logic for external vendor invoices and line items"
+  }
+}

@@ -1,0 +1,409 @@
+{
+  "component_id": "src_persistence_customer-profile",
+  "name": "Customer Profile Persistence",
+  "description": "Customer profile projection that aggregates per-customer view for operator chat's render_customer_profile tool. Combines identity, emails, phones, message statistics, pending actions, and recent timeline. Tenant-scoped projection living alongside conversation-timeline as a peer query layer.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CustomerProfile",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customer",
+          "type_ref": "Customer",
+          "required": true,
+          "default": "",
+          "description": "Core customer identity and metadata",
+          "validators": []
+        },
+        {
+          "name": "emails",
+          "type_ref": "list<string>",
+          "required": true,
+          "default": "",
+          "description": "All known email addresses for customer, ordered by creation date ascending",
+          "validators": []
+        },
+        {
+          "name": "phones",
+          "type_ref": "list<string>",
+          "required": true,
+          "default": "",
+          "description": "All known phone numbers in E.164 format, ordered by creation date ascending",
+          "validators": []
+        },
+        {
+          "name": "messageCount",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total count of messages associated with this customer",
+          "validators": []
+        },
+        {
+          "name": "firstSeenAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Earliest message timestamp (received_at or created_at) for this customer, null if no messages",
+          "validators": []
+        },
+        {
+          "name": "pendingActionCount",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of actions with disposition='pending' for this customer",
+          "validators": []
+        },
+        {
+          "name": "recentTimeline",
+          "type_ref": "list<TimelineItem>",
+          "required": true,
+          "default": "",
+          "description": "Recent conversation timeline items in descending order",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Aggregated customer profile with identity, contact methods, statistics, and recent activity",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "display_name",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "enum['active','archived','merged']",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "merged_into_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape from customers table query",
+      "owner_component": ""
+    },
+    {
+      "name": "SummaryRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "message_count",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "String representation of count from SQL, parsed to number",
+          "validators": []
+        },
+        {
+          "name": "first_seen_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Minimum timestamp from messages, null if no messages",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape from message summary aggregation query",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "getCustomerProfile",
+      "description": "Retrieves comprehensive customer profile by aggregating data from customers, customer_emails, customer_phones, messages, and actions tables, plus recent conversation timeline. Returns null if customer not found. Tenant-scoped via withTenant to ensure data isolation.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for scoping the query",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier to retrieve profile for",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "object",
+          "required": false,
+          "default": "{}",
+          "description": "Optional configuration object",
+          "validators": []
+        },
+        {
+          "name": "options.timelineLimit",
+          "type_ref": "number | undefined",
+          "required": false,
+          "default": "",
+          "description": "Maximum timeline items to fetch, defaults to 10",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<CustomerProfile | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseConnectionError",
+          "condition": "withTenant fails to acquire database client",
+          "error_type": "Error",
+          "error_data": {
+            "source": "tenant-context.withTenant"
+          }
+        },
+        {
+          "name": "DatabaseQueryError",
+          "condition": "Any of the five SQL queries (customer, emails, phones, summary, pending) fail",
+          "error_type": "Error",
+          "error_data": {
+            "queries": "customers, customer_emails, customer_phones, messages, actions"
+          }
+        },
+        {
+          "name": "TimelineRetrievalError",
+          "condition": "getConversationTimeline throws an error",
+          "error_type": "Error",
+          "error_data": {
+            "source": "conversation-timeline.getConversationTimeline"
+          }
+        },
+        {
+          "name": "ParseError",
+          "condition": "parseInt fails on message_count or pending_count (returns NaN)",
+          "error_type": "Error",
+          "error_data": {
+            "fields": "messageCount, pendingActionCount"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid TenantId",
+        "customerId must be valid CustomerId"
+      ],
+      "postconditions": [
+        "Returns null if customer with given customerId not found in customers table",
+        "Returns CustomerProfile with all fields populated if customer found",
+        "emails list is ordered by created_at ASC from customer_emails table",
+        "phones list is ordered by created_at ASC from customer_phones table",
+        "messageCount is parsed integer from count(*) query on messages table",
+        "firstSeenAt is min(COALESCE(received_at, created_at)) from messages, null if no messages",
+        "pendingActionCount is parsed integer from count(*) where disposition='pending' on actions table",
+        "recentTimeline contains up to (options.timelineLimit ?? 10) items in descending order"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads from customers table via parameterized SELECT query",
+        "Reads from customer_emails table via parameterized SELECT query",
+        "Reads from customer_phones table via parameterized SELECT query",
+        "Reads from messages table via parameterized aggregate query",
+        "Reads from actions table via parameterized aggregate query",
+        "Calls getConversationTimeline(tenantId, customerId, {limit, direction: 'desc'})"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customers table",
+          "description": "SELECT query for customer record by id"
+        },
+        {
+          "kind": "reads_file",
+          "target": "customer_emails table",
+          "description": "SELECT query for all emails by customer_id"
+        },
+        {
+          "kind": "reads_file",
+          "target": "customer_phones table",
+          "description": "SELECT query for all phones by customer_id"
+        },
+        {
+          "kind": "reads_file",
+          "target": "messages table",
+          "description": "Aggregate query for message count and first_seen_at by customer_id"
+        },
+        {
+          "kind": "reads_file",
+          "target": "actions table",
+          "description": "Aggregate query for pending action count by customer_id"
+        },
+        {
+          "kind": "network_call",
+          "target": "getConversationTimeline",
+          "description": "Fetch recent timeline items for customer"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./conversation-timeline",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "CustomerId",
+      "TenantId",
+      "Customer"
+    ],
+    "./conversation-timeline": [
+      "TimelineItem",
+      "getConversationTimeline"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All database queries are scoped by tenantId via withTenant for tenant isolation",
+    "Customer lookup returns null if not found, rather than throwing",
+    "emails and phones are always returned as arrays (empty if none found)",
+    "messageCount and pendingActionCount default to 0 if no rows found",
+    "Default timeline limit is 10 items when options.timelineLimit is undefined",
+    "Timeline direction is always 'desc' (most recent first)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "customers",
+      "customer_emails",
+      "customer_phones",
+      "messages",
+      "actions"
+    ],
+    "writes": [],
+    "rationale": "Reads customer data across five tables (customers, customer_emails, customer_phones, messages, actions) and delegates to conversation-timeline for timeline items. All queries are tenant-scoped via withTenant for multi-tenant isolation.",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "customer_data",
+        "fields": [
+          "id",
+          "tenant_id",
+          "display_name",
+          "notes",
+          "status",
+          "merged_into_id",
+          "created_at",
+          "updated_at"
+        ],
+        "rationale": "SELECT from customers table for base customer record"
+      },
+      {
+        "type": "database_read",
+        "classification": "customer_contact",
+        "fields": [
+          "email"
+        ],
+        "rationale": "SELECT from customer_emails table ordered by created_at"
+      },
+      {
+        "type": "database_read",
+        "classification": "customer_contact",
+        "fields": [
+          "phone_e164"
+        ],
+        "rationale": "SELECT from customer_phones table ordered by created_at"
+      },
+      {
+        "type": "database_read",
+        "classification": "message_statistics",
+        "fields": [
+          "message_count",
+          "first_seen_at"
+        ],
+        "rationale": "Aggregate query on messages table for count and earliest timestamp"
+      },
+      {
+        "type": "database_read",
+        "classification": "action_statistics",
+        "fields": [
+          "pending_count"
+        ],
+        "rationale": "Aggregate query on actions table filtering disposition='pending'"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "customer-profile-projection"
+    ],
+    "rationale": "Owns the aggregated customer profile view combining identity, contact methods, statistics, and timeline for operator interface consumption"
+  }
+}

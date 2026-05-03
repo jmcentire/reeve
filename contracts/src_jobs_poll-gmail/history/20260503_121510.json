@@ -1,0 +1,394 @@
+{
+  "component_id": "src_jobs_poll-gmail",
+  "name": "Gmail Polling Orchestration",
+  "description": "Orchestrates periodic polling of Gmail inboxes across all tenants with Google OAuth credentials. Implements exponential backoff for failing tenants (capped at 30 minutes), queries tenants via privileged cross-tenant database access, and delegates actual email ingestion to the email-ingest job. Designed to run on a 60-second scheduler tick without requiring pg-boss to be imported into the module itself.",
+  "version": 1,
+  "types": [
+    {
+      "name": "PollAllArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetcher",
+          "type_ref": "InboundEmailFetcher",
+          "required": true,
+          "default": "",
+          "description": "The email fetcher implementation used to retrieve inbound emails",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for pollAllTenantsForEmail function",
+      "owner_component": ""
+    },
+    {
+      "name": "PollAllResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantsConsidered",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total number of tenants found with Google OAuth credentials",
+          "validators": []
+        },
+        {
+          "name": "tenantsPolled",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of tenants actually polled (not skipped by backoff)",
+          "validators": []
+        },
+        {
+          "name": "tenantsSkipped",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of tenants skipped due to backoff window",
+          "validators": []
+        },
+        {
+          "name": "totalIngested",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Sum of inserted emails across all successful tenant polls",
+          "validators": []
+        },
+        {
+          "name": "totalDuplicates",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Sum of duplicate emails detected across all successful tenant polls",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "ReadonlyArray<PollError>",
+          "required": true,
+          "default": "",
+          "description": "Collection of errors encountered during the polling cycle",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of a complete polling cycle across all tenants",
+      "owner_component": ""
+    },
+    {
+      "name": "PollError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant that encountered the error",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message string",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Error information for a single tenant polling failure",
+      "owner_component": ""
+    },
+    {
+      "name": "PollingState",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "consecutiveErrors",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of consecutive errors for exponential backoff calculation",
+          "validators": []
+        },
+        {
+          "name": "lastErrorAt",
+          "type_ref": "Date | null",
+          "required": false,
+          "default": "",
+          "description": "Timestamp of the most recent error, used for backoff window calculation",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "External type from tenant-polling-state module representing the state of a tenant's polling history",
+      "owner_component": "src_persistence_tenant-polling-state"
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "External type from domain/types representing a tenant identifier",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "InboundEmailFetcher",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "External interface from adapters/email/inbound-interface representing an email fetcher implementation",
+      "owner_component": "src_adapters_email_inbound-interface"
+    }
+  ],
+  "functions": [
+    {
+      "name": "listTenantsWithVendor",
+      "description": "Returns the set of tenant IDs that have a credential row for the given vendor and credential key. Privileged path that bypasses RLS so a single query covers all tenants. Used by the polling cycle to know which tenants to consider.",
+      "inputs": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The vendor identifier (e.g., 'google')",
+          "validators": []
+        },
+        {
+          "name": "credentialKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The credential key to filter by (e.g., 'oauth_access_token')",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly TenantId[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseQueryError",
+          "condition": "If the database query fails or connection pool is unavailable",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a readonly array of distinct tenant IDs",
+        "Array contains only tenants with matching vendor and credentialKey in signet_vault_stub table"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Executes SQL query against signet_vault_stub table via privileged pool (bypasses RLS)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database connection pool",
+          "description": "Queries signet_vault_stub table using parameterized SELECT statement"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shouldPollNow",
+      "description": "Pure predicate that decides whether to poll a tenant given its current polling state. Returns true for tenants that have never polled, or are healthy (consecutiveErrors === 0), or whose exponential backoff window has elapsed. Backoff is calculated as min(2^consecutiveErrors, 30) minutes.",
+      "inputs": [
+        {
+          "name": "state",
+          "type_ref": "PollingState | null",
+          "required": true,
+          "default": "",
+          "description": "Current polling state for the tenant, or null if never polled",
+          "validators": []
+        },
+        {
+          "name": "now",
+          "type_ref": "Date",
+          "required": false,
+          "default": "new Date()",
+          "description": "Current timestamp for backoff calculation",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if state is null",
+        "Returns true if state.consecutiveErrors === 0",
+        "Returns true if state.lastErrorAt is null/undefined (defensive case)",
+        "Returns true if current time >= lastErrorAt + min(2^consecutiveErrors, 30) minutes",
+        "Returns false otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "pollAllTenantsForEmail",
+      "description": "Runs one polling cycle across all tenants with Gmail credentials. Designed to be invoked by the scheduler every 60 seconds. Safe to invoke concurrently because ingestEmail is idempotent at the database level. For each tenant, checks backoff state, calls ingestEmail if eligible, and aggregates results. Errors are logged and collected but do not halt the cycle.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "PollAllArgs",
+          "required": true,
+          "default": "",
+          "description": "Arguments containing the InboundEmailFetcher implementation",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PollAllResult>",
+      "error_cases": [],
+      "preconditions": [
+        "args.fetcher must be a valid InboundEmailFetcher implementation"
+      ],
+      "postconditions": [
+        "Returns PollAllResult with tenantsConsidered === number of tenants found with Google oauth_access_token credentials",
+        "tenantsPolled + tenantsSkipped <= tenantsConsidered",
+        "totalIngested is the sum of result.inserted across all successful ingestions",
+        "totalDuplicates is the sum of result.duplicates across all successful ingestions",
+        "errors array contains one entry per tenant that threw an exception during ingestEmail"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls listTenantsWithVendor('google', 'oauth_access_token')",
+        "For each tenant: calls getPollingState(tenantId, 'google', 'gmail_inbound')",
+        "For each eligible tenant: calls ingestEmail({ tenantId, fetcher })",
+        "Logs warnings via logger.warn for each tenant failure"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "Reads polling state and triggers email ingestion which writes to database"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs warnings for each tenant that fails during polling cycle"
+        },
+        {
+          "kind": "network_call",
+          "target": "email provider API",
+          "description": "Fetches emails via the provided InboundEmailFetcher"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "src/adapters/email/inbound-interface",
+    "src/domain/types",
+    "src/observability/logger",
+    "src/persistence/auth-pool",
+    "src/persistence/tenant-polling-state",
+    "src/jobs/email-ingest"
+  ],
+  "dependency_contracts": {
+    "src/persistence/auth-pool": [
+      "getAuthPool"
+    ],
+    "src/persistence/tenant-polling-state": [
+      "getPollingState",
+      "PollingState"
+    ],
+    "src/jobs/email-ingest": [
+      "ingestEmail"
+    ],
+    "src/observability/logger": [
+      "logger.warn"
+    ],
+    "src/domain/types": [
+      "TenantId"
+    ],
+    "src/adapters/email/inbound-interface": [
+      "InboundEmailFetcher"
+    ]
+  },
+  "invariants": [
+    "CHANNEL constant is always 'gmail_inbound'",
+    "VENDOR constant is always 'google'",
+    "BACKOFF_CAP_MINUTES is always 30",
+    "Backoff window calculation: min(2^consecutiveErrors, 30) minutes",
+    "pollAllTenantsForEmail always uses vendor='google' and credentialKey='oauth_access_token' for tenant discovery",
+    "Tenant polling failures are logged but do not halt the overall polling cycle",
+    "Concurrent invocations are safe due to idempotent ingestEmail implementation"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "signet_vault_stub table (vendor, credential_key, tenant_id columns)",
+      "tenant polling state via getPollingState"
+    ],
+    "writes": [],
+    "rationale": "Reads tenant credentials from privileged vault table (bypassing RLS) and polling state; writes are delegated to ingestEmail job",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "privileged_cross_tenant",
+        "fields": [
+          "tenant_id",
+          "vendor",
+          "credential_key"
+        ],
+        "rationale": "Bypasses RLS to find all tenants with Google OAuth credentials"
+      },
+      {
+        "type": "database_write",
+        "classification": "delegated_to_ingestEmail",
+        "fields": [],
+        "rationale": "Email ingestion and polling state updates are handled by the ingestEmail job"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "tenantId",
+          "error"
+        ],
+        "rationale": "Logs warnings for tenant-level failures during polling cycle"
+      },
+      {
+        "type": "network_io",
+        "classification": "email_api",
+        "fields": [],
+        "rationale": "Fetches emails via InboundEmailFetcher which makes external API calls"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "gmail_polling",
+      "tenant_credential_discovery"
+    ],
+    "rationale": "Owns the orchestration logic for Gmail polling cycles and is the authoritative source for cross-tenant credential queries in the polling context"
+  }
+}

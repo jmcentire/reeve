@@ -1,0 +1,533 @@
+{
+  "component_id": "src_jobs_qbo-invoice-import",
+  "name": "QBO Invoice Import Job",
+  "description": "Imports QuickBooks Online invoices with line items via adapter, upserts into external_invoices and external_invoice_lines tables, and links to Reeve customers when QBO customers have already been imported. Invoices referencing un-imported QBO customers are stored with customer_id NULL and external_customer_id set for later backfilling.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ImportQBOInvoicesArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the import",
+          "validators": []
+        },
+        {
+          "name": "importer",
+          "type_ref": "QBOImporter",
+          "required": true,
+          "default": "",
+          "description": "QBO adapter instance that fetches invoices",
+          "validators": []
+        },
+        {
+          "name": "pageSize",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Number of invoices to fetch per page",
+          "validators": []
+        },
+        {
+          "name": "pageLimit",
+          "type_ref": "number",
+          "required": false,
+          "default": "50",
+          "description": "Maximum number of pages to fetch",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for the QBO invoice import job",
+      "owner_component": ""
+    },
+    {
+      "name": "ImportQBOInvoicesResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetched",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total invoices retrieved from QBO",
+          "validators": []
+        },
+        {
+          "name": "inserted",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new invoice records created",
+          "validators": []
+        },
+        {
+          "name": "updated",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of existing invoice records updated",
+          "validators": []
+        },
+        {
+          "name": "linesWritten",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total invoice line items written",
+          "validators": []
+        },
+        {
+          "name": "customerLinksFound",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Invoices successfully linked to Reeve customers",
+          "validators": []
+        },
+        {
+          "name": "customerLinksMissing",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Invoices with external_customer_id but no Reeve customer match",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "Array<ErrorDetail>",
+          "required": true,
+          "default": "",
+          "description": "Per-invoice processing errors",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Statistics and errors from invoice import run",
+      "owner_component": ""
+    },
+    {
+      "name": "ErrorDetail",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "QBO invoice external ID",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Error information for a failed invoice",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestOutcome",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "action",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Either 'inserted' or 'updated'",
+          "validators": []
+        },
+        {
+          "name": "lineCount",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of line items written for this invoice",
+          "validators": []
+        },
+        {
+          "name": "customerLinked",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether invoice was linked to a Reeve customer",
+          "validators": []
+        },
+        {
+          "name": "invoiceId",
+          "type_ref": "ExternalInvoiceId",
+          "required": true,
+          "default": "",
+          "description": "ID of the upserted external invoice record",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of ingesting a single invoice",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier from domain types",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Reeve customer identifier from domain types",
+      "owner_component": ""
+    },
+    {
+      "name": "ExternalInvoiceId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "External invoice identifier from persistence layer",
+      "owner_component": ""
+    },
+    {
+      "name": "QBOImporter",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "QuickBooks Online adapter interface",
+      "owner_component": "adapters_imports_qbo-interface"
+    },
+    {
+      "name": "QBOInvoice",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "QuickBooks Online invoice data structure",
+      "owner_component": "adapters_imports_qbo-interface"
+    }
+  ],
+  "functions": [
+    {
+      "name": "importQBOInvoices",
+      "description": "Main entry point for QBO invoice import job. Fetches invoices page-by-page from QBO adapter, ingests each into external_invoices table with line items, links to customers when possible, and accumulates statistics. Errors on individual invoices are logged and collected but do not halt processing.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ImportQBOInvoicesArgs",
+          "required": true,
+          "default": "",
+          "description": "Tenant, importer instance, and pagination config",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ImportQBOInvoicesResult>",
+      "error_cases": [
+        {
+          "name": "FetchFailure",
+          "condition": "importer.fetchInvoices throws exception",
+          "error_type": "Exception",
+          "error_data": {
+            "propagated": "true"
+          }
+        },
+        {
+          "name": "PerInvoiceError",
+          "condition": "ingestOne throws exception for a single invoice",
+          "error_type": "Handled",
+          "error_data": {
+            "captured_in": "errors array",
+            "logged": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "args.importer must implement fetchInvoices method"
+      ],
+      "postconditions": [
+        "Returns statistics covering all fetched pages up to pageLimit",
+        "All successfully ingested invoices are upserted in external_invoices",
+        "All successfully ingested invoices are recorded in imported_records",
+        "Errors array contains details for any failed invoice ingestions",
+        "Customer links are resolved for invoices where QBO customer was previously imported"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls importer.fetchInvoices for each page",
+        "Writes to external_invoices table via upsertExternalInvoice",
+        "Writes to external_invoice_lines table via upsertExternalInvoice",
+        "Writes to imported_records table via recordImport",
+        "Logs warnings for per-invoice failures"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "QBOImporter.fetchInvoices",
+          "description": "Paginated fetch of invoices from QuickBooks Online"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "external_invoices, external_invoice_lines",
+          "description": "Upserts invoice and line records"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "imported_records",
+          "description": "Records import mapping for each invoice"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Logs per-invoice ingestion failures"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(pageLimit * pageSize)"
+      }
+    },
+    {
+      "name": "ingestOne",
+      "description": "Ingests a single QBO invoice: resolves Reeve customer ID if QBO customer was previously imported, upserts invoice with line items into external_invoices and external_invoice_lines, and records the import mapping. Returns action taken and linking outcome.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "invoice",
+          "type_ref": "QBOInvoice",
+          "required": true,
+          "default": "",
+          "description": "Invoice data from QBO adapter",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestOutcome>",
+      "error_cases": [
+        {
+          "name": "UpsertFailure",
+          "condition": "upsertExternalInvoice throws exception",
+          "error_type": "Exception",
+          "error_data": {
+            "propagated": "true"
+          }
+        },
+        {
+          "name": "RecordImportFailure",
+          "condition": "recordImport throws exception",
+          "error_type": "Exception",
+          "error_data": {
+            "propagated": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "invoice.externalId is set",
+        "invoice.lines is an array"
+      ],
+      "postconditions": [
+        "Invoice is upserted in external_invoices with externalVendor='qbo'",
+        "Line items are upserted in external_invoice_lines",
+        "Import record is created in imported_records with source='qbo', externalType='invoice', internalType='booking'",
+        "customerId is set if QBO customer mapping exists, else NULL",
+        "Returns action='inserted' or 'updated' matching upsert result"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Calls findReeveCustomerForQBOId to resolve customer mapping",
+        "Calls upsertExternalInvoice to write invoice and lines",
+        "Calls recordImport to log import mapping"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_invoices, external_invoice_lines",
+          "description": "Upserts invoice record and associated line items"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "imported_records",
+          "description": "Records import mapping (ON CONFLICT DO NOTHING)"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findReeveCustomerForQBOId",
+      "description": "Looks up Reeve customer ID for a given QBO external customer ID by querying imported_records for source='qbo', externalType='customer'. Returns null if no mapping exists.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "QBO customer external ID",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<CustomerId | null>",
+      "error_cases": [
+        {
+          "name": "QueryFailure",
+          "condition": "findImportedRecord throws exception",
+          "error_type": "Exception",
+          "error_data": {
+            "propagated": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "externalCustomerId is non-empty string"
+      ],
+      "postconditions": [
+        "Returns CustomerId if mapping exists in imported_records",
+        "Returns null if no mapping found"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Queries imported_records via findImportedRecord"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "imported_records",
+          "description": "Reads imported customer mapping"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/imports/qbo-interface",
+    "../domain/types",
+    "../observability/logger",
+    "../persistence/external-invoices",
+    "../persistence/imported-records"
+  ],
+  "dependency_contracts": {
+    "../adapters/imports/qbo-interface": [
+      "QBOImporter.fetchInvoices",
+      "QBOInvoice"
+    ],
+    "../domain/types": [
+      "CustomerId",
+      "TenantId"
+    ],
+    "../observability/logger": [
+      "logger.warn"
+    ],
+    "../persistence/external-invoices": [
+      "upsertExternalInvoice",
+      "ExternalInvoiceId"
+    ],
+    "../persistence/imported-records": [
+      "findImportedRecord",
+      "recordImport"
+    ]
+  },
+  "invariants": [
+    "DEFAULT_PAGE_LIMIT = 50",
+    "externalVendor is always 'qbo' for all invoices",
+    "internalType is always 'booking' in recordImport calls",
+    "Invoices with unresolved customers have customer_id NULL and external_customer_id set",
+    "recordImport uses ON CONFLICT DO NOTHING to preserve first import timestamp",
+    "Per-invoice errors do not stop processing of remaining invoices"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "imported_records"
+    ],
+    "writes": [
+      "external_invoices",
+      "external_invoice_lines",
+      "imported_records"
+    ],
+    "rationale": "Reads customer import mappings to link invoices; writes invoice data and import audit trail",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "transactional",
+        "fields": [
+          "external_invoices.customer_id",
+          "external_invoices.external_customer_id",
+          "external_invoice_lines.*"
+        ],
+        "rationale": "Upserts invoice records with customer linkage and associated line items"
+      },
+      {
+        "type": "database_write",
+        "classification": "audit",
+        "fields": [
+          "imported_records.source",
+          "imported_records.external_type",
+          "imported_records.external_id",
+          "imported_records.internal_type",
+          "imported_records.internal_id"
+        ],
+        "rationale": "Records import mapping for generic ledger with ON CONFLICT DO NOTHING"
+      },
+      {
+        "type": "external_api_call",
+        "classification": "integration",
+        "fields": [],
+        "rationale": "Calls QBOImporter.fetchInvoices to retrieve invoice data from QuickBooks Online"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "qbo-invoice-import",
+      "external-invoice-persistence"
+    ],
+    "rationale": "Owns the QBO invoice import workflow and coordinates persistence of external invoice data with customer linkage"
+  }
+}

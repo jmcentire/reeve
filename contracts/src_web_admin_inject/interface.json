@@ -1,0 +1,522 @@
+{
+  "component_id": "src_web_admin_inject",
+  "name": "Admin Alert Injection Harness",
+  "description": "Alert-injection harness for pre-launch operators to deliberately trip P1 conditions and verify pager wiring (BetterStack + PagerDuty/Pushover). Routes only register when ADMIN_INJECT_TOKEN is set AND NODE_ENV !== 'production'. Each inject flips an in-memory flag with auto-expiry; other parts of the app (e.g., /health/ready) consult isInjectedFailure(kind) to behave as if a dependency is failing. Includes cumulative cap: same kind cannot be active for more than MAX_CUMULATIVE_SECONDS (1800s) in any rolling 24-hour window. Process restart clears all flags.",
+  "version": 1,
+  "types": [
+    {
+      "name": "InjectKind",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "health.db_unreachable"
+      ],
+      "inner_types": [],
+      "description": "Type of failure that can be injected",
+      "owner_component": ""
+    },
+    {
+      "name": "InjectState",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "expiresAt",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Epoch milliseconds when inject expires",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "State of an active inject with expiry time",
+      "owner_component": ""
+    },
+    {
+      "name": "CumulativeWindow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "totalSeconds",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total seconds accumulated in current window",
+          "validators": []
+        },
+        {
+          "name": "windowStart",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Epoch milliseconds when window started",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Per-kind running total of active inject seconds in the last 24h",
+      "owner_component": ""
+    },
+    {
+      "name": "ActiveInject",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "InjectKind",
+          "required": true,
+          "default": "",
+          "description": "Type of injected failure",
+          "validators": []
+        },
+        {
+          "name": "remainingSeconds",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Seconds until inject expires",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Active inject with remaining time",
+      "owner_component": ""
+    },
+    {
+      "name": "AdminInjectRoutesArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Bearer token for authentication",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for admin inject routes",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "isInjectedFailure",
+      "description": "Checks if a failure is currently injected for the given kind. Lazily deletes expired entries.",
+      "inputs": [
+        {
+          "name": "kind",
+          "type_ref": "InjectKind",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if inject is active and not expired",
+        "Returns false if no inject exists or it has expired",
+        "Deletes expired state entries as side effect"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "mutates_state"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "state Map",
+          "description": "Deletes expired inject entries"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listActiveInjects",
+      "description": "Returns list of currently active injects with remaining seconds. Lazily deletes expired entries.",
+      "inputs": [],
+      "output_type": "readonly ActiveInject[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of ActiveInject objects with non-expired entries",
+        "Expired entries are removed from state",
+        "remainingSeconds is calculated as Math.ceil((expiresAt - now) / 1000)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "mutates_state"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "state Map",
+          "description": "Deletes expired inject entries during iteration"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "isInjectKind",
+      "description": "Type guard to check if a string is a valid InjectKind",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "string | undefined",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if value is defined and in VALID_KINDS array",
+        "Returns false otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "constantTimeStringEq",
+      "description": "Constant-time string comparison using crypto.timingSafeEqual to prevent timing attacks. Encodes strings to UTF-8 buffers before comparing byte lengths and content.",
+      "inputs": [
+        {
+          "name": "a",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "b",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns false if byte lengths differ",
+        "Returns result of timingSafeEqual if lengths match",
+        "Timing is constant for strings of equal byte length"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "wouldExceedCumulativeCap",
+      "description": "Checks if adding seconds to a kind would exceed MAX_CUMULATIVE_SECONDS (1800) in the rolling 24-hour window. Resets window if it has rolled over.",
+      "inputs": [
+        {
+          "name": "kind",
+          "type_ref": "InjectKind",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "seconds",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if totalSeconds + seconds > MAX_CUMULATIVE_SECONDS",
+        "Returns false otherwise",
+        "Resets window to {totalSeconds: 0, windowStart: now} if no entry exists or window expired"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "mutates_state"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "cumulative Map",
+          "description": "Creates or resets CumulativeWindow entries"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordCumulative",
+      "description": "Adds seconds to the cumulative total for a kind. Does nothing if no entry exists.",
+      "inputs": [
+        {
+          "name": "kind",
+          "type_ref": "InjectKind",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "seconds",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If entry exists, totalSeconds is incremented by seconds",
+        "If entry does not exist, no state change occurs"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "mutates_state"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "cumulative Map",
+          "description": "Increments totalSeconds for existing entries"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "adminInjectRoutes",
+      "description": "Creates Hono app with admin inject routes: GET /admin/inject/status, POST /admin/inject/:kind, DELETE /admin/inject/:kind. All routes protected by Bearer token authentication with constant-time comparison.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AdminInjectRoutesArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Hono",
+      "error_cases": [
+        {
+          "name": "token_too_short",
+          "condition": "args.token.length < MIN_TOKEN_LENGTH",
+          "error_type": "Error",
+          "error_data": {
+            "message": "admin inject token must be at least 16 characters"
+          }
+        },
+        {
+          "name": "unauthorized",
+          "condition": "Authorization header missing or does not match Bearer token",
+          "error_type": "HTTP 401",
+          "error_data": {
+            "response": "{\"error\": \"unauthorized\"}"
+          }
+        },
+        {
+          "name": "unknown_inject_kind",
+          "condition": "kind parameter not in VALID_KINDS",
+          "error_type": "HTTP 400",
+          "error_data": {
+            "response": "{\"error\": \"unknown inject kind\", \"kind\": \"...\", \"valid\": [...]}"
+          }
+        },
+        {
+          "name": "duration_out_of_range",
+          "condition": "requested duration <= 0 or > MAX_DURATION_SECONDS (600)",
+          "error_type": "HTTP 400",
+          "error_data": {
+            "response": "{\"error\": \"duration out of range\", \"min\": 1, \"max\": 600}"
+          }
+        },
+        {
+          "name": "cumulative_cap_exceeded",
+          "condition": "Adding requested seconds would exceed MAX_CUMULATIVE_SECONDS in 24h window",
+          "error_type": "HTTP 429",
+          "error_data": {
+            "response": "{\"error\": \"cumulative cap exceeded\", \"maxSecondsPerDay\": 1800}"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.token.length >= MIN_TOKEN_LENGTH (16)"
+      ],
+      "postconditions": [
+        "Returns configured Hono app with three routes",
+        "All routes under /admin/inject/* require Bearer token authentication",
+        "POST sets inject state with expiry and logs at WARN level",
+        "DELETE clears inject state and logs if state existed",
+        "GET returns list of active injects"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "mutates_state",
+        "logging"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "state and cumulative Maps",
+          "description": "POST creates inject state, DELETE removes it"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs at WARN level for inject set/clear/cap-exceeded"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readBody",
+      "description": "Parses JSON body from Hono context. Returns empty object if body is empty or parse fails.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Record<string, unknown>>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns parsed JSON object if body is valid JSON",
+        "Returns {} if body is empty or JSON.parse throws"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readNumber",
+      "description": "Extracts a finite number from unknown value. Handles number and string types. Returns null for non-numeric or non-finite values.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "number | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns value if typeof value === 'number' and Number.isFinite(value)",
+        "Returns Number(value) if typeof value === 'string' and result is finite",
+        "Returns null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:crypto",
+    "hono"
+  ],
+  "dependency_contracts": {
+    "node:crypto": [
+      "timingSafeEqual"
+    ],
+    "hono": [
+      "Hono",
+      "Context"
+    ],
+    "../../observability/logger.js": [
+      "logger"
+    ]
+  },
+  "invariants": [
+    "VALID_KINDS contains exactly ['health.db_unreachable']",
+    "MAX_DURATION_SECONDS = 600 (10 minutes max inject duration)",
+    "MAX_CUMULATIVE_SECONDS = 1800 (30 minutes total per 24h window)",
+    "CUMULATIVE_WINDOW_MS = 86400000 (24 hours in milliseconds)",
+    "DEFAULT_DURATION_SECONDS = 180 (3 minutes)",
+    "MIN_TOKEN_LENGTH = 16 (minimum bearer token length)",
+    "state Map contains InjectKind -> InjectState mappings for active injects",
+    "cumulative Map contains InjectKind -> CumulativeWindow for tracking rolling window usage",
+    "Process restart clears all in-memory state (state and cumulative Maps)",
+    "All inject operations log at WARN level for audit trail",
+    "Routes only available when ADMIN_INJECT_TOKEN set AND NODE_ENV !== 'production'"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "In-memory state management for alert injection rehearsal. No database or persistent storage.",
+    "side_effects": [
+      {
+        "type": "state_mutation",
+        "classification": "in-memory",
+        "fields": [
+          "state",
+          "cumulative"
+        ],
+        "rationale": "Maintains in-memory Maps for inject state and cumulative usage tracking"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "logger.warn"
+        ],
+        "rationale": "Audit trail for inject set/clear/cap-exceeded events at WARN level"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "admin_inject_rehearsal",
+      "health_check_simulation"
+    ],
+    "rationale": "Owns the alert injection mechanism for pager wiring verification and synthetic health check failures"
+  }
+}

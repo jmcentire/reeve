@@ -1,0 +1,105 @@
+{
+  "component_id": "src_hypervisor_phase",
+  "name": "Hypervisor Phase Management",
+  "description": "Per-tenant per-action-class phase state management. v0 hardcodes Phase 1 across the board (every action queues for review, no exceptions). The module signature is designed to remain stable when v0.5 introduces apprentice mode and per-action-class phase advancement.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier type imported from domain/types",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "Phase",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Phase number type imported from hypervisor/decision. In v0 this is the number 1.",
+      "owner_component": "src_hypervisor_decision"
+    }
+  ],
+  "functions": [
+    {
+      "name": "getCurrentPhase",
+      "description": "Returns the current phase for a given tenant and action type. In v0 implementation, always returns Phase 1 regardless of input parameters.",
+      "inputs": [
+        {
+          "name": "_tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant identifier (unused in v0 implementation)",
+          "validators": []
+        },
+        {
+          "name": "_actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The action class/type (unused in v0 implementation)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Phase>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Phase 1 (hardcoded constant)",
+        "Return value is always 1 in v0 implementation"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 1,
+        "max_memory_mb": 1,
+        "complexity": "O(1)"
+      }
+    }
+  ],
+  "dependencies": [
+    "../domain/types.js",
+    "./decision.js"
+  ],
+  "dependency_contracts": {
+    "src_domain_types": [
+      "TenantId"
+    ],
+    "src_hypervisor_decision": [
+      "Phase"
+    ]
+  },
+  "invariants": [
+    "In v0 implementation, getCurrentPhase always returns 1",
+    "Function signature is stable across v0 → v0.5 migration",
+    "Input parameters are ignored in v0 (indicated by underscore prefix)"
+  ],
+  "requires": [],
+  "processing_register": "Pure function in v0; returns constant value. No state mutation, no I/O, no external calls. Future versions will introduce state reads for phase advancement tracking.",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "v0 implementation has no data access; v0.5+ will read phase state per tenant/action",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "phase_state"
+    ],
+    "rationale": "Module owns the determination of phase state for tenant-action pairs, even though v0 implementation is trivial"
+  }
+}

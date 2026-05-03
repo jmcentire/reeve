@@ -1,0 +1,449 @@
+{
+  "component_id": "src_persistence_tenant-policies",
+  "name": "Tenant Policies Persistence",
+  "description": "Manages per-tenant conversational configuration policies. Stores operator-approved policies that the hypervisor consults on every agent action. Uses row-level security (RLS) with (tenant_id, key) as primary key and upsert semantics.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TenantPolicy",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant this policy belongs to",
+          "validators": []
+        },
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique policy key within the tenant",
+          "validators": []
+        },
+        {
+          "name": "value",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Policy configuration data as JSON object",
+          "validators": []
+        },
+        {
+          "name": "setByActionId",
+          "type_ref": "ActionId | null",
+          "required": true,
+          "default": "",
+          "description": "ID of the action that set this policy, if any",
+          "validators": []
+        },
+        {
+          "name": "setAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when policy was last set",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional notes about this policy",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model representing a tenant's policy configuration entry with audit trail",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "value",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "set_by_action_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "set_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation from tenant_policies table (snake_case fields)",
+      "owner_component": ""
+    },
+    {
+      "name": "ApplyPolicyArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Policy key to set",
+          "validators": []
+        },
+        {
+          "name": "value",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Policy configuration data",
+          "validators": []
+        },
+        {
+          "name": "setByActionId",
+          "type_ref": "ActionId | null",
+          "required": false,
+          "default": "",
+          "description": "Optional action ID that triggered this policy change",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Optional notes about this policy change",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for upserting a tenant policy",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToPolicy",
+      "description": "Converts a database row (snake_case) to a TenantPolicy domain object (camelCase). Maps field names and casts tenant_id and set_by_action_id to branded types.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "Database row from tenant_policies table",
+          "validators": []
+        }
+      ],
+      "output_type": "TenantPolicy",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns TenantPolicy with tenantId cast from row.tenant_id",
+        "setByActionId is null if row.set_by_action_id is falsy, otherwise cast to ActionId",
+        "All other fields mapped directly from row"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "applyTenantPolicy",
+      "description": "Upserts a tenant policy. If key exists, replaces value and updates audit trail (set_by_action_id, set_at). Uses database ON CONFLICT to ensure atomicity. Always sets set_at to now().",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "ApplyPolicyArgs",
+          "required": true,
+          "default": "",
+          "description": "Policy key, value, and optional metadata",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantPolicy>",
+      "error_cases": [
+        {
+          "name": "no_row_returned",
+          "condition": "Database INSERT...RETURNING returns no rows",
+          "error_type": "Error",
+          "error_data": {
+            "message": "applyTenantPolicy returned no row"
+          }
+        },
+        {
+          "name": "database_error",
+          "condition": "Database query fails (connection, constraint violation, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "args.key must be non-empty string",
+        "args.value must be a valid JSON object"
+      ],
+      "postconditions": [
+        "Policy with (tenantId, args.key) exists in database",
+        "Returned TenantPolicy.value equals args.value",
+        "Returned TenantPolicy.setAt is the database timestamp at insertion/update",
+        "Returned TenantPolicy.setByActionId equals args.setByActionId ?? null",
+        "Returned TenantPolicy.notes equals args.notes ?? null"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts or updates row in tenant_policies table",
+        "Updates set_at timestamp to current database time"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_policies table",
+          "description": "Upserts policy with ON CONFLICT (tenant_id, key) DO UPDATE"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listTenantPolicies",
+      "description": "Returns all policies for a tenant, ordered by key ascending. Uses tenant-scoped context via RLS.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly TenantPolicy[]>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database query fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid"
+      ],
+      "postconditions": [
+        "Returns array of all TenantPolicy records for tenantId",
+        "Results ordered by key ASC",
+        "Returns empty array if tenant has no policies"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant_policies table",
+          "description": "Queries all policies for tenant"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getTenantPolicy",
+      "description": "Retrieves a single policy by tenant and key. Returns null if not found. Uses tenant-scoped context via RLS.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Policy key to retrieve",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantPolicy | null>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database query fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "key must be non-empty string"
+      ],
+      "postconditions": [
+        "Returns TenantPolicy if (tenantId, key) exists",
+        "Returns null if policy not found",
+        "Returned policy.key equals input key",
+        "Returned policy.tenantId equals input tenantId"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant_policies table",
+          "description": "Queries single policy by key"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./actions",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId"
+    ],
+    "./actions": [
+      "ActionId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "Primary key is (tenant_id, key) - enforced by database",
+    "All queries are tenant-scoped via RLS through withTenant",
+    "set_at is always set to database now() on upsert",
+    "Optional fields (setByActionId, notes) default to null",
+    "Row-level security isolates tenant data"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenant_policies table"
+    ],
+    "writes": [
+      "tenant_policies table"
+    ],
+    "rationale": "Persistence layer for tenant policy configuration; reads and writes to tenant_policies table with RLS enforcement",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "tenant-scoped",
+        "fields": [
+          "tenant_id",
+          "key",
+          "value",
+          "set_by_action_id",
+          "set_at",
+          "notes"
+        ],
+        "rationale": "Queries tenant policies via RLS-protected SELECT"
+      },
+      {
+        "type": "database_write",
+        "classification": "tenant-scoped",
+        "fields": [
+          "tenant_id",
+          "key",
+          "value",
+          "set_by_action_id",
+          "set_at",
+          "notes"
+        ],
+        "rationale": "Upserts tenant policies with ON CONFLICT handling"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "tenant_policies"
+    ],
+    "rationale": "Authoritative source for tenant policy configuration; owns CRUD operations on tenant_policies table"
+  }
+}

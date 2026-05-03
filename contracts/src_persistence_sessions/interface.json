@@ -1,0 +1,568 @@
+{
+  "component_id": "src_persistence_sessions",
+  "name": "Operator Session Persistence",
+  "description": "Manages operator authentication sessions with token-based validation, automatic expiry (90-day absolute, 30-day inactivity), and revocation. Sessions are created and validated via the privileged auth pool to ensure operator+tenant identity is confirmed before tenant context is established. Provides CRUD operations for operator_sessions table including last_seen_at tracking and multi-session revocation.",
+  "version": 1,
+  "types": [
+    {
+      "name": "SessionId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type for session identifiers",
+      "owner_component": ""
+    },
+    {
+      "name": "OperatorSession",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "SessionId",
+          "required": true,
+          "default": "",
+          "description": "Unique session identifier",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Authenticated operator ID",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant scope for this session",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Session creation timestamp",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Absolute expiry timestamp (90 days default)",
+          "validators": []
+        },
+        {
+          "name": "lastSeenAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Last activity timestamp for inactivity expiry",
+          "validators": []
+        },
+        {
+          "name": "revokedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Revocation timestamp if session was explicitly revoked",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain representation of an authenticated operator session with identity, timestamps, and revocation status",
+      "owner_component": ""
+    },
+    {
+      "name": "SessionRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "operator_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "expires_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "last_seen_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "revoked_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation with snake_case column names",
+      "owner_component": ""
+    },
+    {
+      "name": "CreateSessionArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Confirmed operator identity",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Confirmed tenant scope",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Client IP address for audit trail",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Client user agent for audit trail",
+          "validators": []
+        },
+        {
+          "name": "absoluteTtlMs",
+          "type_ref": "number",
+          "required": false,
+          "default": "7776000000",
+          "description": "Override default 90-day absolute TTL (milliseconds)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for creating a new operator session with optional metadata and TTL override",
+      "owner_component": ""
+    },
+    {
+      "name": "CreatedSession",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plaintext token to set as cookie value once",
+          "validators": []
+        },
+        {
+          "name": "sessionId",
+          "type_ref": "SessionId",
+          "required": true,
+          "default": "",
+          "description": "Database session ID",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Absolute expiry timestamp",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of session creation containing plaintext token (returned once only) and metadata",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "sessionId",
+      "description": "Type constructor that casts a string to a branded SessionId type",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "SessionId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns input string cast to SessionId branded type"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowToSession",
+      "description": "Transforms a database SessionRow (snake_case) into domain OperatorSession (camelCase) by applying type constructors and copying timestamps",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "SessionRow",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "OperatorSession",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns OperatorSession with id, operatorId, and tenantId as branded types",
+        "All Date fields (createdAt, expiresAt, lastSeenAt, revokedAt) are copied from row"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "createSession",
+      "description": "Creates a new operator session by generating a random token, hashing it, inserting into operator_sessions table via auth pool, and returning plaintext token with session metadata. Uses 90-day default absolute TTL unless overridden.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "CreateSessionArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<CreatedSession>",
+      "error_cases": [
+        {
+          "name": "no_row_returned",
+          "condition": "INSERT returns no row (result.rows[0]?.id is falsy)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert session returned no row"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.operatorId must be a valid confirmed operator ID",
+        "args.tenantId must be a valid confirmed tenant ID"
+      ],
+      "postconditions": [
+        "Inserts one row into operator_sessions table with hashed token",
+        "Returns plaintext token (only time it is visible)",
+        "expiresAt is set to now + absoluteTtlMs (default 90 days)",
+        "ipAddress and userAgent are stored as audit metadata"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Dynamically imports '../web/auth/tokens.js' to get generateToken function",
+        "Inserts row into operator_sessions table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "operator_sessions table",
+          "description": "Inserts new session row"
+        },
+        {
+          "kind": "network_call",
+          "target": "database via auth pool",
+          "description": "SQL INSERT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "validateSession",
+      "description": "Validates a plaintext session token by hashing it, querying operator_sessions for matching non-revoked, non-expired (absolute and inactivity) session, updating last_seen_at to now, and returning the session. Returns null if invalid, expired, or revoked.",
+      "inputs": [
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<OperatorSession | null>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If valid session found: last_seen_at is updated to now in database",
+        "If valid session found: returns OperatorSession with updated last_seen_at",
+        "Returns null if token_hash not found, revoked_at is set, expires_at <= now, or last_seen_at older than 30 days"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Updates last_seen_at column in operator_sessions table for matched session"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "operator_sessions.last_seen_at",
+          "description": "Updates activity timestamp on successful validation"
+        },
+        {
+          "kind": "network_call",
+          "target": "database via auth pool",
+          "description": "SQL UPDATE with WHERE clause on token_hash, revoked_at, expires_at, last_seen_at"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "revokeSession",
+      "description": "Revokes a single session by setting revoked_at to now and storing optional reason. Only updates if session is not already revoked (revoked_at IS NULL).",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "SessionId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional revocation reason for audit trail",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If session with id exists and revoked_at IS NULL: revoked_at set to now, revoked_reason set to reason or null",
+        "If session already revoked or id not found: no rows updated"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Updates revoked_at and revoked_reason columns in operator_sessions table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "operator_sessions.revoked_at, operator_sessions.revoked_reason",
+          "description": "Marks session as revoked with timestamp and optional reason"
+        },
+        {
+          "kind": "network_call",
+          "target": "database via auth pool",
+          "description": "SQL UPDATE WHERE id = $1 AND revoked_at IS NULL"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "revokeAllForOperator",
+      "description": "Revokes all non-revoked sessions for a given operator by setting revoked_at to now and storing optional reason. Used for operator logout-all or account suspension scenarios.",
+      "inputs": [
+        {
+          "name": "operatorIdValue",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional revocation reason for audit trail",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "All sessions matching operator_id with revoked_at IS NULL are updated with revoked_at = now, revoked_reason = reason or null",
+        "If no matching sessions found: no rows updated"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Updates revoked_at and revoked_reason columns in operator_sessions table for all matching sessions"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "operator_sessions.revoked_at, operator_sessions.revoked_reason",
+          "description": "Bulk revokes all operator sessions with timestamp and optional reason"
+        },
+        {
+          "kind": "network_call",
+          "target": "database via auth pool",
+          "description": "SQL UPDATE WHERE operator_id = $1 AND revoked_at IS NULL"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "../web/auth/tokens",
+    "./auth-pool"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "OperatorId",
+      "TenantId",
+      "operatorId",
+      "tenantId"
+    ],
+    "../web/auth/tokens": [
+      "hashToken",
+      "generateToken"
+    ],
+    "./auth-pool": [
+      "getAuthPool"
+    ]
+  },
+  "invariants": [
+    "DEFAULT_ABSOLUTE_TTL_MS = 90 * 24 * 60 * 60 * 1000 (7776000000 ms = 90 days)",
+    "INACTIVITY_TTL_MS = 30 * 24 * 60 * 60 * 1000 (2592000000 ms = 30 days)",
+    "Token plaintext is only returned once from createSession; database stores only token_hash",
+    "Session validation enforces both absolute expiry (expires_at) and inactivity expiry (last_seen_at within 30 days)",
+    "All database operations use privileged auth pool (getAuthPool()) to bypass RLS since session validation happens before tenant context is established",
+    "revoked_at IS NULL is required for session to be valid; revoke operations are idempotent (WHERE revoked_at IS NULL)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "operator_sessions"
+    ],
+    "writes": [
+      "operator_sessions"
+    ],
+    "rationale": "Manages full lifecycle of operator_sessions table: creates sessions with INSERT, validates/updates with UPDATE (last_seen_at), and revokes with UPDATE (revoked_at, revoked_reason). All operations use privileged auth pool.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "session_creation",
+        "fields": [
+          "operator_id",
+          "tenant_id",
+          "token_hash",
+          "expires_at",
+          "created_ip",
+          "user_agent"
+        ],
+        "rationale": "Creates new session rows with confirmed operator/tenant identity and audit metadata"
+      },
+      {
+        "type": "database_write",
+        "classification": "session_activity_tracking",
+        "fields": [
+          "last_seen_at"
+        ],
+        "rationale": "Updates activity timestamp on each validation to enforce 30-day inactivity expiry"
+      },
+      {
+        "type": "database_write",
+        "classification": "session_revocation",
+        "fields": [
+          "revoked_at",
+          "revoked_reason"
+        ],
+        "rationale": "Marks sessions as revoked either individually or in bulk for an operator"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "operator_sessions"
+    ],
+    "rationale": "Owns the operator_sessions persistence layer including session creation, validation with last_seen_at tracking, and revocation (single or bulk). Uses privileged auth pool to ensure identity confirmation at session creation time, mirroring magic-link redemption flow."
+  }
+}

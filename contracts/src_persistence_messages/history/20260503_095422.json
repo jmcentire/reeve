@@ -1,0 +1,1138 @@
+{
+  "component_id": "src_persistence_messages",
+  "name": "Message Persistence",
+  "description": "Persistence layer for messages across multiple channels (email, SMS, voice). Provides idempotent ingest of inbound messages with deduplication on (tenant, vendor, external_id). Tracks message linkage to actions and retrieves messages awaiting draft generation across tenants.",
+  "version": 1,
+  "types": [
+    {
+      "name": "MessageId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type representing a unique message identifier",
+      "owner_component": ""
+    },
+    {
+      "name": "Message",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "MessageId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "direction",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Either 'inbound' or 'outbound'",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One of: sms, voice, email, web, system",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "bodyHtml",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "inReplyToExternalId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "receivedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A complete message record with channel, direction, and metadata",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversation_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "direction",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "body_html",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_vendor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "in_reply_to_external_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "received_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row shape with snake_case column names",
+      "owner_component": ""
+    },
+    {
+      "name": "InsertInboundEmailArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "bodyText",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "bodyHtml",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "inReplyToExternalId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "receivedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for inserting an inbound email message",
+      "owner_component": ""
+    },
+    {
+      "name": "InsertInboundSmsArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "bodyText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "receivedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for inserting an inbound SMS message",
+      "owner_component": ""
+    },
+    {
+      "name": "InsertInboundVoiceArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Telnyx call session id or transcription id",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "transcript",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The voice transcript stored in body field",
+          "validators": []
+        },
+        {
+          "name": "receivedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for inserting an inbound voice message (transcribed voicemail)",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundMessageNeedingDraft",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "MessageId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One of: email, sms, voice",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerEmail",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "First-known customer email; null for SMS",
+          "validators": []
+        },
+        {
+          "name": "customerPhone",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "First-known customer phone in E.164; null for email",
+          "validators": []
+        },
+        {
+          "name": "customerDisplayName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "An inbound message awaiting draft generation, with joined customer and tenant details",
+      "owner_component": ""
+    },
+    {
+      "name": "NeedDraftRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversation_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_vendor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_email",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_phone",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_display_name",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row shape for messages needing draft with customer and tenant joins",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "messageId",
+      "description": "Casts a string to a branded MessageId type",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "MessageId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns input string branded as MessageId"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowToMessage",
+      "description": "Transforms a database Row into a Message domain object with camelCase field names",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Message",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Message with all Row fields mapped from snake_case to camelCase",
+        "ID fields are cast to branded types (MessageId, TenantId, ConversationId, CustomerId)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "insertInboundEmail",
+      "description": "Inserts a new inbound email message with idempotent deduplication on (tenant, vendor, external_id). Returns null if duplicate exists.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "InsertInboundEmailArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Message | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database connection or query execution fails",
+          "error_type": "DatabaseException",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.externalId must be non-null for deduplication to work"
+      ],
+      "postconditions": [
+        "Returns Message if insert succeeds (new message)",
+        "Returns null if conflict occurs (duplicate message already exists)",
+        "Direction is set to 'inbound'",
+        "Channel is set to 'email'"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Executes INSERT INTO messages with ON CONFLICT DO NOTHING",
+        "Uses tenant-scoped database client via withTenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "database.messages table",
+          "description": "Inserts message record if no conflict"
+        },
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "SQL query execution"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "insertInboundSms",
+      "description": "Inserts a new inbound SMS message with idempotent deduplication on (tenant, vendor, external_id). Returns null if duplicate exists. Email-specific fields (bodyHtml, subject, inReplyToExternalId) are nulled.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "InsertInboundSmsArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Message | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database connection or query execution fails",
+          "error_type": "DatabaseException",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.externalId must be non-null for deduplication to work"
+      ],
+      "postconditions": [
+        "Returns Message if insert succeeds (new message)",
+        "Returns null if conflict occurs (duplicate message already exists)",
+        "Direction is set to 'inbound'",
+        "Channel is set to 'sms'",
+        "bodyHtml, subject, and inReplyToExternalId are NULL"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Executes INSERT INTO messages with ON CONFLICT DO NOTHING",
+        "Uses tenant-scoped database client via withTenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "database.messages table",
+          "description": "Inserts SMS message record if no conflict"
+        },
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "SQL query execution"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "insertInboundVoice",
+      "description": "Inserts a transcribed voicemail as a 'voice' channel message with idempotent deduplication on (tenant, vendor, external_id). Returns null if duplicate exists. The transcript is stored in body; recording lives in R2.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "InsertInboundVoiceArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Message | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database connection or query execution fails",
+          "error_type": "DatabaseException",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.externalId must be non-null for deduplication to work"
+      ],
+      "postconditions": [
+        "Returns Message if insert succeeds (new message)",
+        "Returns null if conflict occurs (duplicate message already exists)",
+        "Direction is set to 'inbound'",
+        "Channel is set to 'voice'",
+        "body contains the transcript",
+        "bodyHtml, subject, and inReplyToExternalId are NULL"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Executes INSERT INTO messages with ON CONFLICT DO NOTHING",
+        "Uses tenant-scoped database client via withTenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "database.messages table",
+          "description": "Inserts voice message record if no conflict"
+        },
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "SQL query execution"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "linkMessageToAction",
+      "description": "Sets the action_id pointer on a message to record that the message has been drafted and produced an action. Idempotent on a given (message, action) pair.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "messageId",
+          "type_ref": "MessageId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "newActionId",
+          "type_ref": "ActionId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database connection or query execution fails",
+          "error_type": "DatabaseException",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Message row with given messageId has action_id set to newActionId"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Executes UPDATE messages SET action_id = $2 WHERE id = $1",
+        "Uses tenant-scoped database client via withTenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database.messages.action_id",
+          "description": "Updates action_id field on message"
+        },
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "SQL query execution"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listInboundMessagesNeedingDraft",
+      "description": "Privileged cross-tenant query that returns inbound email, SMS, and voice messages awaiting draft generation (action_id IS NULL). Bypasses RLS and joins customer and tenant lookups to provide orchestrator with all needed data.",
+      "inputs": [
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": true,
+          "default": "100",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly InboundMessageNeedingDraft[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database connection or query execution fails",
+          "error_type": "DatabaseException",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns up to 'limit' messages where direction='inbound', channel in ('email','sms','voice'), and action_id IS NULL",
+        "Results ordered by created_at ASC (oldest first)",
+        "Each result includes customer display name, tenant name, first-known email, and first-known phone"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Executes SELECT query joining messages, customers, and tenants tables",
+        "Uses privileged auth pool to bypass RLS"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "database.messages, database.customers, database.tenants, database.customer_phones, database.customer_emails",
+          "description": "Cross-tenant read with joins"
+        },
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "SQL query execution"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types.js",
+    "./actions.js",
+    "./auth-pool.js",
+    "./conversations.js",
+    "./tenant-context.js"
+  ],
+  "dependency_contracts": {
+    "../domain/types.js": [
+      "CustomerId",
+      "TenantId"
+    ],
+    "./actions.js": [
+      "ActionId"
+    ],
+    "./auth-pool.js": [
+      "getAuthPool"
+    ],
+    "./conversations.js": [
+      "ConversationId"
+    ],
+    "./tenant-context.js": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "Messages have a unique constraint on (tenant_id, external_vendor, external_id) WHERE external_id IS NOT NULL",
+    "Inbound messages with direction='inbound' and channel in ('email','sms','voice') are candidates for drafting when action_id IS NULL",
+    "Email messages set channel='email', SMS messages set channel='sms', voice messages set channel='voice'",
+    "SMS and voice messages always have NULL for bodyHtml, subject, and inReplyToExternalId",
+    "Voice message body contains the transcript; recording stored separately in R2"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "database.messages",
+      "database.customers",
+      "database.tenants",
+      "database.customer_phones",
+      "database.customer_emails"
+    ],
+    "writes": [
+      "database.messages"
+    ],
+    "rationale": "Message persistence layer handling multi-channel inbound message ingestion with idempotent deduplication and cross-tenant draft queue retrieval",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "message_ingestion",
+        "fields": [
+          "tenant_id",
+          "conversation_id",
+          "customer_id",
+          "direction",
+          "channel",
+          "body",
+          "body_html",
+          "subject",
+          "external_id",
+          "external_vendor",
+          "in_reply_to_external_id",
+          "received_at",
+          "action_id"
+        ],
+        "rationale": "Persists inbound messages across channels with deduplication and links to actions"
+      },
+      {
+        "type": "database_read",
+        "classification": "cross_tenant_query",
+        "fields": [
+          "messages.*",
+          "customers.display_name",
+          "tenants.name",
+          "customer_phones.phone_e164",
+          "customer_emails.email"
+        ],
+        "rationale": "Privileged cross-tenant read for orchestrator draft queue; bypasses RLS"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "message_persistence",
+      "inbound_message_deduplication"
+    ],
+    "rationale": "Owns the persistence logic for messages including deduplication strategy on (tenant, vendor, external_id) and privileged cross-tenant draft queue queries"
+  }
+}

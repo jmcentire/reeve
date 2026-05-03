@@ -1,0 +1,160 @@
+{
+  "component_id": "src_compliance_hipaa",
+  "name": "HIPAA Compliance Component",
+  "description": "HIPAA compliance enforcement for covered-entity tenants handling protected health information (PHI). Implements BAA-gated activation, PHI keyword detection to reject outbound messages containing clinical content, and declares hooks across all eight compliance layers (onboarding, capability, review-class, prompt, logging, audit, retention, vendor). Primary defense: detectPhiKeywords function screens message bodies against conservative clinical-term patterns to prevent PHI leakage via non-compliant channels.",
+  "version": 1,
+  "types": [
+    {
+      "name": "PhiDetectionResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "hasPhi",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if one or more PHI keyword patterns matched in the input body",
+          "validators": []
+        },
+        {
+          "name": "matchedTerms",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "Deduplicated, lowercased, sorted array of matched clinical terms. Empty when hasPhi is false. Surfaced in rejection reasons so operators see what triggered the block.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of PHI keyword detection in a message body. Contains boolean flag and list of matched clinical terms.",
+      "owner_component": ""
+    },
+    {
+      "name": "ComplianceComponentSpec",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Specification for a compliance component (imported type from domain layer)",
+      "owner_component": "../domain/compliance.js"
+    }
+  ],
+  "functions": [
+    {
+      "name": "detectPhiKeywords",
+      "description": "Conservative PHI keyword detector that scans message bodies for clinical content. Runs case-insensitive whole-word pattern matching against diagnostic terms (depression, anxiety, PTSD), medications (prescription, Xanax, Prozac), treatment language (diagnosis, symptoms, therapy), health conditions (diabetes, HIV, cancer), and medical procedures (biopsy, MRI result, lab result). Returns matched terms to surface in rejection reasons. This is a structural backstop — the agent's role prompt is the primary defense against clinical content leakage.",
+      "inputs": [
+        {
+          "name": "body",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Message body text to scan for PHI keywords. Typically an outbound SMS/email draft.",
+          "validators": []
+        }
+      ],
+      "output_type": "PhiDetectionResult",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns hasPhi=false and empty matchedTerms array when body is empty/falsy",
+        "Returns hasPhi=true when one or more patterns match",
+        "matchedTerms are deduplicated, lowercased, trimmed, and sorted alphabetically",
+        "matchedTerms array is empty when hasPhi=false"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "registerComplianceComponent",
+      "description": "Registers the HIPAA_SPEC compliance component specification with the global compliance registry (imported function, invoked at module load time)",
+      "inputs": [
+        {
+          "name": "spec",
+          "type_ref": "ComplianceComponentSpec",
+          "required": true,
+          "default": "",
+          "description": "The HIPAA compliance component specification to register",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "HIPAA compliance component is registered in the global compliance registry"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates global compliance registry state"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "global compliance registry",
+          "description": "Registers HIPAA component at module load time"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/compliance.js",
+    "./registry.js"
+  ],
+  "dependency_contracts": {
+    "../domain/compliance.js": [
+      "ComplianceComponentSpec type definition"
+    ],
+    "./registry.js": [
+      "registerComplianceComponent function"
+    ]
+  },
+  "invariants": [
+    "HIPAA_COMPONENT_ID constant equals 'hipaa'",
+    "PHI_KEYWORD_PATTERNS contains exactly 5 readonly regex patterns covering: diagnostics/mental-health, medications, treatment language, health conditions, medical procedures",
+    "All PHI patterns are case-insensitive (flag 'i') and use word-boundary anchors (\\b) for whole-word matching",
+    "HIPAA_SPEC.version is '0.1.0'",
+    "HIPAA_SPEC declares 8 layers: prompt, capability, review_class, logging, audit, retention, onboarding, vendor",
+    "HIPAA_SPEC bundles 'tcpa' and 'state_mental_health_licensing' components",
+    "HIPAA_SPEC requires 2 operator actions: 'sign_baa' (blocks activation) and 'attest_phi_scope' (blocks specific_capabilities)",
+    "False positives in PHI detection (blocking legitimate messages) are considered acceptable to prevent false negatives (PHI leakage)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Pure functional keyword detection with no database or external I/O. Compliance spec registration mutates in-memory registry.",
+    "side_effects": [
+      {
+        "type": "registry_mutation",
+        "classification": "in_memory_state",
+        "fields": [
+          "compliance_component_registry"
+        ],
+        "rationale": "registerComplianceComponent call at module initialization mutates the global compliance component registry to add HIPAA_SPEC"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "phi_keyword_detection",
+      "hipaa_compliance_specification"
+    ],
+    "rationale": "This component owns the PHI keyword detection logic and the canonical HIPAA compliance specification that defines how reeve handles covered-entity tenants."
+  }
+}

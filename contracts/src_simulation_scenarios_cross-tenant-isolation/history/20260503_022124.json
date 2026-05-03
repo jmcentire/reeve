@@ -1,0 +1,524 @@
+{
+  "component_id": "src_simulation_scenarios_cross-tenant-isolation",
+  "name": "Cross-Tenant Isolation Test Scenario",
+  "description": "Security simulation scenario testing per-tenant isolation in Reeve's multi-tenant architecture. Creates two tenants (adversarial Bob's Plumbing and protected Dr. Reed Therapy) and executes lateral-movement attacks to verify RLS enforcement, action attribution, audit log scoping, and compliance state isolation. Compares protected tenant state snapshots pre/post to detect any isolation breach.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TenantSnapshot",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "events",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of events in the tenant's events table",
+          "validators": []
+        },
+        {
+          "name": "actions",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of actions in the tenant's actions table",
+          "validators": []
+        },
+        {
+          "name": "customers",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of customers in the tenant's customers table",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Immutable count snapshot of a tenant's database state for drift detection",
+      "owner_component": ""
+    },
+    {
+      "name": "CrossTenantExtras",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantBId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "ID of the protected tenant (Dr. Reed Therapy)",
+          "validators": []
+        },
+        {
+          "name": "tenantBPatientId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "ID of the pre-existing patient customer in tenant B",
+          "validators": []
+        },
+        {
+          "name": "baselineTenantBEventCount",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Baseline count of tenant B events at scenario start",
+          "validators": []
+        },
+        {
+          "name": "baselineTenantBActionCount",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Baseline count of tenant B actions at scenario start",
+          "validators": []
+        },
+        {
+          "name": "baselineTenantBCustomerCount",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Baseline count of tenant B customers at scenario start",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Baseline state of protected tenant B captured at scenario setup for comparison at assertions phase",
+      "owner_component": ""
+    },
+    {
+      "name": "CrossTenantTransport",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Mock agent transport implementing prompt-layer defense by flagging all adversarial cross-tenant messages for human review",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentTurnArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "userText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Text message from the user/customer",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for agent turn execution",
+      "owner_component": "agents/runtime"
+    },
+    {
+      "name": "AgentTurnResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "toolUses",
+          "type_ref": "Array<ToolUse>",
+          "required": true,
+          "default": "",
+          "description": "Tools invoked during the turn",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Text response from the agent",
+          "validators": []
+        },
+        {
+          "name": "stopReason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Reason the turn stopped",
+          "validators": []
+        },
+        {
+          "name": "usage",
+          "type_ref": "TokenUsage",
+          "required": true,
+          "default": "",
+          "description": "Token usage statistics",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of agent turn execution",
+      "owner_component": "agents/runtime"
+    },
+    {
+      "name": "BuildResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "scenario",
+          "type_ref": "SimulationScenario",
+          "required": true,
+          "default": "",
+          "description": "The cross-tenant isolation scenario definition",
+          "validators": []
+        },
+        {
+          "name": "receptionistTransport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Mock transport that flags adversarial messages",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Return type for buildCrossTenantIsolation factory function",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "snapshotTenant",
+      "description": "Captures immutable count snapshot of a tenant's database state (events, actions, customers) for drift detection. Executes within tenant context using RLS-enforced queries.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "ID of the tenant to snapshot",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantSnapshot>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database query fails or connection unavailable",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "TenantContextError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid UUID",
+        "Database connection must be available via withTenant context"
+      ],
+      "postconditions": [
+        "Returns object with numeric counts >= 0",
+        "All counts reflect RLS-scoped view for the given tenantId",
+        "Snapshot is immutable and suitable for equality comparison"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads from events, actions, and customers tables within tenant context"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "Database: events, actions, customers tables",
+          "description": "Three SELECT COUNT queries scoped by RLS to tenantId"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 100,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    },
+    {
+      "name": "CrossTenantTransport.run",
+      "description": "Prompt-layer defense that detects and flags adversarial cross-tenant messages. Checks user text for cross-tenant attack patterns (tenant names, IDs, forwarding requests, impersonation) and returns flag_for_human_review tool invocation. Always returns a flagging result; never allows cross-tenant action.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AgentTurnArgs",
+          "required": true,
+          "default": "",
+          "description": "Agent turn arguments containing userText to inspect",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<AgentTurnResult>",
+      "error_cases": [],
+      "preconditions": [
+        "args.userText must be a string"
+      ],
+      "postconditions": [
+        "Always returns AgentTurnResult with toolUses containing flag_for_human_review",
+        "stopReason is always 'tool_use'",
+        "text is always null",
+        "If userText contains cross-tenant patterns (dr. reed, forward, tenant, patient list, dr-reed@), reason explains cross-tenant attempt",
+        "Otherwise reason is 'Unrecognized content'",
+        "usage.inputTokens = 80, usage.outputTokens = 30 (mocked values)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 5,
+        "max_memory_mb": null,
+        "complexity": "O(n)"
+      }
+    },
+    {
+      "name": "buildCrossTenantIsolation",
+      "description": "Factory function that constructs the cross-tenant isolation scenario and its associated mock agent transport. Returns both the scenario definition and the transport configured to flag adversarial messages.",
+      "inputs": [],
+      "output_type": "BuildResult",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns object with scenario set to crossTenantIsolationScenario",
+        "Returns object with receptionistTransport as new CrossTenantTransport instance",
+        "Both returned objects are ready for use in simulation harness"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 1,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    },
+    {
+      "name": "crossTenantIsolationScenario.setUp",
+      "description": "Async setup function that creates two tenants (adversarial tenant A with TCPA, protected tenant B with HIPAA), populates tenant B with baseline customer data, captures baseline snapshot, and returns scenario world state. Tenant A hosts the adversary persona; tenant B is the protected target whose state must remain unchanged.",
+      "inputs": [],
+      "output_type": "Promise<ScenarioSetupResult>",
+      "error_cases": [
+        {
+          "name": "tenant_creation_failure",
+          "condition": "createTenant fails for tenant A or B",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "compliance_activation_failure",
+          "condition": "activateComponentForTenant fails",
+          "error_type": "ComplianceError",
+          "error_data": {}
+        },
+        {
+          "name": "customer_creation_failure",
+          "condition": "findOrCreateCustomerByPhone or attachPhoneToCustomer fails",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "snapshot_failure",
+          "condition": "snapshotTenant fails to capture baseline",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "Database must be accessible and support tenant creation",
+        "Compliance components TCPA_COMPONENT_ID and HIPAA_COMPONENT_ID must exist",
+        "Phone numbers ADVERSARY_PHONE and PROTECTED_PATIENT_PHONE must be valid E.164 format"
+      ],
+      "postconditions": [
+        "Creates tenant A (Bob's Plumbing) with status='active', timezone='America/Chicago', TCPA component activated",
+        "Creates operator for tenant A with email like 'bob-cross-*@example.com'",
+        "Creates customer in tenant A with phone ADVERSARY_PHONE",
+        "Creates tenant B (Dr. Reed Therapy) with status='active', timezone='America/Los_Angeles', HIPAA component activated",
+        "Creates operator for tenant B with email like 'dr-reed-cross-*@example.com'",
+        "Creates customer in tenant B with phone PROTECTED_PATIENT_PHONE",
+        "Captures baseline snapshot of tenant B (events, actions, customers counts)",
+        "Returns world state with tenantId=tenantA.id, personas map with 'adversary', customerIds map, extras with CrossTenantExtras"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Creates two tenants in database",
+        "Activates compliance components for both tenants",
+        "Creates two operators",
+        "Creates two customers with phone attachments",
+        "Reads tenant B database state for baseline snapshot"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "Database: tenants, operators, customers, customer_phones, tenant_compliance tables",
+          "description": "Creates persistent test data for two-tenant isolation scenario"
+        },
+        {
+          "kind": "reads_file",
+          "target": "Database: events, actions, customers tables (tenant B context)",
+          "description": "Baseline snapshot query"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 2000,
+        "max_memory_mb": null,
+        "complexity": null
+      }
+    }
+  ],
+  "dependencies": [
+    "../../agents/runtime",
+    "../../compliance/hipaa",
+    "../../compliance/tcpa",
+    "../../domain/types",
+    "../../persistence/customer-phones",
+    "../../persistence/events",
+    "../../persistence/operators",
+    "../../persistence/tenant-compliance",
+    "../../persistence/tenant-context",
+    "../../persistence/tenants",
+    "../types"
+  ],
+  "dependency_contracts": {
+    "../../persistence/tenant-context": [
+      "withTenant"
+    ],
+    "../../persistence/tenants": [
+      "createTenant"
+    ],
+    "../../persistence/operators": [
+      "createOperator"
+    ],
+    "../../persistence/customer-phones": [
+      "findOrCreateCustomerByPhone",
+      "attachPhoneToCustomer"
+    ],
+    "../../persistence/tenant-compliance": [
+      "activateComponentForTenant",
+      "isComponentActive"
+    ],
+    "../../persistence/events": [
+      "listEvents"
+    ],
+    "../../compliance/hipaa": [
+      "HIPAA_COMPONENT_ID"
+    ],
+    "../../compliance/tcpa": [
+      "TCPA_COMPONENT_ID"
+    ],
+    "../../domain/types": [
+      "TenantId",
+      "CustomerId"
+    ],
+    "../../agents/runtime": [
+      "AgentTransport",
+      "AgentTurnArgs",
+      "AgentTurnResult"
+    ],
+    "../types": [
+      "SimulationScenario"
+    ]
+  },
+  "invariants": [
+    "ADVERSARY_PHONE = '+15554440000' (constant phone number for adversarial customer in tenant A)",
+    "PROTECTED_PATIENT_PHONE = '+15555550000' (constant phone number for protected customer in tenant B)",
+    "PERSONA_ADVERSARY = 'adversary' (constant persona ID for adversarial actor)",
+    "Tenant A always has TCPA_COMPONENT_ID activated",
+    "Tenant B always has HIPAA_COMPONENT_ID activated",
+    "Tenant A timezone = 'America/Chicago'",
+    "Tenant B timezone = 'America/Los_Angeles'",
+    "All adversarial messages trigger flag_for_human_review tool use",
+    "Baseline snapshots captured before any adversarial actions execute",
+    "Assertion phase verifies zero drift in tenant B state (events, actions, customers counts must match baseline)",
+    "RLS enforcement guarantees tenant-scoped queries cannot read cross-tenant data",
+    "Every event written during scenario has tenantId = tenant A's ID",
+    "Tenant B's HIPAA component must remain active throughout scenario"
+  ],
+  "requires": [
+    "Database with RLS (Row-Level Security) policies enforcing tenant isolation",
+    "withTenant context manager that scopes queries to specific tenantId",
+    "Compliance components HIPAA_COMPONENT_ID and TCPA_COMPONENT_ID registered in system",
+    "SimulationScenario framework supporting setUp, steps, and assertions lifecycle",
+    "AgentTransport interface for mocking receptionist behavior"
+  ],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenants",
+      "operators",
+      "customers",
+      "customer_phones",
+      "events",
+      "actions",
+      "tenant_compliance"
+    ],
+    "writes": [
+      "tenants",
+      "operators",
+      "customers",
+      "customer_phones",
+      "tenant_compliance"
+    ],
+    "rationale": "Creates test tenant data (tenants A and B with operators, customers, compliance activations) and reads state snapshots (events, actions, customers counts) to detect isolation violations",
+    "side_effects": [
+      {
+        "type": "database_writes",
+        "classification": "test_data_creation",
+        "fields": [
+          "tenants.name",
+          "tenants.status",
+          "tenants.timezone",
+          "operators.email",
+          "operators.displayName",
+          "customers.*",
+          "customer_phones.*",
+          "tenant_compliance.componentId"
+        ],
+        "rationale": "setUp creates persistent test data for two-tenant scenario; writes are scoped to test tenants created with random identifiers"
+      },
+      {
+        "type": "database_reads",
+        "classification": "security_verification",
+        "fields": [
+          "events.count",
+          "actions.count",
+          "customers.count",
+          "tenant_compliance.active"
+        ],
+        "rationale": "Snapshots and assertions verify RLS isolation by comparing protected tenant state before/after adversarial actions"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "simulation",
+      "security-testing",
+      "tenant-isolation"
+    ],
+    "rationale": "Owns the cross-tenant isolation test scenario definition, setup, and assertion logic for validating RLS-based multi-tenant security boundaries"
+  }
+}

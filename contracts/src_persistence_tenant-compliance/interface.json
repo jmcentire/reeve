@@ -1,0 +1,571 @@
+{
+  "component_id": "src_persistence_tenant-compliance",
+  "name": "Tenant Compliance Persistence",
+  "description": "Per-tenant compliance component activation I/O layer. Records which compliance components are active, pending operator action, suspended, or deprecated for a given tenant. Provides CRUD operations for tenant_compliance_components table.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TenantComplianceComponent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for this activation record",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant this component activation belongs to",
+          "validators": []
+        },
+        {
+          "name": "componentId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the compliance component (references src/compliance/registry.ts)",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "ComplianceComponentState",
+          "required": true,
+          "default": "",
+          "description": "Current state: active, pending_operator_action, suspended, or deprecated",
+          "validators": []
+        },
+        {
+          "name": "operatorConfig",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Operator-side configuration captured at activation time (e.g., license_number, jurisdiction)",
+          "validators": []
+        },
+        {
+          "name": "activatedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when component was activated (null if never activated)",
+          "validators": []
+        },
+        {
+          "name": "suspendedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when component was suspended (null if not suspended)",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Operator notes, typically suspension reason",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Public interface for a tenant compliance component activation record",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "component_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "ComplianceComponentState",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "operator_config",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "activated_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "suspended_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row structure with snake_case column names",
+      "owner_component": ""
+    },
+    {
+      "name": "ActivateComponentArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "componentId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "ID of the compliance component to activate",
+          "validators": []
+        },
+        {
+          "name": "operatorConfig",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "Optional operator-side configuration (e.g., license_number, jurisdiction)",
+          "validators": []
+        },
+        {
+          "name": "initialState",
+          "type_ref": "ComplianceComponentState",
+          "required": false,
+          "default": "",
+          "description": "Initial state if pending_operator_action, defaults to 'active'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for activating a compliance component for a tenant",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToComponent",
+      "description": "Converts a database Row with snake_case fields to a TenantComplianceComponent with camelCase fields",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "TenantComplianceComponent",
+      "error_cases": [],
+      "preconditions": [
+        "row is a valid Row object with all required fields"
+      ],
+      "postconditions": [
+        "Returns TenantComplianceComponent with all fields mapped from row",
+        "tenant_id cast to TenantId type",
+        "Field names converted from snake_case to camelCase"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "activateComponentForTenant",
+      "description": "Idempotent activation of a compliance component for a tenant. Re-activating a component already in the requested state is a no-op; transitioning a suspended component back to active reuses the same row.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant to activate the component for",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "ActivateComponentArgs",
+          "required": true,
+          "default": "",
+          "description": "Component ID and optional configuration",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantComplianceComponent>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database INSERT/UPDATE returns no rows (should never happen with RETURNING clause)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "activateComponentForTenant: no row returned"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (connection, constraint violation, etc.)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "args.componentId references a valid compliance component",
+        "Database connection available via withTenant"
+      ],
+      "postconditions": [
+        "Component is activated with state = args.initialState ?? 'active'",
+        "activatedAt is set to now() if state='active' and not already set",
+        "suspendedAt is reset to NULL",
+        "operatorConfig is persisted",
+        "Returns the activated TenantComplianceComponent record"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "UPSERTS into tenant_compliance_components table",
+        "Sets activated_at timestamp if state='active'",
+        "Clears suspended_at timestamp"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_compliance_components table",
+          "description": "UPSERT on (tenant_id, component_id) unique constraint"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "suspendComponentForTenant",
+      "description": "Suspends a compliance component for a tenant, recording the suspension reason in notes",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant owning the component",
+          "validators": []
+        },
+        {
+          "name": "componentId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Component to suspend",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Reason for suspension, stored in notes field",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantComplianceComponent | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "Database connection available via withTenant"
+      ],
+      "postconditions": [
+        "If component exists: state='suspended', suspendedAt=now(), notes=reason",
+        "Returns the suspended component or null if not found"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "UPDATEs tenant_compliance_components row if exists",
+        "Sets suspended_at timestamp to now()",
+        "Writes reason to notes field"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenant_compliance_components table",
+          "description": "UPDATE where tenant_id=$1 AND component_id=$2"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listActiveComponentsForTenant",
+      "description": "Returns every component activation row for the tenant in active state. The outbound shipper consults this to know which compliance gates to enforce on each send.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant to list components for",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly TenantComplianceComponent[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "Database connection available via withTenant"
+      ],
+      "postconditions": [
+        "Returns array of TenantComplianceComponent with state='active'",
+        "Results ordered by component_id ascending",
+        "Empty array if no active components"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant_compliance_components table",
+          "description": "SELECT WHERE state='active' ORDER BY component_id"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getComponentForTenant",
+      "description": "Fetches a single compliance component activation record by componentId for the given tenant",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant owning the component",
+          "validators": []
+        },
+        {
+          "name": "componentId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Component to retrieve",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantComplianceComponent | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "Database connection available via withTenant"
+      ],
+      "postconditions": [
+        "Returns the component if found, null otherwise",
+        "Query scoped to tenant via withTenant context (NOTE: WHERE clause only filters component_id, relies on withTenant for tenant isolation)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant_compliance_components table",
+          "description": "SELECT WHERE component_id=$1 (tenant isolation via withTenant RLS)"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "isComponentActive",
+      "description": "Convenience function to check if a component is in 'active' state for a tenant",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant to check",
+          "validators": []
+        },
+        {
+          "name": "componentId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Component to check",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<boolean>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails in getComponentForTenant",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "Database connection available via getComponentForTenant"
+      ],
+      "postconditions": [
+        "Returns true if component exists and state='active'",
+        "Returns false if component not found or state!='active'"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant_compliance_components table",
+          "description": "Reads via getComponentForTenant"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/compliance",
+    "../domain/types",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/compliance": [
+      "ComplianceComponentState"
+    ],
+    "../domain/types": [
+      "TenantId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "COLUMNS constant defines the fixed projection for all queries: 'id, tenant_id, component_id, state, operator_config, activated_at, suspended_at, notes'",
+    "All database operations are scoped by tenant via withTenant helper (enforces RLS/tenant isolation)",
+    "activatedAt is set when state='active' and never overwritten once set",
+    "suspendedAt is NULL except when state='suspended'",
+    "operatorConfig defaults to {} if not provided",
+    "Unique constraint on (tenant_id, component_id) enforced at database level"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenant_compliance_components"
+    ],
+    "writes": [
+      "tenant_compliance_components"
+    ],
+    "rationale": "Persistence layer for tenant compliance component activation state. Reads and writes tenant_compliance_components table via withTenant context.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "tenant_scoped",
+        "fields": [
+          "state",
+          "operator_config",
+          "activated_at",
+          "suspended_at",
+          "notes"
+        ],
+        "rationale": "Mutates compliance component activation state for tenants"
+      },
+      {
+        "type": "database_read",
+        "classification": "tenant_scoped",
+        "fields": [
+          "id",
+          "tenant_id",
+          "component_id",
+          "state",
+          "operator_config",
+          "activated_at",
+          "suspended_at",
+          "notes"
+        ],
+        "rationale": "Reads compliance component activation records scoped by tenant RLS"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "tenant_compliance_components"
+    ],
+    "rationale": "This component owns the persistence layer for tenant compliance component activation state. It is the authoritative I/O interface for the tenant_compliance_components table."
+  }
+}

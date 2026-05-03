@@ -1,0 +1,231 @@
+{
+  "component_id": "src_persistence_auth-events",
+  "name": "Authentication Events Persistence",
+  "description": "Append-only audit log for authentication-flow events. Handles events that occur outside tenant context (signup, login attempts to unknown emails, magic-link issuance to unverified addresses). Writes to a dedicated auth_events table via the auth database pool.",
+  "version": 1,
+  "types": [
+    {
+      "name": "AppendAuthEventArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "eventType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Type of authentication event (e.g., 'login_attempt', 'signup', 'magic_link_issued')",
+          "validators": []
+        },
+        {
+          "name": "actor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The entity performing the action",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Email address associated with the event, if any",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId | null",
+          "required": false,
+          "default": "",
+          "description": "Operator identifier if event is operator-initiated",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId | null",
+          "required": false,
+          "default": "",
+          "description": "Tenant identifier if event is associated with a tenant",
+          "validators": []
+        },
+        {
+          "name": "correlationId",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Correlation ID for tracing related events across the flow",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "IP address of the client initiating the event",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "User agent string of the client browser/application",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "Additional event-specific data stored as JSONB",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input structure for appending an authentication event to the audit log",
+      "owner_component": ""
+    },
+    {
+      "name": "OperatorId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain type for operator identifiers (imported from ../domain/types)",
+      "owner_component": "../domain/types"
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain type for tenant identifiers (imported from ../domain/types)",
+      "owner_component": "../domain/types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "appendAuthEvent",
+      "description": "Appends an authentication event to the auth_events audit log table. Inserts a record with all provided fields, converting optional fields to null and serializing the payload as JSONB.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AppendAuthEventArgs",
+          "required": true,
+          "default": "",
+          "description": "Event data to append to the audit log",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [
+        {
+          "name": "DatabaseConnectionError",
+          "condition": "getAuthPool() fails to provide a valid connection",
+          "error_type": "Runtime database error",
+          "error_data": {}
+        },
+        {
+          "name": "SQLInsertError",
+          "condition": "INSERT statement fails (e.g., constraint violation, table doesn't exist, invalid column types)",
+          "error_type": "Database query error",
+          "error_data": {}
+        },
+        {
+          "name": "JSONSerializationError",
+          "condition": "JSON.stringify(args.payload) fails (e.g., circular reference)",
+          "error_type": "Serialization error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.eventType must be a valid string (non-empty implied by business logic)",
+        "args.actor must be a valid string (non-empty implied by business logic)",
+        "Auth database pool must be available via getAuthPool()",
+        "auth_events table must exist with columns: event_type, actor, email, operator_id, tenant_id, correlation_id, ip_address, user_agent, payload (jsonb)"
+      ],
+      "postconditions": [
+        "A new row is inserted into auth_events table with all provided fields",
+        "Optional fields (email, operatorId, tenantId, correlationId, ipAddress, userAgent) are stored as null if not provided",
+        "payload is serialized as JSON string and stored as JSONB (empty object {} if not provided)",
+        "Event is permanently recorded in append-only audit log"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to auth_events database table",
+        "Executes SQL INSERT statement via database connection pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "auth_events database table",
+          "description": "Inserts a new authentication event record"
+        },
+        {
+          "kind": "network_call",
+          "target": "auth database pool",
+          "description": "Executes SQL query via connection pool"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./auth-pool"
+  ],
+  "dependency_contracts": {
+    "./auth-pool": [
+      "getAuthPool"
+    ],
+    "../domain/types": [
+      "OperatorId",
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "auth_events is an append-only table; no updates or deletes occur through this interface",
+    "All authentication events are logged outside tenant context",
+    "Payload is always stored as valid JSONB (empty object if not provided)",
+    "Optional fields consistently map to SQL NULL when not provided"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [
+      "auth_events table in auth database"
+    ],
+    "rationale": "Writes authentication audit events to a dedicated auth_events table that exists outside tenant-scoped data boundaries",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "audit_log",
+        "fields": [
+          "event_type",
+          "actor",
+          "email",
+          "operator_id",
+          "tenant_id",
+          "correlation_id",
+          "ip_address",
+          "user_agent",
+          "payload"
+        ],
+        "rationale": "Append-only audit trail for authentication events occurring outside tenant context"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "authentication_audit_logging"
+    ],
+    "rationale": "This module is the sole owner of writing to the auth_events audit log table for cross-tenant authentication events"
+  }
+}

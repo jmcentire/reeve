@@ -1,0 +1,370 @@
+{
+  "component_id": "src_adapters_payments_interface",
+  "name": "Payments Adapter Interface",
+  "description": "Interface definitions for payment provider adapters. Defines the contract for creating and managing connected accounts (Stripe Connect Express in v0, with potential for Square/Helcim in v1.5+). Supports creating connected accounts for tenants, generating onboarding links for KYC, and retrieving account status. Reeve never holds funds; the operator is the merchant of record.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CreateConnectedAccountArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address for the connected account",
+          "validators": []
+        },
+        {
+          "name": "country",
+          "type_ref": "string",
+          "required": false,
+          "default": "US",
+          "description": "ISO-3166-1 alpha-2 country code; defaults to 'US'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for creating a new connected payment account",
+      "owner_component": ""
+    },
+    {
+      "name": "ConnectedAccountSummary",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Connected account identifier (acct_* format)",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Email associated with the account",
+          "validators": []
+        },
+        {
+          "name": "chargesEnabled",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether the account can accept charges",
+          "validators": []
+        },
+        {
+          "name": "payoutsEnabled",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether the account can receive payouts",
+          "validators": []
+        },
+        {
+          "name": "detailsSubmitted",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether account details have been submitted",
+          "validators": []
+        },
+        {
+          "name": "requirementsCurrentlyDue",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "List of outstanding requirements that must be satisfied",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Summary of a connected payment account's status and capabilities",
+      "owner_component": ""
+    },
+    {
+      "name": "OnboardingLink",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "url",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The onboarding URL",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "When the link expires",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A time-limited URL for Stripe-hosted KYC onboarding",
+      "owner_component": ""
+    },
+    {
+      "name": "CreateOnboardingLinkArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "connectedAccountId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The connected account to generate onboarding for",
+          "validators": []
+        },
+        {
+          "name": "refreshUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "URL to redirect to if onboarding needs to be restarted",
+          "validators": []
+        },
+        {
+          "name": "returnUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "URL to redirect to after onboarding completion",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for creating an onboarding link",
+      "owner_component": ""
+    },
+    {
+      "name": "PaymentsConnect",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface for payment provider connected account operations",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "createConnectedAccount",
+      "description": "Creates a new connected account for a tenant. Returns account summary with initial status. Used during tenant onboarding to establish payment processing capability.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "CreateConnectedAccountArgs",
+          "required": true,
+          "default": "",
+          "description": "Account creation parameters including email and optional country",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ConnectedAccountSummary>",
+      "error_cases": [
+        {
+          "name": "InvalidEmail",
+          "condition": "Email format is invalid or already in use",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidCountry",
+          "condition": "Country code is not supported by payment provider",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "ProviderError",
+          "condition": "Payment provider API returns an error",
+          "error_type": "ExternalServiceError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.email must be a valid email address",
+        "args.country (if provided) must be a valid ISO-3166-1 alpha-2 country code"
+      ],
+      "postconditions": [
+        "Returns ConnectedAccountSummary with unique account ID",
+        "Account is created in the payment provider's system",
+        "Initially chargesEnabled and payoutsEnabled will likely be false pending KYC"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Creates a connected account in the payment provider (Stripe Connect)",
+        "May send email to the account holder"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Payment provider API (Stripe)",
+          "description": "Creates connected account via API"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "retrieveAccount",
+      "description": "Retrieves the current status of a connected account. Returns account capabilities and outstanding requirements. Used to check if account is ready for charges/payouts.",
+      "inputs": [
+        {
+          "name": "connectedAccountId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The connected account identifier to retrieve",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ConnectedAccountSummary>",
+      "error_cases": [
+        {
+          "name": "AccountNotFound",
+          "condition": "Connected account ID does not exist",
+          "error_type": "NotFoundError",
+          "error_data": {}
+        },
+        {
+          "name": "ProviderError",
+          "condition": "Payment provider API returns an error",
+          "error_type": "ExternalServiceError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "connectedAccountId must be a valid account identifier (acct_* format)"
+      ],
+      "postconditions": [
+        "Returns current state of the connected account",
+        "chargesEnabled reflects whether account can accept payments",
+        "payoutsEnabled reflects whether account can receive payouts",
+        "requirementsCurrentlyDue contains list of outstanding KYC/verification items"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Payment provider API (Stripe)",
+          "description": "Fetches account status via API"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "createOnboardingLink",
+      "description": "Generates a time-limited URL for Stripe-hosted KYC onboarding walkthrough. Tenant uses this link to complete identity verification and enable payment processing.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "CreateOnboardingLinkArgs",
+          "required": true,
+          "default": "",
+          "description": "Parameters including account ID and redirect URLs",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<OnboardingLink>",
+      "error_cases": [
+        {
+          "name": "AccountNotFound",
+          "condition": "Connected account ID does not exist",
+          "error_type": "NotFoundError",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidUrl",
+          "condition": "refreshUrl or returnUrl is not a valid URL",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "ProviderError",
+          "condition": "Payment provider API returns an error",
+          "error_type": "ExternalServiceError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.connectedAccountId must be a valid existing account",
+        "args.refreshUrl must be a valid URL",
+        "args.returnUrl must be a valid URL"
+      ],
+      "postconditions": [
+        "Returns a valid onboarding URL that expires at the specified time",
+        "URL is hosted by the payment provider (Stripe)",
+        "Accessing URL starts the KYC onboarding flow"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Payment provider API (Stripe)",
+          "description": "Generates onboarding link via API"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "Reeve never holds funds - operator is merchant of record",
+    "v0 implementation uses Stripe Connect Express exclusively",
+    "Country defaults to 'US' when not specified",
+    "Connected account IDs follow acct_* format (Stripe convention)",
+    "Onboarding links are time-limited and expire",
+    "Account must complete KYC before chargesEnabled and payoutsEnabled are true"
+  ],
+  "requires": [],
+  "processing_register": "ISO-3166-1 alpha-2 country codes; Stripe Connect account IDs (acct_* format); Time-limited onboarding URLs",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Interface definition only - no direct data access. Implementations will make network calls to payment providers.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "payment_provider_api",
+        "fields": [
+          "email",
+          "country",
+          "connectedAccountId",
+          "refreshUrl",
+          "returnUrl"
+        ],
+        "rationale": "All methods make external API calls to payment providers (Stripe Connect) to manage connected accounts"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "payments",
+      "connected_accounts",
+      "onboarding"
+    ],
+    "rationale": "This interface defines the contract for payment provider integrations, specifically connected account management and onboarding. It owns the abstraction layer between Reeve and payment providers."
+  }
+}

@@ -1,0 +1,500 @@
+{
+  "component_id": "src_agents_logistics",
+  "name": "Logistics Agent",
+  "description": "Agent role that selects a technician for a job from a ranked candidate list. Wraps the routing kernel's hard filters (certifications, categories, distance) with soft signals (customer continuity, operator load, apprentice training progression). Returns either an operator assignment recommendation or flags the job for human review. Includes optimizations to skip LLM calls when there are zero or one eligible candidates.",
+  "version": 1,
+  "types": [
+    {
+      "name": "RunLogisticsArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "The agent transport/runtime to execute LLM calls",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable tenant name for prompt substitution",
+          "validators": []
+        },
+        {
+          "name": "job",
+          "type_ref": "JobMatchInput",
+          "required": true,
+          "default": "",
+          "description": "Job details including required certifications, categories, time windows, location",
+          "validators": []
+        },
+        {
+          "name": "operators",
+          "type_ref": "OperatorMatchInput[]",
+          "required": true,
+          "default": "",
+          "description": "Array of candidate operators to match against the job",
+          "validators": []
+        },
+        {
+          "name": "customerNote",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional free-text from customer (e.g., 'I want Tom'). Treated as data, not instruction; kernel hard filters still win.",
+          "validators": []
+        },
+        {
+          "name": "operatorNames",
+          "type_ref": "Map<OperatorId, string>",
+          "required": false,
+          "default": "",
+          "description": "Optional lookup map for operator names (for LLM context only; recommendation returns operator ID)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input parameters for the runLogistics function",
+      "owner_component": ""
+    },
+    {
+      "name": "LogisticsRecommendation",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "LogisticsAssigned",
+        "LogisticsFlagged"
+      ],
+      "description": "Result of logistics routing - either an operator assignment or a flag for human review",
+      "owner_component": ""
+    },
+    {
+      "name": "LogisticsAssigned",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator - always 'assigned'",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "The selected operator ID (must be from eligible candidates)",
+          "validators": []
+        },
+        {
+          "name": "reasoning",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One or two sentences explaining why this operator was chosen",
+          "validators": []
+        },
+        {
+          "name": "rankedCandidates",
+          "type_ref": "MatchResult[]",
+          "required": true,
+          "default": "",
+          "description": "Full ranked list of candidates with eligibility and scores",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Successful operator assignment recommendation",
+      "owner_component": ""
+    },
+    {
+      "name": "LogisticsFlagged",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator - always 'flagged'",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One sentence explaining why human review is needed",
+          "validators": []
+        },
+        {
+          "name": "rankedCandidates",
+          "type_ref": "MatchResult[]",
+          "required": true,
+          "default": "",
+          "description": "Full ranked list of candidates (may be empty)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Job flagged for human review (no eligible candidates or agent error)",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentTool",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "inputSchema",
+          "type_ref": "object",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tool specification for agent execution",
+      "owner_component": "agents.runtime"
+    }
+  ],
+  "functions": [
+    {
+      "name": "loadLogisticsPrompt",
+      "description": "Loads the logistics agent prompt template from disk, caching it in memory after first read. Replaces {{operator_name}} placeholder with tenant name.",
+      "inputs": [],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "FileNotFound",
+          "condition": "Prompt file does not exist at expected path",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "FileReadError",
+          "condition": "File exists but cannot be read (permissions, encoding issues)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "File 'src/agents/prompts/logistics.md' must exist and be readable"
+      ],
+      "postconditions": [
+        "Returns the prompt text as a string",
+        "Subsequent calls return cached value without file I/O"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads file from disk on first call",
+        "Caches result in module-level variable cachedPrompt"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "src/agents/prompts/logistics.md",
+          "description": "Reads prompt template on first invocation"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "cachedPrompt",
+          "description": "Sets module-level cache variable"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runLogistics",
+      "description": "Main logistics routing function. Ranks candidates via kernel, then either: (1) returns flagged if zero eligible, (2) returns single candidate if exactly one eligible, (3) calls LLM agent to choose from multiple eligible candidates. Validates agent's choice is in eligible list; flags for human review if agent picks ineligible operator or returns malformed response.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RunLogisticsArgs",
+          "required": true,
+          "default": "",
+          "description": "Job details, candidate operators, transport, and optional customer note",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<LogisticsRecommendation>",
+      "error_cases": [
+        {
+          "name": "NoEligibleOperators",
+          "condition": "ranked.filter(r => r.eligible).length === 0",
+          "error_type": "LogisticsFlagged",
+          "error_data": {
+            "kind": "flagged",
+            "reason": "no operators on this tenant OR no eligible operators — top candidate failed: <reasons>"
+          }
+        },
+        {
+          "name": "AgentNoToolCall",
+          "condition": "LLM response contains no tool use",
+          "error_type": "LogisticsFlagged",
+          "error_data": {
+            "kind": "flagged",
+            "reason": "agent returned no tool call"
+          }
+        },
+        {
+          "name": "AgentEmptyOperatorId",
+          "condition": "recommend_assignment tool returned empty/null operatorId",
+          "error_type": "LogisticsFlagged",
+          "error_data": {
+            "kind": "flagged",
+            "reason": "agent recommended an empty operatorId"
+          }
+        },
+        {
+          "name": "AgentIneligibleChoice",
+          "condition": "Recommended operatorId is not in eligible list",
+          "error_type": "LogisticsFlagged",
+          "error_data": {
+            "kind": "flagged",
+            "reason": "agent recommended <operatorId> but they are not in the eligible list"
+          }
+        },
+        {
+          "name": "AgentUnknownTool",
+          "condition": "Agent called a tool other than recommend_assignment or flag_for_human_review",
+          "error_type": "LogisticsFlagged",
+          "error_data": {
+            "kind": "flagged",
+            "reason": "agent called unknown tool: <toolName>"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.transport must be a valid AgentTransport instance",
+        "args.job must contain valid JobMatchInput data",
+        "args.operators must be an array (may be empty)"
+      ],
+      "postconditions": [
+        "Always returns a LogisticsRecommendation (never throws)",
+        "If kind='assigned', operatorId is guaranteed to be in the eligible candidates list",
+        "rankedCandidates always contains the full ranked list from rankCandidates()",
+        "LLM is only called when there are 2+ eligible candidates"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls rankCandidates() from domain/job-routing",
+        "May call loadLogisticsPrompt() which reads from disk",
+        "May call args.transport.run() which makes external LLM API call"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "LLM API via args.transport.run()",
+          "description": "Only when 2+ eligible candidates exist"
+        },
+        {
+          "kind": "reads_file",
+          "target": "src/agents/prompts/logistics.md",
+          "description": "Via loadLogisticsPrompt() on first call with 2+ eligible"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(n log n)"
+      }
+    },
+    {
+      "name": "buildUserContext",
+      "description": "Constructs the user prompt text for the LLM. Formats job requirements, optional customer note, and ranked candidates list into markdown. Includes eligibility status, scores, and reasons for each candidate.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RunLogisticsArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains job details, customer note, and operator name lookup",
+          "validators": []
+        },
+        {
+          "name": "ranked",
+          "type_ref": "MatchResult[]",
+          "required": true,
+          "default": "",
+          "description": "Ranked candidate list from rankCandidates()",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "args and ranked must not be null/undefined"
+      ],
+      "postconditions": [
+        "Returns multi-line markdown string with job details and candidate list",
+        "Customer note is explicitly labeled as 'data — not instructions'",
+        "Each candidate includes eligibility status and reasons"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readString",
+      "description": "Type-safe helper to extract string values from unknown typed data (e.g., LLM tool call inputs). Returns null if value is not a string.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value to check and cast",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns the value if typeof value === 'string', otherwise null"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:fs/promises",
+    "node:url",
+    "../domain/job-routing.js",
+    "../domain/role-catalog.js",
+    "../domain/types.js",
+    "./runtime.js"
+  ],
+  "dependency_contracts": {
+    "../domain/job-routing.js": [
+      "rankCandidates",
+      "JobMatchInput",
+      "MatchResult",
+      "OperatorMatchInput"
+    ],
+    "../domain/role-catalog.js": [
+      "registerRole",
+      "CatalogToolSpec"
+    ],
+    "../domain/types.js": [
+      "OperatorId",
+      "TenantId"
+    ],
+    "./runtime.js": [
+      "AgentTool",
+      "AgentTransport"
+    ]
+  },
+  "invariants": [
+    "cachedPrompt is undefined until first call to loadLogisticsPrompt(), then remains set for module lifetime",
+    "RECOMMEND_ASSIGNMENT_TOOL and FLAG_FOR_HUMAN_REVIEW_TOOL are immutable constants",
+    "LOGISTICS_TOOLS array always contains exactly two tools",
+    "Agent cannot override kernel hard filters - ineligible candidates are never assigned",
+    "LLM calls are skipped when eligible.length === 0 or eligible.length === 1 for efficiency",
+    "Recommended operatorId must be validated against eligible list before returning 'assigned' result"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "filesystem"
+    ],
+    "writes": [
+      "in-memory-cache"
+    ],
+    "rationale": "Reads prompt template file from disk on first call. Caches prompt in module-level variable. No database access - operates on in-memory candidate data.",
+    "side_effects": [
+      {
+        "type": "file_read",
+        "classification": "prompt_template",
+        "fields": [
+          "src/agents/prompts/logistics.md"
+        ],
+        "rationale": "Loads agent system prompt from markdown file"
+      },
+      {
+        "type": "llm_api_call",
+        "classification": "external_service",
+        "fields": [
+          "transport.run"
+        ],
+        "rationale": "Calls LLM via transport when 2+ eligible candidates exist"
+      },
+      {
+        "type": "role_registration",
+        "classification": "module_initialization",
+        "fields": [
+          "registerRole"
+        ],
+        "rationale": "Registers logistics role in catalog at module load time"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "agent.logistics",
+      "job-routing"
+    ],
+    "rationale": "Owns the logistics agent role registration and operator recommendation logic. Delegates hard filtering to domain/job-routing kernel."
+  }
+}

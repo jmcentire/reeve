@@ -1,0 +1,433 @@
+{
+  "component_id": "src_persistence_morning-summaries",
+  "name": "Morning Summary Persistence",
+  "description": "Audit persistence for morning summaries sent to tenants. Uses (tenant_id, local_date) as an idempotency key enforced by primary key constraint. If a row exists for today's local date in the operator's timezone, the cycle skips that tenant. Provides idempotent recording and existence checks.",
+  "version": 1,
+  "types": [
+    {
+      "name": "MorningSummaryRecord",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "localDate",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Local date in YYYY-MM-DD format",
+          "validators": []
+        },
+        {
+          "name": "sentAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when summary was sent",
+          "validators": []
+        },
+        {
+          "name": "bodyText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Body content of the summary",
+          "validators": []
+        },
+        {
+          "name": "sentToEmail",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Email address the summary was sent to, if any",
+          "validators": []
+        },
+        {
+          "name": "chatTurnId",
+          "type_ref": "ChatTurnId | null",
+          "required": true,
+          "default": "",
+          "description": "Associated chat turn ID, if any",
+          "validators": []
+        },
+        {
+          "name": "metrics",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Additional metrics data",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model for a morning summary record",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "local_date",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "sent_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "body_text",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "sent_to_email",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "chat_turn_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "metrics",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation with snake_case fields",
+      "owner_component": ""
+    },
+    {
+      "name": "RecordSummaryArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "localDate",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Local date in YYYY-MM-DD format",
+          "validators": []
+        },
+        {
+          "name": "bodyText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Body content of the summary",
+          "validators": []
+        },
+        {
+          "name": "sentToEmail",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Email address the summary was sent to",
+          "validators": []
+        },
+        {
+          "name": "chatTurnId",
+          "type_ref": "ChatTurnId | null",
+          "required": true,
+          "default": "",
+          "description": "Associated chat turn ID",
+          "validators": []
+        },
+        {
+          "name": "metrics",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Additional metrics data",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for recording a morning summary",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier (imported from domain types)",
+      "owner_component": ""
+    },
+    {
+      "name": "ChatTurnId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Chat turn identifier (imported from operator-chat)",
+      "owner_component": ""
+    },
+    {
+      "name": "OperatorId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Operator identifier (imported from domain types)",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToRecord",
+      "description": "Transforms a database row with snake_case fields into a domain MorningSummaryRecord with camelCase fields. Performs type casting for TenantId and ChatTurnId.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "Database row to transform",
+          "validators": []
+        }
+      ],
+      "output_type": "MorningSummaryRecord",
+      "error_cases": [],
+      "preconditions": [
+        "row must have all required fields (tenant_id, local_date, sent_at, body_text, sent_to_email, chat_turn_id, metrics)"
+      ],
+      "postconditions": [
+        "Returns a MorningSummaryRecord with camelCase field names",
+        "chatTurnId is null if row.chat_turn_id is null or falsy, otherwise cast to ChatTurnId",
+        "tenantId is cast to TenantId type",
+        "All other fields are copied directly"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "recordMorningSummary",
+      "description": "Idempotently records a morning summary for a tenant and local date. Uses INSERT ... ON CONFLICT to ensure idempotency based on (tenant_id, local_date) primary key. Returns the record (existing or new) and a flag indicating whether it was newly created. Uses xmax=0 to detect creation.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "RecordSummaryArgs",
+          "required": true,
+          "default": "",
+          "description": "Summary data to record",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<{ record: MorningSummaryRecord; created: boolean }>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database query returns no rows",
+          "error_type": "Error",
+          "error_data": {
+            "message": "recordMorningSummary returned no row"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (connection, constraint violation, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "args.localDate must be in YYYY-MM-DD format",
+        "Database client must be available via withTenant"
+      ],
+      "postconditions": [
+        "A row exists in tenant_morning_summaries for (tenantId, args.localDate)",
+        "Returns the persisted record as MorningSummaryRecord",
+        "created=true if this call inserted a new row (xmax='0')",
+        "created=false if a row already existed for this (tenant_id, local_date)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Writes to tenant_morning_summaries table via INSERT ... ON CONFLICT",
+        "May create a new row or return existing row based on PK conflict"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "tenant_morning_summaries table",
+          "description": "Inserts or updates morning summary record"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "hasSummaryForLocalDate",
+      "description": "Checks whether a morning summary exists for the given tenant and local date. Returns true if at least one row exists, false otherwise.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "localDate",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Local date in YYYY-MM-DD format",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<boolean>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (connection error, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "Database client must be available via withTenant"
+      ],
+      "postconditions": [
+        "Returns true if a row exists in tenant_morning_summaries for the given localDate (for this tenant)",
+        "Returns false if no such row exists",
+        "Returns false if query result is missing or malformed"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant_morning_summaries table",
+          "description": "Reads to check existence of summary record"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./operator-chat",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId",
+      "OperatorId"
+    ],
+    "./operator-chat": [
+      "ChatTurnId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "Primary key (tenant_id, local_date) enforces idempotency — at most one summary per tenant per local date",
+    "sent_at timestamp is set by database default on insert",
+    "xmax='0' indicates a newly created row, xmax>'0' indicates an existing row was returned by ON CONFLICT",
+    "All database operations are scoped to a tenant via withTenant helper"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenant_morning_summaries"
+    ],
+    "writes": [
+      "tenant_morning_summaries"
+    ],
+    "rationale": "Persistence layer for morning summary audit trail. Reads to check existence, writes to record summaries idempotently.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "idempotent_upsert",
+        "fields": [
+          "tenant_id",
+          "local_date",
+          "body_text",
+          "sent_to_email",
+          "chat_turn_id",
+          "metrics"
+        ],
+        "rationale": "INSERT ... ON CONFLICT ensures idempotent recording of morning summaries"
+      },
+      {
+        "type": "database_read",
+        "classification": "existence_check",
+        "fields": [
+          "local_date"
+        ],
+        "rationale": "SELECT EXISTS query to check if summary already recorded for a date"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "morning_summaries"
+    ],
+    "rationale": "Owns persistence and retrieval of morning summary audit records for tenants"
+  }
+}

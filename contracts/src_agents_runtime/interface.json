@@ -1,0 +1,299 @@
+{
+  "component_id": "src_agents_runtime",
+  "name": "Agent Runtime Interface",
+  "description": "Defines the interface contract between role-based agent code (receptionist, scheduler, etc.) and LLM transports. Provides type definitions for agent tools, turn arguments, tool usage, and turn results. The AgentTransport interface is implemented by vendor-specific adapters (AnthropicTransport, etc.) under src/adapters/llm/.",
+  "version": 1,
+  "types": [
+    {
+      "name": "AgentTool",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for the tool",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable description of what the tool does",
+          "validators": []
+        },
+        {
+          "name": "inputSchema",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "JSON Schema describing the tool's input parameters",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Defines a tool available to the agent during a turn, including its name, description, and JSON Schema for input validation",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentTurnArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "systemPrompt",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "System-level instructions defining agent behavior and context",
+          "validators": []
+        },
+        {
+          "name": "userText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "User input text for this turn",
+          "validators": []
+        },
+        {
+          "name": "tools",
+          "type_ref": "AgentTool[]",
+          "required": true,
+          "default": "",
+          "description": "Array of tools available to the agent for this turn",
+          "validators": []
+        },
+        {
+          "name": "maxTokens",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Optional maximum number of tokens to generate",
+          "validators": []
+        },
+        {
+          "name": "model",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional model identifier to use for this turn",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments passed to the agent transport for a single conversational turn",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentToolUse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "toolName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the tool being invoked",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Input parameters for the tool call",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Represents a single tool invocation requested by the agent",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentTurnResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "toolUses",
+          "type_ref": "AgentToolUse[]",
+          "required": true,
+          "default": "",
+          "description": "Array of tool calls made by the agent during this turn",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Free-text response from the agent, or null if no text was generated",
+          "validators": []
+        },
+        {
+          "name": "stopReason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Reason why generation stopped (e.g., 'end_turn', 'max_tokens', 'tool_use')",
+          "validators": []
+        },
+        {
+          "name": "usage",
+          "type_ref": "TokenUsage",
+          "required": true,
+          "default": "",
+          "description": "Token usage statistics for this turn",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Structured result from a single agent turn, containing tool uses, text response, stop reason, and token usage",
+      "owner_component": ""
+    },
+    {
+      "name": "TokenUsage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "inputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of tokens in the input (system prompt + user text + tool schemas)",
+          "validators": []
+        },
+        {
+          "name": "outputTokens",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of tokens generated in the response",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Token usage statistics for a single agent turn",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentTransport",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface for vendor-specific LLM transport implementations. Implemented by adapters in src/adapters/llm/",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "run",
+      "description": "Executes a single conversational turn with the LLM, sending the system prompt, user text, and available tools, then returning structured results including tool calls and text response",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AgentTurnArgs",
+          "required": true,
+          "default": "",
+          "description": "Turn arguments including system prompt, user text, tools, and optional parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<AgentTurnResult>",
+      "error_cases": [
+        {
+          "name": "NetworkError",
+          "condition": "LLM provider API is unreachable or times out",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "AuthenticationError",
+          "condition": "API credentials are invalid or missing",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "RateLimitError",
+          "condition": "API rate limit exceeded",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "ValidationError",
+          "condition": "Input parameters are malformed or violate provider constraints",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "ModelError",
+          "condition": "Specified model does not exist or is not accessible",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.systemPrompt must be a non-empty string",
+        "args.userText must be a string",
+        "args.tools must be a valid array of AgentTool objects",
+        "Each tool in args.tools must have name, description, and inputSchema"
+      ],
+      "postconditions": [
+        "Returns AgentTurnResult with toolUses array (may be empty)",
+        "Returns text field as string or null",
+        "Returns stopReason indicating why generation stopped",
+        "Returns usage with positive or zero inputTokens and outputTokens"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes network call to LLM provider API",
+        "Consumes API tokens/quota"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "LLM provider API (vendor-specific)",
+          "description": "Sends request to external LLM service and receives response"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "AgentTool.name must be unique within a single AgentTurnArgs.tools array",
+    "AgentToolUse.toolName must reference a tool provided in the original AgentTurnArgs.tools",
+    "AgentTurnResult.usage.inputTokens and outputTokens must be non-negative integers",
+    "AgentTurnResult.toolUses and AgentTurnResult.text may both be present, one present, or neither (though at least one is typical)",
+    "All fields marked readonly are immutable after creation"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "This is a pure interface definition module with no data access. Implementations of AgentTransport may access external LLM APIs.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "agent_runtime_interface"
+    ],
+    "rationale": "Owns the contract between role-based agents and LLM transports. Defines the standard interface that all LLM adapters must implement."
+  }
+}

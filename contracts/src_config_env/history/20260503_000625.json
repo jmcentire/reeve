@@ -1,0 +1,618 @@
+{
+  "component_id": "src_config_env",
+  "name": "Environment Configuration Loader",
+  "description": "Validates and loads environment variables using Zod schema validation. Provides a cached, type-safe configuration object for the Reeve application with support for multiple environments (development, staging, production, test). Includes configuration for database connections, third-party API keys (Anthropic, Stripe, Twilio, Telnyx, etc.), observability (Sentry, BetterStack), and operational parameters.",
+  "version": 1,
+  "types": [
+    {
+      "name": "Env",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "NODE_ENV",
+          "type_ref": "string",
+          "required": true,
+          "default": "development",
+          "description": "Application environment mode",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "enum(['development', 'staging', 'production', 'test'])",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "PORT",
+          "type_ref": "number",
+          "required": true,
+          "default": "8080",
+          "description": "Server port number",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "int().positive()",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "LOG_LEVEL",
+          "type_ref": "string",
+          "required": true,
+          "default": "info",
+          "description": "Logging verbosity level",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal'])",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "DATABASE_URL",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Primary database connection URL",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "url()",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "AUTH_DATABASE_URL",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Privileged auth-flow database connection. Required in production/staging",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "url()",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "ANTHROPIC_API_KEY",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Anthropic API key for Claude LLM access",
+          "validators": []
+        },
+        {
+          "name": "RESEND_REEVE_API_KEY",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Resend transactional email API key",
+          "validators": []
+        },
+        {
+          "name": "REEVE_BASE_URL",
+          "type_ref": "string",
+          "required": true,
+          "default": "http://localhost:8080",
+          "description": "Base URL for Reeve application",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "url()",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "REEVE_MAGIC_LINK_FROM",
+          "type_ref": "string",
+          "required": true,
+          "default": "Reeve <hello@reeve.tools>",
+          "description": "From address for magic link emails",
+          "validators": []
+        },
+        {
+          "name": "PLIVO_AUTH_ID",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Plivo telephony auth ID",
+          "validators": []
+        },
+        {
+          "name": "PLIVO_AUTH_TOKEN",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Plivo telephony auth token",
+          "validators": []
+        },
+        {
+          "name": "TWILIO_ACCOUNT_SID",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Twilio account SID",
+          "validators": []
+        },
+        {
+          "name": "TWILIO_AUTH_TOKEN",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Twilio auth token",
+          "validators": []
+        },
+        {
+          "name": "TELNYX_REEVE_API_KEY",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Telnyx API key (v0 primary telephony vendor)",
+          "validators": []
+        },
+        {
+          "name": "TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Telnyx PEM-encoded Ed25519 signing key",
+          "validators": []
+        },
+        {
+          "name": "REEVE_DISABLE_PRICING_QUEUE",
+          "type_ref": "boolean",
+          "required": false,
+          "default": "",
+          "description": "When true, skips booting pg-boss sender (used in tests and local dev)",
+          "validators": []
+        },
+        {
+          "name": "GCP_REEVE_OAUTH_CLIENT_ID",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Google Cloud OAuth client ID",
+          "validators": []
+        },
+        {
+          "name": "GCP_REEVE_OAUTH_CLIENT_SECRET",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Google Cloud OAuth client secret",
+          "validators": []
+        },
+        {
+          "name": "STRIPE_REEVE_SECRET_KEY",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Stripe secret key",
+          "validators": []
+        },
+        {
+          "name": "STRIPE_REEVE_RESTRICTED_KEY",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Stripe restricted key (production preference)",
+          "validators": []
+        },
+        {
+          "name": "STRIPE_REEVE_PUBLISHABLE_KEY",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Stripe publishable key",
+          "validators": []
+        },
+        {
+          "name": "STRIPE_REEVE_WEBHOOK_SECRET",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Stripe webhook secret",
+          "validators": []
+        },
+        {
+          "name": "INTUIT_REEVE_CLIENT_ID",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Intuit QuickBooks OAuth client ID",
+          "validators": []
+        },
+        {
+          "name": "INTUIT_REEVE_CLIENT_SECRET",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Intuit QuickBooks OAuth client secret",
+          "validators": []
+        },
+        {
+          "name": "QBO_ENV",
+          "type_ref": "string",
+          "required": true,
+          "default": "sandbox",
+          "description": "QuickBooks Online API environment (sandbox is safe default)",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "enum(['sandbox', 'production'])",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "R2_ACCESS_KEY_ID",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Cloudflare R2 access key ID",
+          "validators": []
+        },
+        {
+          "name": "R2_SECRET_ACCESS_KEY",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Cloudflare R2 secret access key",
+          "validators": []
+        },
+        {
+          "name": "R2_BUCKET",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Cloudflare R2 bucket name",
+          "validators": []
+        },
+        {
+          "name": "R2_ENDPOINT",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Cloudflare R2 endpoint URL",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "url()",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "SIGNET_STUB_ENCRYPTION_KEY",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Encryption key for signet stub (minimum 16 characters)",
+          "validators": [
+            {
+              "kind": "length",
+              "expression": "min(16)",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "SENTRY_REEVE_DSN",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Sentry DSN for error tracking (optional, falls back to structured logs)",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "url()",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "BETTERSTACK_REEVE_API_KEY",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "BetterStack uptime monitoring API key (for ops scripts)",
+          "validators": []
+        },
+        {
+          "name": "CF_REEVE_ACCOUNT_ID",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Cloudflare account ID (for ops scripts)",
+          "validators": []
+        },
+        {
+          "name": "CF_REEVE_API_TOKEN",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Cloudflare API token (for ops scripts)",
+          "validators": []
+        },
+        {
+          "name": "CF_R2_ACCOUNT_ID",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Cloudflare R2 account ID",
+          "validators": []
+        },
+        {
+          "name": "CF_R2_AWS_S3_API",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Cloudflare R2 AWS S3 API URL",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "url()",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "NEON_API_KEY",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Neon control-plane API key (for ops scripts)",
+          "validators": []
+        },
+        {
+          "name": "ADMIN_INJECT_TOKEN",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Bearer token for /admin/inject/* test-harness routes (minimum 16 characters)",
+          "validators": [
+            {
+              "kind": "length",
+              "expression": "min(16)",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "REEVE_BETA_INTEREST_TENANT_ID",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Tenant ID for beta-interest form submission ingestion",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "uuid()",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "REEVE_DEMO_CHAT_TENANT_ID",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Tenant ID for public demo-chat endpoint",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "uuid()",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "REEVE_DEMO_CHAT_DAILY_CEILING_USD",
+          "type_ref": "number",
+          "required": true,
+          "default": "20",
+          "description": "Daily cost ceiling for demo-chat in USD (prevents inference-cost DDoS)",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "positive()",
+              "error_message": ""
+            }
+          ]
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Type-safe environment configuration object inferred from envSchema. Contains all validated environment variables with proper types and defaults applied.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "loadEnv",
+      "description": "Parses and validates environment variables from process.env against the envSchema. Returns a cached Env object on subsequent calls. Throws an Error if validation fails.",
+      "inputs": [],
+      "output_type": "Env",
+      "error_cases": [
+        {
+          "name": "ValidationError",
+          "condition": "envSchema.safeParse(process.env) returns success: false",
+          "error_type": "Error",
+          "error_data": {
+            "message": "Invalid environment configuration:\\n<formatted validation issues>"
+          }
+        },
+        {
+          "name": "MissingRequiredField",
+          "condition": "DATABASE_URL is missing or invalid",
+          "error_type": "Error",
+          "error_data": {
+            "path": "DATABASE_URL"
+          }
+        },
+        {
+          "name": "MissingRequiredField",
+          "condition": "SIGNET_STUB_ENCRYPTION_KEY is missing or shorter than 16 characters",
+          "error_type": "Error",
+          "error_data": {
+            "path": "SIGNET_STUB_ENCRYPTION_KEY"
+          }
+        },
+        {
+          "name": "InvalidEnumValue",
+          "condition": "NODE_ENV is not one of ['development', 'staging', 'production', 'test']",
+          "error_type": "Error",
+          "error_data": {
+            "path": "NODE_ENV"
+          }
+        },
+        {
+          "name": "InvalidUrlFormat",
+          "condition": "Any URL field (DATABASE_URL, AUTH_DATABASE_URL, REEVE_BASE_URL, etc.) is malformed",
+          "error_type": "Error",
+          "error_data": {
+            "path": "<field_name>"
+          }
+        },
+        {
+          "name": "InvalidUuidFormat",
+          "condition": "REEVE_BETA_INTEREST_TENANT_ID or REEVE_DEMO_CHAT_TENANT_ID is not a valid UUID",
+          "error_type": "Error",
+          "error_data": {
+            "path": "<field_name>"
+          }
+        }
+      ],
+      "preconditions": [
+        "process.env must be available",
+        "DATABASE_URL must be a valid URL string",
+        "SIGNET_STUB_ENCRYPTION_KEY must be at least 16 characters"
+      ],
+      "postconditions": [
+        "Returns a validated Env object conforming to envSchema",
+        "Result is cached in module-level 'cached' variable",
+        "Subsequent calls return the same cached object without re-parsing",
+        "All required fields are present in the returned object",
+        "All optional fields with defaults have their default values if unset",
+        "All coerced values (PORT, REEVE_DEMO_CHAT_DAILY_CEILING_USD) are properly typed",
+        "REEVE_DISABLE_PRICING_QUEUE is transformed to boolean (true if 'true', false otherwise)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Reads from process.env",
+        "Caches parsed result in module-level variable 'cached'"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "process.env",
+          "description": "Reads environment variables from process"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "cached",
+          "description": "Stores validated config in module-level cache variable"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "zod"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "cached variable holds at most one Env instance across the module's lifetime",
+    "envSchema is immutable and defines the complete validation contract",
+    "DATABASE_URL is always required and must be a valid URL",
+    "SIGNET_STUB_ENCRYPTION_KEY is always required and must be at least 16 characters",
+    "Default values: NODE_ENV='development', PORT=8080, LOG_LEVEL='info', REEVE_BASE_URL='http://localhost:8080', REEVE_MAGIC_LINK_FROM='Reeve <hello@reeve.tools>', QBO_ENV='sandbox', REEVE_DEMO_CHAT_DAILY_CEILING_USD=20",
+    "REEVE_DISABLE_PRICING_QUEUE transforms string 'true' to boolean true, all other values to false",
+    "Once cached, loadEnv() always returns the same object reference",
+    "All URL fields (when present) are validated as proper URLs by Zod",
+    "All UUID fields (when present) are validated as proper UUIDs by Zod",
+    "All enum fields only accept their specified values"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "process.env"
+    ],
+    "writes": [],
+    "rationale": "Configuration loader reads from system environment and caches results internally",
+    "side_effects": [
+      {
+        "type": "reads_environment",
+        "classification": "system",
+        "fields": [
+          "NODE_ENV",
+          "PORT",
+          "LOG_LEVEL",
+          "DATABASE_URL",
+          "AUTH_DATABASE_URL",
+          "ANTHROPIC_API_KEY",
+          "RESEND_REEVE_API_KEY",
+          "REEVE_BASE_URL",
+          "REEVE_MAGIC_LINK_FROM",
+          "PLIVO_AUTH_ID",
+          "PLIVO_AUTH_TOKEN",
+          "TWILIO_ACCOUNT_SID",
+          "TWILIO_AUTH_TOKEN",
+          "TELNYX_REEVE_API_KEY",
+          "TELNYX_REEVE_PUBLIC_SIGNING_KEY_PEM",
+          "REEVE_DISABLE_PRICING_QUEUE",
+          "GCP_REEVE_OAUTH_CLIENT_ID",
+          "GCP_REEVE_OAUTH_CLIENT_SECRET",
+          "STRIPE_REEVE_SECRET_KEY",
+          "STRIPE_REEVE_RESTRICTED_KEY",
+          "STRIPE_REEVE_PUBLISHABLE_KEY",
+          "STRIPE_REEVE_WEBHOOK_SECRET",
+          "INTUIT_REEVE_CLIENT_ID",
+          "INTUIT_REEVE_CLIENT_SECRET",
+          "QBO_ENV",
+          "R2_ACCESS_KEY_ID",
+          "R2_SECRET_ACCESS_KEY",
+          "R2_BUCKET",
+          "R2_ENDPOINT",
+          "SIGNET_STUB_ENCRYPTION_KEY",
+          "SENTRY_REEVE_DSN",
+          "BETTERSTACK_REEVE_API_KEY",
+          "CF_REEVE_ACCOUNT_ID",
+          "CF_REEVE_API_TOKEN",
+          "CF_R2_ACCOUNT_ID",
+          "CF_R2_AWS_S3_API",
+          "NEON_API_KEY",
+          "ADMIN_INJECT_TOKEN",
+          "REEVE_BETA_INTEREST_TENANT_ID",
+          "REEVE_DEMO_CHAT_TENANT_ID",
+          "REEVE_DEMO_CHAT_DAILY_CEILING_USD"
+        ],
+        "rationale": "Reads all environment variables from process.env to validate and construct the Env configuration object"
+      },
+      {
+        "type": "module_state_mutation",
+        "classification": "internal",
+        "fields": [
+          "cached"
+        ],
+        "rationale": "Caches the validated Env object in module-level state for performance and consistency"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "environment_configuration",
+      "application_settings"
+    ],
+    "rationale": "Owns the validation, parsing, and caching of all environment configuration for the Reeve application"
+  }
+}

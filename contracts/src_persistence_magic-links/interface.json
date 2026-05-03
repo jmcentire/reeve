@@ -1,0 +1,465 @@
+{
+  "component_id": "src_persistence_magic-links",
+  "name": "Magic Link Persistence",
+  "description": "Manages magic-link authentication tokens with single-use enforcement via atomic database updates. Issues tokens for signup/login purposes and redeems them atomically, ensuring tokens can only be used once before expiration. Uses privileged auth pool without tenant isolation.",
+  "version": 1,
+  "types": [
+    {
+      "name": "MagicLinkPurpose",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "signup",
+        "login"
+      ],
+      "inner_types": [],
+      "description": "The intended use of a magic link",
+      "owner_component": ""
+    },
+    {
+      "name": "MagicLink",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for the magic link",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address associated with the magic link",
+          "validators": []
+        },
+        {
+          "name": "purpose",
+          "type_ref": "MagicLinkPurpose",
+          "required": true,
+          "default": "",
+          "description": "Whether this link is for signup or login",
+          "validators": []
+        },
+        {
+          "name": "pendingSignupPayload",
+          "type_ref": "Record<string, unknown> | null",
+          "required": true,
+          "default": "",
+          "description": "Optional structured data for signup flow",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when the magic link was created",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when the magic link expires",
+          "validators": []
+        },
+        {
+          "name": "redeemedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when redeemed, or null if not yet redeemed",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Public-facing magic link domain object with camelCase fields",
+      "owner_component": ""
+    },
+    {
+      "name": "MagicLinkRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "purpose",
+          "type_ref": "MagicLinkPurpose",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "pending_signup_payload",
+          "type_ref": "Record<string, unknown> | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "expires_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "redeemed_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row representation with snake_case fields",
+      "owner_component": ""
+    },
+    {
+      "name": "IssueMagicLinkArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address to issue the link for",
+          "validators": []
+        },
+        {
+          "name": "purpose",
+          "type_ref": "MagicLinkPurpose",
+          "required": true,
+          "default": "",
+          "description": "Whether for signup or login",
+          "validators": []
+        },
+        {
+          "name": "pendingSignupPayload",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "Optional structured data for signup",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "IP address of the requester",
+          "validators": []
+        },
+        {
+          "name": "ttlMs",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Time-to-live in milliseconds (default 15 minutes)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for issuing a new magic link",
+      "owner_component": ""
+    },
+    {
+      "name": "IssuedMagicLink",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Database ID of the created magic link",
+          "validators": []
+        },
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plaintext token (unhashed) to be shown to user once",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when the link expires",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of issuing a magic link, includes plaintext token shown once",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToMagicLink",
+      "description": "Transforms a database row (snake_case) to the public domain object (camelCase). Pure mapping function with no side effects.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "MagicLinkRow",
+          "required": true,
+          "default": "",
+          "description": "Database row with snake_case field names",
+          "validators": []
+        }
+      ],
+      "output_type": "MagicLink",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns MagicLink with all fields mapped from row",
+        "pending_signup_payload maps to pendingSignupPayload",
+        "created_at maps to createdAt",
+        "expires_at maps to expiresAt",
+        "redeemed_at maps to redeemedAt"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "issueMagicLink",
+      "description": "Issues a new magic link by generating a token, hashing it, and inserting a record into the database. Returns the plaintext token (shown once) and metadata. Uses lazy-import to avoid circular dependencies.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IssueMagicLinkArgs",
+          "required": true,
+          "default": "",
+          "description": "Configuration for the magic link: email, purpose, optional payload, IP, and TTL",
+          "validators": []
+        }
+      ],
+      "output_type": "IssuedMagicLink",
+      "error_cases": [
+        {
+          "name": "insert_no_row",
+          "condition": "Database INSERT returns no row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert magic_link returned no row"
+          }
+        },
+        {
+          "name": "database_error",
+          "condition": "Database query fails (connection, constraint violation, etc.)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.email must be a valid string",
+        "args.purpose must be 'signup' or 'login'"
+      ],
+      "postconditions": [
+        "A new row is inserted into magic_links table",
+        "Token is hashed before storage (tokenHash = hashToken(token))",
+        "expiresAt = now + (args.ttlMs ?? 900000)",
+        "Returns plaintext token and database ID",
+        "pending_signup_payload is JSON-stringified if present, else null"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts row into magic_links table via privileged auth pool",
+        "Lazy-imports ../web/auth/tokens.js generateToken function"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "magic_links table",
+          "description": "Inserts new magic link record"
+        },
+        {
+          "kind": "network_call",
+          "target": "database (auth pool)",
+          "description": "Executes INSERT query"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    },
+    {
+      "name": "redeemMagicLink",
+      "description": "Atomically redeems a magic link by updating its redeemed_at timestamp. Returns the MagicLink object if the token is valid, unredeemed, and unexpired; otherwise returns null. Single-use is enforced via WHERE redeemed_at IS NULL AND expires_at > now().",
+      "inputs": [
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plaintext token to redeem",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "IP address of the redeemer",
+          "validators": []
+        }
+      ],
+      "output_type": "MagicLink | null",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database query fails",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "token must be a valid string"
+      ],
+      "postconditions": [
+        "If valid & unredeemed & unexpired: sets redeemed_at = now(), redeemed_ip = ipAddress, returns MagicLink",
+        "If expired, already-redeemed, or invalid token: returns null without updating",
+        "Atomic operation: second redemption attempt will find zero rows and return null"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Updates magic_links row: sets redeemed_at and redeemed_ip if conditions met"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "magic_links table",
+          "description": "Updates redeemed_at and redeemed_ip if token valid, unredeemed, and unexpired"
+        },
+        {
+          "kind": "network_call",
+          "target": "database (auth pool)",
+          "description": "Executes atomic UPDATE with WHERE clause"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    }
+  ],
+  "dependencies": [
+    "../web/auth/tokens.js",
+    "./auth-pool.js"
+  ],
+  "dependency_contracts": {
+    "../web/auth/tokens.js": [
+      "hashToken",
+      "generateToken"
+    ],
+    "./auth-pool.js": [
+      "getAuthPool"
+    ]
+  },
+  "invariants": [
+    "DEFAULT_TTL_MS = 900000 (15 minutes)",
+    "All database operations use privileged auth pool (no RLS, no tenant_id)",
+    "Token hashes are stored, never plaintext tokens",
+    "Single-use enforcement: WHERE redeemed_at IS NULL AND expires_at > now() ensures atomic redemption",
+    "A second redemption attempt will match zero rows and return null"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "magic_links table (via auth pool)"
+    ],
+    "writes": [
+      "magic_links table (via auth pool)"
+    ],
+    "rationale": "Persistence layer for magic-link authentication tokens. Uses privileged auth pool to access magic_links table without tenant isolation.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "privileged",
+        "fields": [
+          "email",
+          "token_hash",
+          "purpose",
+          "pending_signup_payload",
+          "expires_at",
+          "created_ip"
+        ],
+        "rationale": "issueMagicLink inserts new magic link records"
+      },
+      {
+        "type": "database_write",
+        "classification": "privileged",
+        "fields": [
+          "redeemed_at",
+          "redeemed_ip"
+        ],
+        "rationale": "redeemMagicLink atomically updates redemption timestamp and IP"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "magic-link-authentication"
+    ],
+    "rationale": "Owns the persistence and lifecycle of magic-link tokens for passwordless authentication flows"
+  }
+}

@@ -1,0 +1,488 @@
+{
+  "component_id": "src_jobs_morning-summary",
+  "name": "Morning Summary Job Cycle",
+  "description": "Scheduled job that runs every 15 minutes to send daily morning summaries to operators. For each active tenant, checks if local time >= 6:00 AM and no summary sent yet today, then builds summary from recent messages/customers, appends to chat, sends email, and records audit trail. Idempotent per (tenant, local_date).",
+  "version": 1,
+  "types": [
+    {
+      "name": "RunMorningSummaryArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "emailSender",
+          "type_ref": "EmailSender",
+          "required": true,
+          "default": "",
+          "description": "Email delivery adapter implementing send interface",
+          "validators": []
+        },
+        {
+          "name": "senderAddress",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "From address for summary emails",
+          "validators": []
+        },
+        {
+          "name": "now",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "Override current timestamp for testing. Defaults to new Date() if not provided",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for the morning summary cycle job",
+      "owner_component": ""
+    },
+    {
+      "name": "RunMorningSummaryResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "considered",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total number of active tenants evaluated",
+          "validators": []
+        },
+        {
+          "name": "sent",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of summaries successfully sent",
+          "validators": []
+        },
+        {
+          "name": "skippedNotDue",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count skipped because local time < 6:00 AM or no active operator",
+          "validators": []
+        },
+        {
+          "name": "skippedAlreadySent",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count skipped because summary already sent today",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "Array<ErrorEntry>",
+          "required": true,
+          "default": "",
+          "description": "List of tenant-level failures during cycle",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result statistics from a morning summary cycle run",
+      "owner_component": ""
+    },
+    {
+      "name": "ErrorEntry",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant that encountered an error",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message or stringified error",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Single tenant error record",
+      "owner_component": ""
+    },
+    {
+      "name": "SendForTenantArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "timezone",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "IANA timezone identifier",
+          "validators": []
+        },
+        {
+          "name": "localDate",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "ISO local date string (YYYY-MM-DD)",
+          "validators": []
+        },
+        {
+          "name": "now",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "emailSender",
+          "type_ref": "EmailSender",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "senderAddress",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal arguments for single-tenant summary send",
+      "owner_component": ""
+    },
+    {
+      "name": "SendForTenantReturn",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "sent",
+        "no_operator"
+      ],
+      "inner_types": [],
+      "description": "Return value indicating send outcome",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "runMorningSummaryCycle",
+      "description": "Main entry point for the morning summary job. Iterates all active tenants, checks timing and idempotency guards, and sends summaries where due. Tolerates individual tenant failures and collects them in errors array.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RunMorningSummaryArgs",
+          "required": true,
+          "default": "",
+          "description": "Email sender, from address, and optional timestamp override",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<RunMorningSummaryResult>",
+      "error_cases": [
+        {
+          "name": "tenant_cycle_error",
+          "condition": "sendForTenant throws exception for a specific tenant",
+          "error_type": "caught",
+          "error_data": {
+            "behavior": "Error logged and added to errors array; cycle continues for remaining tenants"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.emailSender must implement send(to, from, subject, text)",
+        "args.senderAddress must be a valid email address"
+      ],
+      "postconditions": [
+        "result.considered equals the count of active tenants",
+        "result.sent + result.skippedNotDue + result.skippedAlreadySent + result.errors.length <= result.considered",
+        "For each tenant with local hour >= 6 and no prior summary for local_date, either sent=1 or error recorded",
+        "Summaries recorded in persistence (morning-summaries table) for all successful sends",
+        "Chat turns appended for all successful sends"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads all active tenants from persistence",
+        "Reads existing morning summary records per tenant",
+        "Writes chat turns to operator-chat table",
+        "Writes morning summary audit records",
+        "Sends emails via emailSender adapter",
+        "Logs warnings for failed tenant cycles and email delivery failures"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "persistence/tenants (listAllActiveTenants)",
+          "description": "Reads active tenant list from database"
+        },
+        {
+          "kind": "reads_file",
+          "target": "persistence/morning-summaries (hasSummaryForLocalDate)",
+          "description": "Checks idempotency per tenant/date"
+        },
+        {
+          "kind": "writes_file",
+          "target": "persistence/operator-chat (appendChatTurn)",
+          "description": "Appends summary as system chat turn"
+        },
+        {
+          "kind": "writes_file",
+          "target": "persistence/morning-summaries (recordMorningSummary)",
+          "description": "Records audit trail of sent summary"
+        },
+        {
+          "kind": "network_call",
+          "target": "emailSender.send",
+          "description": "Sends summary email to operator"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Logs tenant cycle failures"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "sendForTenant",
+      "description": "Sends morning summary for a single tenant. Fetches first active operator, builds summary from last 24h messages and 7d active customers, appends chat turn, sends email (best-effort), and records audit. Email failure is tolerated; chat turn is canonical.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "SendForTenantArgs",
+          "required": true,
+          "default": "",
+          "description": "Tenant context, timing, and email adapter",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<'sent' | 'no_operator'>",
+      "error_cases": [
+        {
+          "name": "no_active_operator",
+          "condition": "listActiveOperatorsForTenant returns empty array",
+          "error_type": "handled_return",
+          "error_data": {
+            "return_value": "no_operator"
+          }
+        },
+        {
+          "name": "email_delivery_failure",
+          "condition": "emailSender.send throws exception",
+          "error_type": "caught",
+          "error_data": {
+            "behavior": "Logged as warning; sentToEmail set to null; summary still recorded; function returns 'sent'"
+          }
+        },
+        {
+          "name": "buildMorningSummary_failure",
+          "condition": "AI summarizer throws exception",
+          "error_type": "propagated",
+          "error_data": {
+            "behavior": "Exception propagates to caller (runMorningSummaryCycle), recorded in errors array"
+          }
+        },
+        {
+          "name": "appendChatTurn_failure",
+          "condition": "Database write for chat turn fails",
+          "error_type": "propagated",
+          "error_data": {
+            "behavior": "Exception propagates to caller, recorded in errors array"
+          }
+        },
+        {
+          "name": "recordMorningSummary_failure",
+          "condition": "Database write for audit record fails",
+          "error_type": "propagated",
+          "error_data": {
+            "behavior": "Exception propagates to caller, recorded in errors array"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must exist and be active",
+        "args.timezone must be valid IANA timezone",
+        "args.localDate must be ISO date string (YYYY-MM-DD)",
+        "args.emailSender must implement send interface"
+      ],
+      "postconditions": [
+        "If no active operators for tenant, returns 'no_operator' and no side effects occur",
+        "If operators exist, chat turn is always appended regardless of email success",
+        "Morning summary record is always created (with sentToEmail=null if email fails)",
+        "Returns 'sent' if summary processing completes (even if email failed)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads active operators for tenant",
+        "Builds summary via AI agent (reads messages from last 24h, active customers from last 7d)",
+        "Appends chat turn with role=system, payload.kind=morning_summary",
+        "Attempts email send (may fail silently)",
+        "Records morning summary audit row with bodyText, sentToEmail, chatTurnId, metrics",
+        "Logs info when no operator; logs warn on email failure"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "persistence/operators (listActiveOperatorsForTenant)",
+          "description": "Fetches active operators; uses first in list"
+        },
+        {
+          "kind": "network_call",
+          "target": "agents/summarizer (buildMorningSummary)",
+          "description": "AI agent builds summary from messages (24h lookback) and customers (7d lookback)"
+        },
+        {
+          "kind": "writes_file",
+          "target": "persistence/operator-chat (appendChatTurn)",
+          "description": "Canonical summary record in chat"
+        },
+        {
+          "kind": "network_call",
+          "target": "emailSender.send",
+          "description": "Best-effort email delivery; failure logged but not propagated"
+        },
+        {
+          "kind": "writes_file",
+          "target": "persistence/morning-summaries (recordMorningSummary)",
+          "description": "Audit record with metrics and email delivery status"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.info/warn",
+          "description": "Logs no-operator skip and email failures"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/email/interface",
+    "../agents/summarizer",
+    "../domain/types",
+    "../observability/local-time",
+    "../observability/logger",
+    "../persistence/morning-summaries",
+    "../persistence/operator-chat",
+    "../persistence/operators",
+    "../persistence/tenants"
+  ],
+  "dependency_contracts": {
+    "../adapters/email/interface": [
+      "EmailSender.send"
+    ],
+    "../agents/summarizer": [
+      "buildMorningSummary"
+    ],
+    "../domain/types": [
+      "TenantId"
+    ],
+    "../observability/local-time": [
+      "localClockIn"
+    ],
+    "../observability/logger": [
+      "logger.info",
+      "logger.warn"
+    ],
+    "../persistence/morning-summaries": [
+      "hasSummaryForLocalDate",
+      "recordMorningSummary"
+    ],
+    "../persistence/operator-chat": [
+      "appendChatTurn"
+    ],
+    "../persistence/operators": [
+      "listActiveOperatorsForTenant"
+    ],
+    "../persistence/tenants": [
+      "listAllActiveTenants"
+    ]
+  },
+  "invariants": [
+    "SEND_HOUR_LOCAL = 6 (summaries fire at or after 6:00 AM local time)",
+    "NEW_MESSAGES_LOOKBACK_MS = 86400000 (24 hours in milliseconds)",
+    "ACTIVE_CUSTOMERS_LOOKBACK_MS = 604800000 (7 days in milliseconds)",
+    "Idempotency: (tenant_id, local_date) is unique in morning-summaries table via PK",
+    "Chat turn is canonical record; email is notification (email failure does not block summary recording)",
+    "First active operator in list is selected as recipient",
+    "Job designed to run every 15 minutes; fires once per tenant in 06:00-06:14 window on fresh day"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenants table (active tenants)",
+      "morning-summaries table (idempotency check)",
+      "operators table (active operators per tenant)",
+      "messages (via buildMorningSummary, 24h lookback)",
+      "customers (via buildMorningSummary, 7d active lookback)"
+    ],
+    "writes": [
+      "operator-chat table (system chat turns)",
+      "morning-summaries table (audit records)"
+    ],
+    "rationale": "Job reads tenant/operator/summary state to determine eligibility, reads recent business data to build summaries, writes chat turns and audit trail",
+    "side_effects": [
+      {
+        "type": "email_send",
+        "classification": "external_notification",
+        "fields": [
+          "operator.email"
+        ],
+        "rationale": "Notifies operator of daily summary; failure tolerated"
+      },
+      {
+        "type": "ai_agent_invocation",
+        "classification": "data_processing",
+        "fields": [
+          "tenantId",
+          "messages",
+          "customers"
+        ],
+        "rationale": "buildMorningSummary uses AI to generate summary from business data"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "morning-summaries",
+      "scheduled-notifications"
+    ],
+    "rationale": "Owns the morning summary job lifecycle, idempotency tracking, and orchestration of summary generation/delivery"
+  }
+}

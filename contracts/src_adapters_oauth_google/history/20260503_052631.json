@@ -1,0 +1,538 @@
+{
+  "component_id": "src_adapters_oauth_google",
+  "name": "Google OAuth 2.0 Provider",
+  "description": "Google OAuth 2.0 provider implementation with calendar and Gmail scopes. Handles authorization URL generation, authorization code exchange for tokens, and refresh token operations. Uses offline access mode to obtain refresh tokens and forces consent prompt for explicit scope grants.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TokenResponse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "access_token",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "OAuth access token",
+          "validators": []
+        },
+        {
+          "name": "refresh_token",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "OAuth refresh token for obtaining new access tokens",
+          "validators": []
+        },
+        {
+          "name": "expires_in",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Token lifetime in seconds",
+          "validators": []
+        },
+        {
+          "name": "scope",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Granted scopes (space-delimited)",
+          "validators": []
+        },
+        {
+          "name": "token_type",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Token type (usually 'Bearer')",
+          "validators": []
+        },
+        {
+          "name": "id_token",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "OpenID Connect ID token",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Raw OAuth token response from Google's token endpoint",
+      "owner_component": ""
+    },
+    {
+      "name": "GoogleOauthConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "clientId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Google OAuth client ID",
+          "validators": []
+        },
+        {
+          "name": "clientSecret",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Google OAuth client secret",
+          "validators": []
+        },
+        {
+          "name": "scopes",
+          "type_ref": "Array<string>",
+          "required": false,
+          "default": "",
+          "description": "OAuth scopes to request (defaults to calendar, gmail, openid, email)",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": false,
+          "default": "",
+          "description": "Override fetch implementation (for testing)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for Google OAuth provider",
+      "owner_component": ""
+    },
+    {
+      "name": "GoogleOauthProvider",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Always 'google'",
+          "validators": []
+        },
+        {
+          "name": "config",
+          "type_ref": "GoogleOauthConfig",
+          "required": true,
+          "default": "",
+          "description": "Provider configuration",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": true,
+          "default": "",
+          "description": "Fetch implementation (defaults to global fetch)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Google OAuth 2.0 provider implementing the OauthProvider interface",
+      "owner_component": ""
+    },
+    {
+      "name": "BuildAuthUrlArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "redirectUri",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth redirect URI",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "CSRF protection state parameter",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for building authorization URL",
+      "owner_component": ""
+    },
+    {
+      "name": "ExchangeCodeArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "code",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Authorization code from OAuth callback",
+          "validators": []
+        },
+        {
+          "name": "redirectUri",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth redirect URI (must match auth request)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for exchanging authorization code for tokens",
+      "owner_component": ""
+    },
+    {
+      "name": "TokenSet",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "accessToken",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth access token",
+          "validators": []
+        },
+        {
+          "name": "refreshToken",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "OAuth refresh token or null",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Token expiration timestamp or null",
+          "validators": []
+        },
+        {
+          "name": "scope",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Granted scopes",
+          "validators": []
+        },
+        {
+          "name": "tokenType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Token type",
+          "validators": []
+        },
+        {
+          "name": "idToken",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "OpenID Connect ID token or null",
+          "validators": []
+        },
+        {
+          "name": "extra",
+          "type_ref": "object",
+          "required": true,
+          "default": "",
+          "description": "Additional provider-specific data",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Normalized OAuth token set returned by provider",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "GoogleOauthProvider.constructor",
+      "description": "Initializes Google OAuth provider with client credentials and configuration. Sets fetchImpl to provided implementation or defaults to global fetch.",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "GoogleOauthConfig",
+          "required": true,
+          "default": "",
+          "description": "OAuth provider configuration including client ID, secret, and optional scopes",
+          "validators": []
+        }
+      ],
+      "output_type": "GoogleOauthProvider",
+      "error_cases": [],
+      "preconditions": [
+        "config.clientId must be provided",
+        "config.clientSecret must be provided"
+      ],
+      "postconditions": [
+        "vendor field is set to 'google'",
+        "fetchImpl is set to config.fetchImpl or global fetch"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "GoogleOauthProvider.buildAuthUrl",
+      "description": "Builds Google OAuth 2.0 authorization URL with required parameters including offline access and consent prompt. Uses configured scopes or default calendar/gmail scopes.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "BuildAuthUrlArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains redirectUri and state parameter",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "args.redirectUri must be a valid URI",
+        "args.state must be provided for CSRF protection"
+      ],
+      "postconditions": [
+        "Returns URL string starting with https://accounts.google.com/o/oauth2/v2/auth",
+        "URL includes client_id, redirect_uri, response_type=code, scope, state, access_type=offline, prompt=consent, include_granted_scopes=true"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "GoogleOauthProvider.exchangeCodeForTokens",
+      "description": "Exchanges authorization code for access and refresh tokens by POSTing to Google's token endpoint with grant_type=authorization_code.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ExchangeCodeArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains authorization code and redirect URI",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TokenSet>",
+      "error_cases": [
+        {
+          "name": "token_exchange_failed",
+          "condition": "HTTP response status is not ok (2xx)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "google token exchange failed: {status} {response_body}"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.code must be a valid authorization code",
+        "args.redirectUri must match the URI used in buildAuthUrl"
+      ],
+      "postconditions": [
+        "Returns TokenSet with accessToken populated",
+        "refreshToken is populated or null",
+        "expiresAt is calculated from expires_in or null",
+        "scope contains granted scopes",
+        "tokenType defaults to 'Bearer' if not provided",
+        "idToken is populated or null",
+        "extra is empty object"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes network POST request to https://oauth2.googleapis.com/token"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "https://oauth2.googleapis.com/token",
+          "description": "Token exchange with Google OAuth endpoint"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "GoogleOauthProvider.refreshAccessToken",
+      "description": "Refreshes access token using a refresh token by POSTing to Google's token endpoint with grant_type=refresh_token.",
+      "inputs": [
+        {
+          "name": "refreshToken",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Valid OAuth refresh token",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TokenSet>",
+      "error_cases": [
+        {
+          "name": "token_refresh_failed",
+          "condition": "HTTP response status is not ok (2xx) - invalid or expired refresh token",
+          "error_type": "Error",
+          "error_data": {
+            "message": "google token exchange failed: {status} {response_body}"
+          }
+        }
+      ],
+      "preconditions": [
+        "refreshToken must be a valid refresh token obtained from previous authorization"
+      ],
+      "postconditions": [
+        "Returns TokenSet with new accessToken",
+        "refreshToken may be null (Google may or may not return new refresh token)",
+        "expiresAt is calculated from expires_in or null",
+        "scope contains granted scopes",
+        "tokenType defaults to 'Bearer' if not provided",
+        "idToken may be populated or null",
+        "extra is empty object"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes network POST request to https://oauth2.googleapis.com/token"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "https://oauth2.googleapis.com/token",
+          "description": "Token refresh with Google OAuth endpoint"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "GoogleOauthProvider.postTokenRequest",
+      "description": "Private helper that POSTs token request to Google OAuth endpoint and transforms response into normalized TokenSet. Handles error responses and missing optional fields.",
+      "inputs": [
+        {
+          "name": "body",
+          "type_ref": "URLSearchParams",
+          "required": true,
+          "default": "",
+          "description": "Form-encoded request body with grant_type and credentials",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TokenSet>",
+      "error_cases": [
+        {
+          "name": "http_error",
+          "condition": "Response status is not ok (2xx)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "google token exchange failed: {status} {response_text}"
+          }
+        }
+      ],
+      "preconditions": [
+        "body must contain required OAuth parameters (grant_type, client_id, client_secret, etc.)"
+      ],
+      "postconditions": [
+        "Returns normalized TokenSet with all fields populated (using defaults for missing optional fields)",
+        "accessToken defaults to empty string if missing",
+        "refreshToken is null if not present in response",
+        "expiresAt is calculated as Date.now() + expires_in * 1000 or null",
+        "scope defaults to empty string if missing",
+        "tokenType defaults to 'Bearer' if missing",
+        "idToken is null if not present",
+        "extra is always empty object"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes network POST request to https://oauth2.googleapis.com/token"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "https://oauth2.googleapis.com/token",
+          "description": "Generic token request to Google OAuth endpoint"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./interface.js"
+  ],
+  "dependency_contracts": {
+    "./interface.js": [
+      "BuildAuthUrlArgs",
+      "ExchangeCodeArgs",
+      "OauthProvider",
+      "TokenSet"
+    ]
+  },
+  "invariants": [
+    "AUTH_URL is always 'https://accounts.google.com/o/oauth2/v2/auth'",
+    "TOKEN_URL is always 'https://oauth2.googleapis.com/token'",
+    "DEFAULT_SCOPES includes calendar.events, calendar.readonly, gmail.send, gmail.readonly, openid, email",
+    "vendor field is always 'google'",
+    "Authorization URLs always include access_type=offline and prompt=consent for refresh token and explicit consent",
+    "All token requests use application/x-www-form-urlencoded content type",
+    "TokenSet.extra is always an empty object {}"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "OAuth adapter makes external network calls to Google APIs but does not directly read or write to application data tiers. Token data is returned to caller for persistence.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "access_token",
+          "refresh_token",
+          "expires_in",
+          "scope",
+          "token_type",
+          "id_token"
+        ],
+        "rationale": "Communicates with Google OAuth 2.0 endpoints to exchange authorization codes and refresh tokens"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "oauth_google"
+    ],
+    "rationale": "Owns Google OAuth 2.0 provider implementation including authorization flow, token exchange, and refresh logic"
+  }
+}

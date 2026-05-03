@@ -1,0 +1,268 @@
+{
+  "component_id": "src_domain_compliance",
+  "name": "Domain Compliance Types",
+  "description": "Pure type definitions for the pluggable, composable compliance framework. Defines component states, modification layers, detection questions, operator actions, and component specifications for per-tenant regulatory requirements (TCPA, HIPAA, state licensing). No IO, no registry - types only.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ComplianceComponentState",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "inactive",
+        "pending_operator_action",
+        "active",
+        "suspended",
+        "deprecated"
+      ],
+      "inner_types": [],
+      "description": "State a tenant's component activation is in. Mirrors the column CHECK constraint in migration 20260502230304.",
+      "owner_component": ""
+    },
+    {
+      "name": "ComplianceLayer",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "prompt",
+        "capability",
+        "review_class",
+        "logging",
+        "audit",
+        "retention",
+        "onboarding",
+        "vendor"
+      ],
+      "inner_types": [],
+      "description": "The eight modification layers a component can touch. A component declares which layers it modifies; the framework consults the declaration at activation and at each enforcement point.",
+      "owner_component": ""
+    },
+    {
+      "name": "ComplianceDetectionQuestion",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for the detection question",
+          "validators": []
+        },
+        {
+          "name": "prompt",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The question text presented to the operator",
+          "validators": []
+        },
+        {
+          "name": "followUps",
+          "type_ref": "list[ComplianceDetectionQuestion]",
+          "required": false,
+          "default": "",
+          "description": "Tree-structured: a 'yes' on the parent reveals the followUps",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Detection question the onboarder asks to decide whether a component applies. yes triggers activation (or pending_operator_action if further config is required); no leaves the component inactive.",
+      "owner_component": ""
+    },
+    {
+      "name": "ComplianceOperatorAction",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for the operator action",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable description of the action required",
+          "validators": []
+        },
+        {
+          "name": "blocks",
+          "type_ref": "BlocksType",
+          "required": true,
+          "default": "",
+          "description": "What this action blocks until resolved: 'activation' (component cannot become active) or 'specific_capabilities' (component is partially active; some rules are held until the action completes)",
+          "validators": []
+        },
+        {
+          "name": "resolveVia",
+          "type_ref": "ResolveViaType",
+          "required": true,
+          "default": "",
+          "description": "How this action is resolved",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Operator-side action that gates activation (BAA signing, license proof, jurisdiction declaration). Tracked by the framework as 'pending_operator_action' until resolved.",
+      "owner_component": ""
+    },
+    {
+      "name": "BlocksType",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "activation",
+        "specific_capabilities"
+      ],
+      "inner_types": [],
+      "description": "What an operator action blocks until resolved",
+      "owner_component": ""
+    },
+    {
+      "name": "ResolveViaType",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "document_signature",
+        "external_lookup",
+        "manual_verification",
+        "self_attestation"
+      ],
+      "inner_types": [],
+      "description": "Resolution mechanism for operator actions",
+      "owner_component": ""
+    },
+    {
+      "name": "ComplianceComponentSpec",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Registry key. Snake_case; matches the component_id stored on tenant_compliance_components",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable name (UI surface)",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One-line description for the catalog",
+          "validators": []
+        },
+        {
+          "name": "version",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Semver. Bumped when the regulation or implementation changes materially. Operators may need to re-acknowledge after a major version bump",
+          "validators": []
+        },
+        {
+          "name": "layers",
+          "type_ref": "list[ComplianceLayer]",
+          "required": true,
+          "default": "",
+          "description": "Layers this component modifies. Used by the framework for documentation, UI surfacing, and routing of enforcement calls",
+          "validators": []
+        },
+        {
+          "name": "requires",
+          "type_ref": "list[string]",
+          "required": true,
+          "default": "",
+          "description": "Component IDs that must also be active for this one to activate",
+          "validators": []
+        },
+        {
+          "name": "conflicts",
+          "type_ref": "list[string]",
+          "required": true,
+          "default": "",
+          "description": "Component IDs that cannot coexist with this one",
+          "validators": []
+        },
+        {
+          "name": "bundles",
+          "type_ref": "list[string]",
+          "required": true,
+          "default": "",
+          "description": "Component IDs typically activated together",
+          "validators": []
+        },
+        {
+          "name": "detectionQuestions",
+          "type_ref": "list[ComplianceDetectionQuestion]",
+          "required": true,
+          "default": "",
+          "description": "Onboarder-facing detection questions",
+          "validators": []
+        },
+        {
+          "name": "operatorActions",
+          "type_ref": "list[ComplianceOperatorAction]",
+          "required": true,
+          "default": "",
+          "description": "Operator-side actions required before the component fully activates (BAA, license proof, etc.)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Full specification for a compliance component, including metadata, layers, dependencies, and required actions",
+      "owner_component": ""
+    }
+  ],
+  "functions": [],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "ComplianceComponentState values must match the CHECK constraint in migration 20260502230304",
+    "ComplianceLayer defines exactly eight modification layers",
+    "ComplianceDetectionQuestion.followUps creates a tree structure (recursive type)",
+    "ComplianceComponentSpec.id must be snake_case and match tenant_compliance_components.component_id",
+    "ComplianceComponentSpec.version must be valid semver",
+    "Component dependencies (requires) must not create cycles",
+    "Component conflicts must be bidirectional (if A conflicts with B, B conflicts with A)",
+    "All readonly fields enforce immutability at the type level"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Pure type module with no IO. No database reads or writes. The registry lives in src/compliance/registry.ts; this module only defines types.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "compliance_component_types",
+      "regulatory_framework_types"
+    ],
+    "rationale": "This module is the authoritative source for compliance component type definitions. It defines the type system for the pluggable compliance framework, including states, layers, and specifications that other modules must respect."
+  }
+}

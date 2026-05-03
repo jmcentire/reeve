@@ -1,0 +1,553 @@
+{
+  "component_id": "src_persistence_customer-emails",
+  "name": "Customer Email Persistence",
+  "description": "Manages customer email associations with case-insensitive (citext) comparison. Emails are normalized to lowercase at insert. Used by dedup logic when inbound emails arrive — looks up customers by from-address. Provides find-or-create semantics to ensure single customer per email address within a tenant.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CustomerEmail",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for this email association",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "The customer this email belongs to",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The email address (normalized to lowercase)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A customer email association record",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email association ID",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Customer ID as stored in database",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address from database",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row representation for customer_emails table",
+      "owner_component": ""
+    },
+    {
+      "name": "FindOrCreateByEmailResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "The customer ID (existing or newly created)",
+          "validators": []
+        },
+        {
+          "name": "customer",
+          "type_ref": "Customer",
+          "required": true,
+          "default": "",
+          "description": "The full customer object",
+          "validators": []
+        },
+        {
+          "name": "created",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if a new customer was created, false if existing customer was found",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of find-or-create operation indicating whether customer was found or newly created",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Customer ID",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant ID",
+          "validators": []
+        },
+        {
+          "name": "display_name",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Customer display name",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Customer notes",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "CustomerStatus",
+          "required": true,
+          "default": "",
+          "description": "Customer status (active, archived, or merged)",
+          "validators": []
+        },
+        {
+          "name": "merged_into_id",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "ID of customer this was merged into",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Creation timestamp",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Last update timestamp",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row representation for customers table",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "active",
+        "archived",
+        "merged"
+      ],
+      "inner_types": [],
+      "description": "Customer status values",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "findCustomerByEmail",
+      "description": "Looks up a customer by email address using case-insensitive comparison. Normalizes input email to lowercase before querying the database.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant context for the query",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address to search for (will be normalized to lowercase)",
+          "validators": []
+        }
+      ],
+      "output_type": "CustomerEmail | null",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails or connection error",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "email must be a non-empty string"
+      ],
+      "postconditions": [
+        "Returns CustomerEmail if a matching email is found in the tenant",
+        "Returns null if no matching email exists",
+        "Email in result is as stored in database (lowercase normalized)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Database read from customer_emails table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customer_emails table via SQL query",
+          "description": "Executes SELECT query with LIMIT 1"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "attachEmailToCustomer",
+      "description": "Associates an email address with a customer. Uses INSERT ... ON CONFLICT to handle duplicate emails — if the email already exists for the tenant, returns the existing association without modification (idempotent behavior for existing emails).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant context",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "The customer to attach the email to",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address to attach (will be normalized to lowercase)",
+          "validators": []
+        }
+      ],
+      "output_type": "CustomerEmail",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database INSERT returns no row (RETURNING clause produces empty result)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "attachEmailToCustomer returned no row"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails or connection error",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "customerId must reference an existing customer",
+        "email must be a non-empty string"
+      ],
+      "postconditions": [
+        "Returns CustomerEmail association",
+        "Email is normalized to lowercase in database",
+        "If email already exists for tenant, returns existing association (ON CONFLICT keeps existing customer_id)",
+        "Database contains customer_emails row for (tenant_id, email)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to customer_emails table (INSERT or no-op on conflict)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "customer_emails table via SQL INSERT",
+          "description": "Inserts new row or no-op on conflict (tenant_id, email)"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findOrCreateCustomerByEmail",
+      "description": "Finds a customer by email address; if no match exists, creates a new customer with the supplied display name (or email itself when no display name provided) and attaches the email. This is the canonical cross-channel dedup path for creating customers from external identifiers. Hints (displayName, notes) are ONLY applied when creating a fresh customer — existing customers are returned unchanged to preserve operator curation.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant context",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address to find or create customer for",
+          "validators": []
+        },
+        {
+          "name": "displayNameHint",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "null",
+          "description": "Display name to use if creating new customer (ignored if customer exists)",
+          "validators": []
+        },
+        {
+          "name": "notesHint",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "null",
+          "description": "Notes to use if creating new customer (ignored if customer exists)",
+          "validators": []
+        }
+      ],
+      "output_type": "FindOrCreateByEmailResult",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database operations fail",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "CustomerLoadError",
+          "condition": "Customer found by email but loadCustomer fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "CustomerCreationError",
+          "condition": "createCustomer fails when creating new customer",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "AttachEmailError",
+          "condition": "attachEmailToCustomer fails after customer creation",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "email must be a non-empty string"
+      ],
+      "postconditions": [
+        "Returns FindOrCreateByEmailResult with customer and created flag",
+        "If customer exists for email: returns existing customer with created=false, hints ignored",
+        "If customer does not exist: creates new customer with displayName = displayNameHint ?? email.toLowerCase(), attaches email, returns with created=true",
+        "After successful return, email is associated with exactly one customer in the tenant"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "May create new customer (via createCustomer)",
+        "May write to customer_emails table (via attachEmailToCustomer)",
+        "Reads from customer_emails and customers tables"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customer_emails and customers tables",
+          "description": "Queries for existing customer by email"
+        },
+        {
+          "kind": "writes_file",
+          "target": "customers and customer_emails tables",
+          "description": "May insert new customer and email association if not found"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "loadCustomer",
+      "description": "Internal function to load a full Customer object by ID within a tenant context. Queries the customers table and reconstructs the Customer domain object.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant context",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "The customer ID to load",
+          "validators": []
+        }
+      ],
+      "output_type": "Customer",
+      "error_cases": [
+        {
+          "name": "CustomerNotFound",
+          "condition": "No customer with given ID exists in tenant",
+          "error_type": "Error",
+          "error_data": {
+            "message": "customer ${id} not found in tenant ${tenantId}"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails or connection error",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "id must reference an existing customer"
+      ],
+      "postconditions": [
+        "Returns fully populated Customer object",
+        "Customer object matches database row",
+        "mergedIntoId is converted from string to CustomerId or null"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from customers table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customers table via SQL SELECT",
+          "description": "Queries single customer by ID"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./customers",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "Customer",
+      "CustomerId",
+      "TenantId",
+      "customerId (converter function)"
+    ],
+    "./customers": [
+      "createCustomer"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All email addresses are normalized to lowercase before database storage",
+    "Email comparisons use citext (case-insensitive text) type in PostgreSQL",
+    "Within a tenant, each email address maps to exactly one customer (enforced by unique constraint on tenant_id, email)",
+    "findOrCreateCustomerByEmail is the canonical cross-channel dedup path — other code should not create customers from external identifiers",
+    "Display name and notes hints are only applied on customer creation, never on update (preserves operator curation)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "customer_emails table",
+      "customers table"
+    ],
+    "writes": [
+      "customer_emails table",
+      "customers table (via createCustomer)"
+    ],
+    "rationale": "Persistence layer for customer email associations. Reads and writes to customer_emails and customers tables within tenant-scoped database context.",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "customer_data",
+        "fields": [
+          "email",
+          "customer_id",
+          "display_name",
+          "notes",
+          "status"
+        ],
+        "rationale": "Queries customer email associations and customer records for dedup and lookup"
+      },
+      {
+        "type": "database_write",
+        "classification": "customer_data",
+        "fields": [
+          "email",
+          "customer_id",
+          "tenant_id"
+        ],
+        "rationale": "Creates email associations and customers when processing inbound emails"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "customer-email-associations"
+    ],
+    "rationale": "Owns the mapping between email addresses and customers within a tenant. Authoritative source for email-based customer dedup logic."
+  }
+}

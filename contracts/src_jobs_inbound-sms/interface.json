@@ -1,0 +1,312 @@
+{
+  "component_id": "src_jobs_inbound-sms",
+  "name": "Inbound SMS Orchestrator",
+  "description": "Orchestrates processing of inbound SMS messages from telephony vendors. Finds or creates customers and conversations, persists messages idempotently, and handles TCPA compliance keywords (STOP/START). Does not run receptionist agents; simply records the message for downstream processing.",
+  "version": 1,
+  "types": [
+    {
+      "name": "IngestInboundSmsArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for multi-tenant isolation",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Telephony vendor identifier (e.g. 'telnyx')",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "InboundSmsMessage",
+          "required": true,
+          "default": "",
+          "description": "Parsed inbound SMS message from telephony adapter",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for ingestInboundSms orchestrator",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestInboundSmsResult",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "IngestInboundSmsResultInserted",
+        "IngestInboundSmsResultDuplicate"
+      ],
+      "description": "Result of inbound SMS ingestion - either inserted or duplicate",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestInboundSmsResultInserted",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator field with value 'inserted'",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "Message",
+          "required": true,
+          "default": "",
+          "description": "The persisted message record",
+          "validators": []
+        },
+        {
+          "name": "customerCreated",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if a new customer record was created, false if existing",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Successful message insertion result",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestInboundSmsResultDuplicate",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Discriminator field with value 'duplicate'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Duplicate message detection result (already ingested)",
+      "owner_component": ""
+    },
+    {
+      "name": "InboundSmsMessage",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Parsed inbound SMS from telephony adapter (external type reference)",
+      "owner_component": "src_adapters_telephony_interface"
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier type (external type reference)",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "Message",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Persisted message record (external type reference)",
+      "owner_component": "src_persistence_messages"
+    }
+  ],
+  "functions": [
+    {
+      "name": "ingestInboundSms",
+      "description": "Idempotently processes an inbound SMS message by finding/creating the customer and conversation, inserting the message, and handling TCPA keywords. Returns 'duplicate' on retry (same external_id) without creating duplicate records.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IngestInboundSmsArgs",
+          "required": true,
+          "default": "",
+          "description": "Container object with tenantId, vendor, and parsed message",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestInboundSmsResult>",
+      "error_cases": [],
+      "preconditions": [
+        "args.tenantId must be a valid TenantId",
+        "args.vendor must be a string (e.g. 'telnyx')",
+        "args.message must be a valid InboundSmsMessage with fromNumber, externalId, body, and receivedAt"
+      ],
+      "postconditions": [
+        "Customer record exists for message.fromNumber under tenantId",
+        "Conversation exists for (tenantId, vendor, message.fromNumber)",
+        "Message is persisted with unique (vendor, externalId) if not duplicate",
+        "STOP keyword sets phone consent to 'revoked' with source 'stop_keyword'",
+        "START keyword sets phone consent to 'granted' with source 'explicit_optin'",
+        "Returns 'inserted' result with message and customerCreated flag on first ingestion",
+        "Returns 'duplicate' result on subsequent calls with same external_id"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "May create customer record in database",
+        "May create conversation record in database",
+        "May insert message record in database",
+        "May update phone consent state in database",
+        "Logs debug message when duplicate detected"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database.customers",
+          "description": "Finds or creates customer by phone number"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.conversations",
+          "description": "Finds or creates conversation for (tenant, vendor, phone)"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.messages",
+          "description": "Inserts inbound SMS message (idempotent on vendor+external_id)"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.phone_consent",
+          "description": "Records consent state on STOP/START keywords"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs duplicate detection at debug level"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "src.adapters.telephony.interface",
+    "src.compliance.tcpa",
+    "src.domain.types",
+    "src.observability.logger",
+    "src.persistence.conversations",
+    "src.persistence.customer-phones",
+    "src.persistence.messages"
+  ],
+  "dependency_contracts": {
+    "src.compliance.tcpa": [
+      "isStartKeyword",
+      "isStopKeyword"
+    ],
+    "src.observability.logger": [
+      "logger"
+    ],
+    "src.persistence.conversations": [
+      "createConversation",
+      "findConversationByExternalThread"
+    ],
+    "src.persistence.customer-phones": [
+      "findOrCreateCustomerByPhone",
+      "recordPhoneConsent"
+    ],
+    "src.persistence.messages": [
+      "insertInboundSms"
+    ]
+  },
+  "invariants": [
+    "SMS conversations are uniquely keyed by (vendor, customer-phone) tuple",
+    "Multiple phones for same customer create separate conversations (merge handled out-of-band)",
+    "Messages are deduplicated on (vendor, external_id) - insertInboundSms returns null for duplicates",
+    "STOP keywords always revoke consent regardless of TCPA activation status",
+    "START keywords grant consent via explicit opt-in mechanism",
+    "Implied consent is NOT captured automatically on first inbound (prevents overwriting prior revocation)",
+    "Customer creation is idempotent - findOrCreateCustomerByPhone handles existing customers",
+    "Conversation creation is idempotent - checked before createConversation call"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "database.customers",
+      "database.conversations",
+      "database.messages"
+    ],
+    "writes": [
+      "database.customers",
+      "database.conversations",
+      "database.messages",
+      "database.phone_consent"
+    ],
+    "rationale": "Orchestrator reads existing customer/conversation/message records to implement find-or-create pattern and idempotent message insertion. Writes new records when not found, and updates consent state based on TCPA keywords.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "customer_pii",
+        "fields": [
+          "phone_number",
+          "customer_id"
+        ],
+        "rationale": "Creates or updates customer records based on inbound SMS phone number"
+      },
+      {
+        "type": "database_write",
+        "classification": "conversation_metadata",
+        "fields": [
+          "conversation_id",
+          "external_thread_id",
+          "vendor"
+        ],
+        "rationale": "Creates conversation records keyed by vendor and phone number"
+      },
+      {
+        "type": "database_write",
+        "classification": "message_content",
+        "fields": [
+          "body_text",
+          "received_at",
+          "external_id"
+        ],
+        "rationale": "Persists inbound SMS message content and metadata"
+      },
+      {
+        "type": "database_write",
+        "classification": "consent_management",
+        "fields": [
+          "phone_e164",
+          "consent_state",
+          "consent_source"
+        ],
+        "rationale": "Records TCPA consent state changes based on STOP/START keywords"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "inbound_message_orchestration",
+      "tcpa_keyword_handling"
+    ],
+    "rationale": "This component owns the orchestration logic for inbound SMS ingestion and is the authoritative handler for TCPA keyword processing (STOP/START). It coordinates between persistence layers but does not own the underlying data models."
+  }
+}

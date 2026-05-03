@@ -1,0 +1,680 @@
+{
+  "component_id": "src_adapters_telephony_telnyx",
+  "name": "Telnyx Telephony Adapter",
+  "description": "Telnyx telephony adapter implementing the Telephony interface for SMS and voice communication. Handles outbound SMS via POST /v2/messages, inbound webhook verification using Ed25519 signatures, and voicemail recording via call control API. Uses per-tenant sender numbers from signet vault and platform-level API key. Primary v0 vendor with fetch-injectable testability for SMS and voice operations.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TelnyxAdapterConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "apiKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Platform-level API key for Telnyx messaging profile",
+          "validators": []
+        },
+        {
+          "name": "publicSigningKeyPem",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "PEM-encoded Ed25519 public key for webhook signature verification. Null rejects all webhooks.",
+          "validators": []
+        },
+        {
+          "name": "signet",
+          "type_ref": "SignetClient",
+          "required": true,
+          "default": "",
+          "description": "Vault client for retrieving per-tenant sender numbers",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": false,
+          "default": "",
+          "description": "Replaceable fetch implementation for testing",
+          "validators": []
+        },
+        {
+          "name": "apiBase",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Telnyx API base URL, defaults to https://api.telnyx.com",
+          "validators": []
+        },
+        {
+          "name": "nowMs",
+          "type_ref": "() => number",
+          "required": false,
+          "default": "",
+          "description": "Replaceable current timestamp function for testing",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for TelnyxAdapter including API key, signing key, and optional test dependencies",
+      "owner_component": ""
+    },
+    {
+      "name": "TelnyxSendResponse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "data",
+          "type_ref": "{ id?: string }",
+          "required": false,
+          "default": "",
+          "description": "Data object containing message ID",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Response shape from Telnyx /v2/messages endpoint",
+      "owner_component": ""
+    },
+    {
+      "name": "TelnyxAdapter",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor identifier, always 'telnyx'",
+          "validators": []
+        },
+        {
+          "name": "config",
+          "type_ref": "TelnyxAdapterConfig",
+          "required": true,
+          "default": "",
+          "description": "Adapter configuration",
+          "validators": []
+        },
+        {
+          "name": "apiBase",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Resolved API base URL",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": true,
+          "default": "",
+          "description": "Resolved fetch implementation",
+          "validators": []
+        },
+        {
+          "name": "nowMs",
+          "type_ref": "() => number",
+          "required": true,
+          "default": "",
+          "description": "Resolved timestamp function",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Telnyx telephony adapter implementing Telephony interface",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "TelnyxAdapter.constructor",
+      "description": "Constructs a TelnyxAdapter instance, resolving optional config fields to defaults",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "TelnyxAdapterConfig",
+          "required": true,
+          "default": "",
+          "description": "Adapter configuration",
+          "validators": []
+        }
+      ],
+      "output_type": "TelnyxAdapter",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "apiBase is set to config.apiBase or DEFAULT_API_BASE ('https://api.telnyx.com')",
+        "fetchImpl is set to config.fetchImpl or global fetch",
+        "nowMs is set to config.nowMs or () => Date.now()",
+        "vendor is set to 'telnyx'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Stores configuration in instance fields"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "instance fields",
+          "description": "Initializes adapter instance fields"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "TelnyxAdapter.sendSms",
+      "description": "Sends an SMS message via Telnyx /v2/messages API. Retrieves sender number from signet vault and posts message to Telnyx.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "SendSmsArgs",
+          "required": true,
+          "default": "",
+          "description": "SMS send parameters including tenantId, to number, and body",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<SendSmsResult>",
+      "error_cases": [
+        {
+          "name": "no_sender_number",
+          "condition": "signet.get returns null for (tenantId, 'telnyx', 'sender_number')",
+          "error_type": "Error",
+          "error_data": {
+            "message": "telnyx adapter: no sender_number in vault for tenant {tenantId} (provision the tenant's Telnyx number first)"
+          }
+        },
+        {
+          "name": "http_error",
+          "condition": "Telnyx API returns non-2xx status",
+          "error_type": "Error",
+          "error_data": {
+            "message": "telnyx sendSms: HTTP {status} — {body}"
+          }
+        },
+        {
+          "name": "missing_id",
+          "condition": "Response JSON missing data.id field",
+          "error_type": "Error",
+          "error_data": {
+            "message": "telnyx sendSms: response missing data.id"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must have a sender_number in signet vault",
+        "config.apiKey must be valid"
+      ],
+      "postconditions": [
+        "Returns SendSmsResult with externalId from response.data.id and fromNumber",
+        "HTTP POST to {apiBase}/v2/messages with Bearer auth and JSON body"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "HTTP POST to Telnyx API",
+        "Reads from signet vault"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Telnyx /v2/messages API",
+          "description": "Sends SMS via Telnyx REST API"
+        },
+        {
+          "kind": "reads_file",
+          "target": "signet vault",
+          "description": "Retrieves sender_number credential"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "TelnyxAdapter.parseInboundSms",
+      "description": "Parses and verifies an inbound SMS webhook from Telnyx. Verifies Ed25519 signature and extracts message data.",
+      "inputs": [
+        {
+          "name": "req",
+          "type_ref": "InboundSmsRequest",
+          "required": true,
+          "default": "",
+          "description": "Webhook request with headers and body",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ParseInboundSmsResult>",
+      "error_cases": [],
+      "preconditions": [
+        "config.publicSigningKeyPem must be non-null for successful verification",
+        "req.headers must contain telnyx-signature-ed25519 and telnyx-timestamp",
+        "Timestamp must be within SIGNATURE_TOLERANCE_MS (5 minutes)"
+      ],
+      "postconditions": [
+        "Returns { kind: 'invalid_signature' } if signature verification fails",
+        "Returns { kind: 'malformed' } if JSON parsing or field extraction fails",
+        "Returns { kind: 'unsupported_event' } if event_type is not 'message.received'",
+        "Returns { kind: 'message', message } on successful parse with InboundSmsMessage"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "TelnyxAdapter.parseInboundVoice",
+      "description": "Parses and verifies an inbound voice webhook from Telnyx. Verifies Ed25519 signature and extracts voice event data.",
+      "inputs": [
+        {
+          "name": "req",
+          "type_ref": "InboundSmsRequest",
+          "required": true,
+          "default": "",
+          "description": "Webhook request with headers and body",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ParseInboundVoiceResult>",
+      "error_cases": [],
+      "preconditions": [
+        "config.publicSigningKeyPem must be non-null for successful verification",
+        "req.headers must contain telnyx-signature-ed25519 and telnyx-timestamp",
+        "Timestamp must be within SIGNATURE_TOLERANCE_MS (5 minutes)"
+      ],
+      "postconditions": [
+        "Returns { kind: 'invalid_signature' } if signature verification fails",
+        "Returns { kind: 'malformed' } if JSON parsing or field extraction fails",
+        "Returns { kind: 'unsupported_event' } if event_type is not call.initiated, call.recording.saved, or call.transcription",
+        "Returns { kind: 'event', event } on successful parse with InboundVoiceEvent"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "TelnyxAdapter.answerWithVoicemail",
+      "description": "Answers an incoming call and sets up voicemail recording. Chains four call control actions: answer, speak greeting, start recording with transcription, and auto-hangup on completion.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AnswerWithVoicemailArgs",
+          "required": true,
+          "default": "",
+          "description": "Call control ID, greeting text, and optional max recording length",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "call_control_error",
+          "condition": "Any call control action (answer, speak, record_start) returns non-2xx",
+          "error_type": "Error",
+          "error_data": {
+            "message": "telnyx call control {action}: HTTP {status} — {error}"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.callControlId must be a valid Telnyx call control ID"
+      ],
+      "postconditions": [
+        "Call is answered",
+        "Greeting is spoken using TTS (female voice, en-US)",
+        "Recording is started (mp3, single channel, with transcription enabled)",
+        "maxLengthSeconds defaults to 120 if not provided",
+        "Telnyx handles auto-hangup on caller disconnect or max_length reached"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "HTTP POST to Telnyx call control API (3 calls: answer, speak, record_start)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Telnyx /v2/calls/{id}/actions/answer",
+          "description": "Answers the call"
+        },
+        {
+          "kind": "network_call",
+          "target": "Telnyx /v2/calls/{id}/actions/speak",
+          "description": "Speaks greeting via TTS"
+        },
+        {
+          "kind": "network_call",
+          "target": "Telnyx /v2/calls/{id}/actions/record_start",
+          "description": "Starts recording with transcription"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "TelnyxAdapter.callControl",
+      "description": "Private method to execute a Telnyx call control action. Posts to /v2/calls/{callControlId}/actions/{action}.",
+      "inputs": [
+        {
+          "name": "callControlId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Telnyx call control identifier",
+          "validators": []
+        },
+        {
+          "name": "action",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Action verb (answer, speak, record_start, etc.)",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Action-specific parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "http_error",
+          "condition": "Telnyx API returns non-2xx status",
+          "error_type": "Error",
+          "error_data": {
+            "message": "telnyx call control {action}: HTTP {status} — {error}"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "HTTP POST to {apiBase}/v2/calls/{callControlId}/actions/{action} with Bearer auth and JSON body"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "HTTP POST to Telnyx call control API"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Telnyx call control API",
+          "description": "Executes call control action"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "TelnyxAdapter.verifyAndParse",
+      "description": "Private method to verify Ed25519 webhook signature and parse JSON body. Shared by parseInboundSms and parseInboundVoice.",
+      "inputs": [
+        {
+          "name": "req",
+          "type_ref": "InboundSmsRequest",
+          "required": true,
+          "default": "",
+          "description": "Webhook request with headers and body",
+          "validators": []
+        }
+      ],
+      "output_type": "{ kind: 'json'; parsed: unknown } | { kind: 'invalid_signature' } | { kind: 'malformed' }",
+      "error_cases": [],
+      "preconditions": [
+        "config.publicSigningKeyPem must be non-null to pass verification",
+        "req.headers['telnyx-signature-ed25519'] must be present and base64-encoded",
+        "req.headers['telnyx-timestamp'] must be present and a valid number",
+        "Timestamp must be within SIGNATURE_TOLERANCE_MS (300000ms = 5 minutes)"
+      ],
+      "postconditions": [
+        "Returns { kind: 'invalid_signature' } if publicSigningKeyPem is null",
+        "Returns { kind: 'invalid_signature' } if required headers are missing",
+        "Returns { kind: 'invalid_signature' } if timestamp is not finite or out of tolerance",
+        "Returns { kind: 'invalid_signature' } if Ed25519 verification fails or throws",
+        "Returns { kind: 'malformed' } if JSON.parse fails",
+        "Returns { kind: 'json', parsed } if all checks pass"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "TelnyxAdapter.senderNumberFor",
+      "description": "Private method to retrieve per-tenant sender number from signet vault.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "no_sender_number",
+          "condition": "signet.get returns null or undefined",
+          "error_type": "Error",
+          "error_data": {
+            "message": "telnyx adapter: no sender_number in vault for tenant {tenantId} (provision the tenant's Telnyx number first)"
+          }
+        }
+      ],
+      "preconditions": [
+        "Tenant must have a sender_number credential in signet vault at (tenantId, 'telnyx', 'sender_number')"
+      ],
+      "postconditions": [
+        "Returns the sender number string from vault"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from signet vault"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "signet vault",
+          "description": "Retrieves sender_number credential"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shapeInboundEvent",
+      "description": "Transforms parsed Telnyx webhook JSON into ParseInboundSmsResult. Extracts message.received events into InboundSmsMessage.",
+      "inputs": [
+        {
+          "name": "parsed",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Parsed JSON from webhook body",
+          "validators": []
+        }
+      ],
+      "output_type": "ParseInboundSmsResult",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns { kind: 'malformed' } if parsed is not an object or missing required fields",
+        "Returns { kind: 'unsupported_event', event } if event_type is not 'message.received'",
+        "Returns { kind: 'malformed' } if payload is missing or required fields (id, from.phone_number, to[0].phone_number) are missing",
+        "Returns { kind: 'message', message } with InboundSmsMessage if all fields are present",
+        "message.receivedAt defaults to new Date() if received_at is missing",
+        "message.body defaults to empty string if text is missing",
+        "message.raw contains the original payload"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "shapeInboundVoiceEvent",
+      "description": "Transforms parsed Telnyx webhook JSON into ParseInboundVoiceResult. Handles call.initiated, call.recording.saved, and call.transcription events.",
+      "inputs": [
+        {
+          "name": "parsed",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Parsed JSON from webhook body",
+          "validators": []
+        }
+      ],
+      "output_type": "ParseInboundVoiceResult",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns { kind: 'malformed' } if parsed is not an object or missing required structure",
+        "Returns { kind: 'unsupported_event', event } if event_type is not call.initiated, call.recording.saved, or call.transcription",
+        "For call.initiated: returns { kind: 'event', event } with callId, callControlId, fromNumber, toNumber, initiatedAt",
+        "For call.recording.saved: returns { kind: 'event', event } with callId, recordingId, recordingUrl (mp3 preferred), format, durationSeconds (always 0 in this implementation)",
+        "For call.transcription: returns { kind: 'event', event } with callId, transcriptionId, transcript, language",
+        "Returns { kind: 'malformed' } if required fields for event type are missing",
+        "event.raw contains the original payload for all event types"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readString",
+      "description": "Safely extracts a non-empty string from unknown value, returning null otherwise.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value to extract string from",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns the string if value is typeof string and length > 0",
+        "Returns null if value is not a string or is empty string"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "safeText",
+      "description": "Safely extracts text from Response, returning empty string if extraction fails.",
+      "inputs": [
+        {
+          "name": "response",
+          "type_ref": "Response",
+          "required": true,
+          "default": "",
+          "description": "Fetch Response object",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns await response.text() if successful",
+        "Returns empty string if response.text() throws"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:crypto",
+    "../../domain/types.js",
+    "../../signet/interface.js",
+    "./interface.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "VENDOR constant is 'telnyx'",
+    "SENDER_NUMBER_KEY constant is 'sender_number'",
+    "DEFAULT_API_BASE is 'https://api.telnyx.com'",
+    "SIGNATURE_TOLERANCE_MS is 300000 (5 minutes)",
+    "Webhook signature verification requires both telnyx-signature-ed25519 and telnyx-timestamp headers",
+    "Signed payload format is '{timestamp}|{raw_body}'",
+    "Ed25519 public key verification uses createPublicKey and cryptoVerify from node:crypto",
+    "Null publicSigningKeyPem always rejects webhook requests",
+    "All HTTP calls use Bearer authentication with config.apiKey",
+    "Sender numbers are stored per-tenant in signet vault at (tenantId, 'telnyx', 'sender_number')",
+    "API key is platform-level (single Messaging Profile for all v0 tenants)",
+    "answerWithVoicemail defaults maxLengthSeconds to 120",
+    "Voice greeting uses female voice, en-US language",
+    "Recording format is mp3, single channel",
+    "Recording includes automatic transcription (transcription: true, transcription_language: 'en')",
+    "Only message.received SMS events are processed; other SMS events return unsupported_event",
+    "Voice events processed: call.initiated, call.recording.saved, call.transcription",
+    "Recording URL prefers mp3 over wav from recording_urls object",
+    "callId fallback: call_session_id ?? call_leg_id",
+    "receivedAt defaults to new Date() if received_at is missing",
+    "message.body defaults to empty string if text is missing"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "signet_vault"
+    ],
+    "writes": [],
+    "rationale": "Adapter reads tenant-specific sender numbers from vault and makes external API calls to Telnyx for SMS/voice operations",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "Telnyx /v2/messages",
+          "Telnyx /v2/calls/{id}/actions/{action}"
+        ],
+        "rationale": "Makes HTTP requests to Telnyx REST API for SMS sending and call control"
+      },
+      {
+        "type": "reads_vault",
+        "classification": "credential_access",
+        "fields": [
+          "sender_number per tenant"
+        ],
+        "rationale": "Retrieves per-tenant Telnyx sender phone numbers from signet vault"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "telnyx_telephony_operations"
+    ],
+    "rationale": "Owns integration with Telnyx API for SMS and voice, including webhook signature verification and call control"
+  }
+}

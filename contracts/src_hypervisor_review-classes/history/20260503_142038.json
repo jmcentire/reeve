@@ -1,0 +1,184 @@
+{
+  "component_id": "src_hypervisor_review-classes",
+  "name": "Review Class Registry",
+  "description": "Registry mapping action types to review classes (routine, standard, sensitive, restricted). Provides default review classifications for built-in action types, supports runtime plugin-contributed overrides, and falls back to 'sensitive' for unknown action types as a fail-safe.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ReviewClass",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "routine",
+        "standard",
+        "sensitive",
+        "restricted"
+      ],
+      "inner_types": [
+        "string"
+      ],
+      "description": "Review classification levels that determine auto-shipping behavior in Phase 3. 'routine' ships unconditionally, 'standard' ships if confidence exceeds threshold, 'sensitive' always queues for review, 'restricted' never auto-ships.",
+      "owner_component": ""
+    },
+    {
+      "name": "ActionType",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "send_email_reply",
+        "send_sms_reply",
+        "send_appointment_confirmation",
+        "send_faq_reply",
+        "book_appointment",
+        "reschedule_appointment",
+        "cancel_appointment",
+        "propose_supply_pickup_run",
+        "send_quote",
+        "propose_pricing_model",
+        "send_payment_reminder",
+        "issue_refund",
+        "reply_to_dispute",
+        "set_tenant_policy",
+        "close_account",
+        "export_data",
+        "grant_capability",
+        "flag_for_human_review"
+      ],
+      "inner_types": [
+        "string"
+      ],
+      "description": "Known action types recognized by the hypervisor at v0. Covers receptionist outputs, scheduler actions, pricing, collections, operator config, and restricted operations. New action types should be added here for compile-time checking.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "registerActionTypeReviewClass",
+      "description": "Registers a plugin-contributed action type with its review class in the runtime overlay. Used by plugins at module load to extend the hypervisor's action type vocabulary beyond built-in ActionType values.",
+      "inputs": [
+        {
+          "name": "actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The action type identifier to register (typically plugin-contributed, not a built-in ActionType)",
+          "validators": []
+        },
+        {
+          "name": "cls",
+          "type_ref": "ReviewClass",
+          "required": true,
+          "default": "",
+          "description": "The default review class for this action type ('routine', 'standard', 'sensitive', or 'restricted')",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [
+        "cls must be a valid ReviewClass ('routine' | 'standard' | 'sensitive' | 'restricted')"
+      ],
+      "postconditions": [
+        "reviewClassOverlay contains the mapping actionType -> cls",
+        "Subsequent calls to defaultReviewClassFor(actionType) will return cls (unless actionType is a built-in ActionType, which takes precedence)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Mutates the module-scoped reviewClassOverlay Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "reviewClassOverlay",
+          "description": "Adds or updates the action type mapping in the overlay Map"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "__test_clearReviewClassOverlay",
+      "description": "Clears all plugin-contributed action type registrations from the overlay Map. Exported exclusively for test isolation; production code should never call this.",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "reviewClassOverlay.size === 0",
+        "All plugin-registered action types are removed; only built-in ActionType mappings remain accessible"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Clears the module-scoped reviewClassOverlay Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "reviewClassOverlay",
+          "description": "Removes all entries from the overlay Map"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "defaultReviewClassFor",
+      "description": "Returns the default review class for a given action type. Consults DEFAULT_REVIEW_CLASS for built-in ActionType values (structurally checked), then reviewClassOverlay for plugin-registered types, then falls back to UNKNOWN_ACTION_REVIEW_CLASS ('sensitive') for unrecognized action types.",
+      "inputs": [
+        {
+          "name": "actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The action type identifier to look up (may be built-in ActionType or plugin-contributed)",
+          "validators": []
+        }
+      ],
+      "output_type": "ReviewClass",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a valid ReviewClass ('routine' | 'standard' | 'sensitive' | 'restricted')",
+        "If actionType is a key in DEFAULT_REVIEW_CLASS, returns DEFAULT_REVIEW_CLASS[actionType]",
+        "Else if actionType is registered in reviewClassOverlay, returns the registered ReviewClass",
+        "Else returns UNKNOWN_ACTION_REVIEW_CLASS ('sensitive')"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "UNKNOWN_ACTION_REVIEW_CLASS is always 'sensitive' (fail-safe default)",
+    "DEFAULT_REVIEW_CLASS is a compile-time-checked Record mapping every ActionType to a ReviewClass",
+    "reviewClassOverlay only contains plugin-contributed action types; built-in ActionType values are never stored in the overlay",
+    "defaultReviewClassFor always returns a valid ReviewClass; never undefined or null",
+    "Built-in ActionType lookups always take precedence over plugin-registered overlays in defaultReviewClassFor",
+    "DEFAULT_REVIEW_CLASS contains exactly 18 action type mappings at v0",
+    "Review classes follow Phase 3 auto-shipping rules: routine (unconditional), standard (confidence-gated), sensitive (always queues), restricted (never auto-ships)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

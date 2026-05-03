@@ -1,0 +1,768 @@
+{
+  "component_id": "src_persistence_customer-phones",
+  "name": "Customer Phone Persistence",
+  "description": "Manages customer phone number associations for SMS/voice channels. Handles phone number normalization to E.164 format, phone-to-customer deduplication, TCPA consent tracking, and find-or-create operations for inbound calls/SMS. Phones are stored in E.164 format with DB-level shape constraints. Supports idempotent phone attachment and consent state management.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CustomerPhone",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for the customer phone record",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "ID of the associated customer",
+          "validators": []
+        },
+        {
+          "name": "phoneE164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Phone number in E.164 format (e.g., +15551234567)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A phone number attached to a customer",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "phone_e164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape for customer_phones table",
+      "owner_component": ""
+    },
+    {
+      "name": "FindOrCreateByPhoneResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "ID of the found or created customer",
+          "validators": []
+        },
+        {
+          "name": "customer",
+          "type_ref": "Customer",
+          "required": true,
+          "default": "",
+          "description": "Full customer object",
+          "validators": []
+        },
+        {
+          "name": "created",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if customer was newly created, false if existing",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of finding or creating a customer by phone number",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "display_name",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "One of: active, archived, merged",
+          "validators": []
+        },
+        {
+          "name": "merged_into_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape for customers table",
+      "owner_component": ""
+    },
+    {
+      "name": "ConsentState",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "granted",
+        "revoked",
+        "unknown"
+      ],
+      "inner_types": [],
+      "description": "SMS consent state for TCPA compliance. Unknown is default for newly-attached phones.",
+      "owner_component": ""
+    },
+    {
+      "name": "PhoneConsent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "phoneE164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Phone number in E.164 format",
+          "validators": []
+        },
+        {
+          "name": "consentState",
+          "type_ref": "ConsentState",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "consentSource",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Free-form source description (e.g., inbound_message, explicit_optin, stop_keyword, operator_recorded)",
+          "validators": []
+        },
+        {
+          "name": "consentRecordedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when consent was last recorded",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "SMS consent information for a customer phone number",
+      "owner_component": ""
+    },
+    {
+      "name": "ConsentRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "phone_e164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "consent_state",
+          "type_ref": "ConsentState",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "consent_source",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "consent_recorded_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape for customer_phones consent fields",
+      "owner_component": ""
+    },
+    {
+      "name": "RecordConsentArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "phoneE164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Phone number in E.164 format",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "ConsentState",
+          "required": true,
+          "default": "",
+          "description": "New consent state to record",
+          "validators": []
+        },
+        {
+          "name": "source",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Free-form source description for audit trail",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for recording phone consent state change",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "normalizePhoneE164",
+      "description": "Normalize a phone string into E.164 format. Liberal in input (accepts various formats like '(555) 555-0100', '+1 555-555-0100'), strict in output (only +[1-9][0-9]{1,14}). Currently only handles US/Canada (NANP) with +1 country code.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Raw phone number string to normalize",
+          "validators": []
+        },
+        {
+          "name": "defaultCountry",
+          "type_ref": "string",
+          "required": false,
+          "default": "US",
+          "description": "ISO country code for default country",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if input is empty after trimming",
+        "Returns input verbatim if already in E.164 format matching /^\\+([1-9][0-9]{1,14})$/",
+        "Returns null if defaultCountry is not 'US' or 'CA'",
+        "Returns +{11 digits} if stripped input is 11 digits starting with '1'",
+        "Returns +1{10 digits} if stripped input is exactly 10 digits",
+        "Returns null for all other cases"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findCustomerByPhone",
+      "description": "Find a customer phone record by E.164 phone number within a tenant. Returns null if not found.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the query",
+          "validators": []
+        },
+        {
+          "name": "phoneE164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Phone number in E.164 format to search for",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<CustomerPhone | null>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns CustomerPhone with id, customerId, phoneE164 if found",
+        "Returns null if no matching phone record exists",
+        "Query is limited to single result (LIMIT 1)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Queries customer_phones table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customer_phones table",
+          "description": "SELECT query filtered by phone_e164"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "attachPhoneToCustomer",
+      "description": "Attach a phone to a customer. Idempotent on (tenant, phone) pair - if phone already exists for ANY customer, returns existing row unchanged and never re-points to different customer. Uses INSERT ... ON CONFLICT to ensure uniqueness.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer to attach phone to (ignored if phone already exists)",
+          "validators": []
+        },
+        {
+          "name": "phoneE164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Phone number in E.164 format",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<CustomerPhone>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database query returns no row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "attachPhoneToCustomer returned no row"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns CustomerPhone with id, customerId, phoneE164",
+        "Phone is associated with exactly one customer in the tenant",
+        "On conflict, existing customer_id is preserved (not updated)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Inserts into customer_phones table if new, or returns existing row on conflict"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "customer_phones table",
+          "description": "INSERT with ON CONFLICT (tenant_id, phone_e164) DO UPDATE"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findOrCreateCustomerByPhone",
+      "description": "Find-or-create the canonical customer for a phone number. Mirrors findOrCreateCustomerByEmail pattern. displayNameHint and notesHint only apply when creating a fresh customer, never overwrite existing.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "phoneE164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Phone number in E.164 format",
+          "validators": []
+        },
+        {
+          "name": "displayNameHint",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "null",
+          "description": "Display name for new customer (defaults to phoneE164 if null)",
+          "validators": []
+        },
+        {
+          "name": "notesHint",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "null",
+          "description": "Notes for new customer",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FindOrCreateByPhoneResult>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns existing customer if phone already associated (created=false)",
+        "Creates new customer with phone attachment if not found (created=true)",
+        "displayNameHint defaults to phoneE164 if null when creating",
+        "notesHint is used as-is when creating (can be null)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls findCustomerByPhone",
+        "May call loadCustomer if existing found",
+        "May call createCustomer if not found",
+        "May call attachPhoneToCustomer if newly created"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customer_phones and customers tables",
+          "description": "Queries for existing phone association and customer data"
+        },
+        {
+          "kind": "writes_file",
+          "target": "customers and customer_phones tables",
+          "description": "Creates customer and phone association if not found"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "loadCustomer",
+      "description": "Internal function to load a full Customer object by ID within a tenant. Throws if customer not found.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer ID to load",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Customer>",
+      "error_cases": [
+        {
+          "name": "CustomerNotFound",
+          "condition": "No customer found with given ID in tenant",
+          "error_type": "Error",
+          "error_data": {
+            "message": "customer ${id} not found in tenant ${tenantId}"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Customer object with all fields from database row",
+        "mergedIntoId is converted from string to CustomerId or null"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Queries customers table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customers table",
+          "description": "SELECT query filtered by customer ID"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getPhoneConsent",
+      "description": "Retrieve SMS consent state for a phone number (TCPA compliance). Returns null if phone not found.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "phoneE164",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Phone number in E.164 format",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PhoneConsent | null>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns PhoneConsent with consent state, source, and timestamp if phone exists",
+        "Returns null if phone not found in customer_phones table",
+        "Query limited to single result (LIMIT 1)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Queries customer_phones table for consent fields"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "customer_phones table",
+          "description": "SELECT consent fields filtered by phone_e164"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordPhoneConsent",
+      "description": "Update consent state for an existing phone. Returns null if phone not on file (caller must attachPhoneToCustomer first). Always stamps consent_recorded_at to now() for audit trail, even when recording same state twice.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "RecordConsentArgs",
+          "required": true,
+          "default": "",
+          "description": "Consent update arguments (phoneE164, state, source)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PhoneConsent | null>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Updates consent_state, consent_source, and consent_recorded_at if phone exists",
+        "consent_recorded_at is set to current timestamp (now())",
+        "Returns updated PhoneConsent if phone exists",
+        "Returns null if phone not found (no rows affected)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Updates customer_phones table consent fields"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "customer_phones table",
+          "description": "UPDATE consent fields filtered by phone_e164, sets consent_recorded_at to now()"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./customers",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "Customer",
+      "CustomerId",
+      "TenantId",
+      "customerId"
+    ],
+    "./customers": [
+      "createCustomer"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "Phones are stored in E.164 format (+[1-9][0-9]{1,14}) enforced by DB CHECK constraint",
+    "Each (tenant_id, phone_e164) pair is unique - one phone belongs to at most one customer per tenant",
+    "Phone normalization only supports US/Canada (NANP) with +1 country code in v0",
+    "Default consent state for new phones is 'unknown'",
+    "attachPhoneToCustomer is idempotent - never re-points existing phone to different customer",
+    "consent_recorded_at is always updated on recordPhoneConsent, even for duplicate state changes"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "customer_phones",
+      "customers"
+    ],
+    "writes": [
+      "customer_phones",
+      "customers"
+    ],
+    "rationale": "Manages customer phone associations and consent state in multi-tenant database. Reads customer_phones for lookup and consent queries, reads customers for loading full customer objects. Writes customer_phones for phone attachment and consent updates, writes customers indirectly via createCustomer dependency.",
+    "side_effects": [
+      {
+        "type": "database_query",
+        "classification": "read",
+        "fields": [
+          "customer_phones.id",
+          "customer_phones.customer_id",
+          "customer_phones.phone_e164",
+          "customer_phones.consent_state",
+          "customer_phones.consent_source",
+          "customer_phones.consent_recorded_at"
+        ],
+        "rationale": "Queries phone associations and consent state"
+      },
+      {
+        "type": "database_query",
+        "classification": "read",
+        "fields": [
+          "customers.id",
+          "customers.tenant_id",
+          "customers.display_name",
+          "customers.notes",
+          "customers.status",
+          "customers.merged_into_id",
+          "customers.created_at",
+          "customers.updated_at"
+        ],
+        "rationale": "Loads full customer records"
+      },
+      {
+        "type": "database_mutation",
+        "classification": "write",
+        "fields": [
+          "customer_phones.tenant_id",
+          "customer_phones.customer_id",
+          "customer_phones.phone_e164",
+          "customer_phones.consent_state",
+          "customer_phones.consent_source",
+          "customer_phones.consent_recorded_at"
+        ],
+        "rationale": "Inserts phone associations and updates consent state"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "customer_phones",
+      "phone_consent"
+    ],
+    "rationale": "Owns phone-to-customer association logic, E.164 normalization for US/Canada NANP, and TCPA consent state management for SMS/voice channels"
+  }
+}

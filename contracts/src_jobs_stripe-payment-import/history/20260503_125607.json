@@ -1,0 +1,511 @@
+{
+  "component_id": "src_jobs_stripe-payment-import",
+  "name": "Stripe Payment Import Job",
+  "description": "Pulls charges from the operator's Stripe Connect account, upserts each into external_payments (versioned), and links to the reeve customer when the Stripe customer has already been imported. Payments referencing an unimported Stripe customer land with customer_id=NULL and external_customer_id set; the next stripe-customer-import pass back-fills via backfillPaymentCustomerLinks.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ImportStripePaymentsArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "importer",
+          "type_ref": "StripeImporter",
+          "required": true,
+          "default": "",
+          "description": "Stripe importer adapter instance",
+          "validators": []
+        },
+        {
+          "name": "pageSize",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Number of payments per page to fetch from Stripe API",
+          "validators": []
+        },
+        {
+          "name": "pageLimit",
+          "type_ref": "number",
+          "required": false,
+          "default": "50",
+          "description": "Maximum number of pages to process",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for importing Stripe payments for a tenant",
+      "owner_component": ""
+    },
+    {
+      "name": "ImportStripePaymentsResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "fetched",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total number of payments fetched from Stripe",
+          "validators": []
+        },
+        {
+          "name": "inserted",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of new payment records created",
+          "validators": []
+        },
+        {
+          "name": "versioned",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of existing payment records updated with new version",
+          "validators": []
+        },
+        {
+          "name": "unchanged",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of payments that matched existing records exactly",
+          "validators": []
+        },
+        {
+          "name": "customerLinksFound",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of payments successfully linked to reeve customers",
+          "validators": []
+        },
+        {
+          "name": "customerLinksMissing",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of payments with external customer ID but no reeve customer link",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "Array<ErrorDetail>",
+          "required": true,
+          "default": "",
+          "description": "Per-payment errors encountered during import",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result summary from importing Stripe payments",
+      "owner_component": ""
+    },
+    {
+      "name": "ErrorDetail",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe payment external ID",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Detail of a payment import error",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestOutcome",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "action",
+          "type_ref": "IngestAction",
+          "required": true,
+          "default": "",
+          "description": "What action was taken on the payment record",
+          "validators": []
+        },
+        {
+          "name": "customerLinked",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether the payment was linked to a reeve customer",
+          "validators": []
+        },
+        {
+          "name": "paymentId",
+          "type_ref": "ExternalPaymentId",
+          "required": true,
+          "default": "",
+          "description": "ID of the external payment record",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of ingesting a single Stripe payment",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestAction",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "inserted",
+        "versioned",
+        "unchanged"
+      ],
+      "inner_types": [],
+      "description": "Action taken when upserting a payment",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier from domain types",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Reeve customer identifier from domain types",
+      "owner_component": ""
+    },
+    {
+      "name": "ExternalPaymentId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "External payment record identifier",
+      "owner_component": ""
+    },
+    {
+      "name": "StripeImporter",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Stripe API adapter interface",
+      "owner_component": "src_adapters_imports_stripe-imports-interface"
+    },
+    {
+      "name": "StripePayment",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Stripe payment data transfer object",
+      "owner_component": "src_adapters_imports_stripe-imports-interface"
+    }
+  ],
+  "functions": [
+    {
+      "name": "importStripePayments",
+      "description": "Fetches Stripe payments in pages, upserts each into external_payments, links to reeve customers when possible, and records import mappings. Continues until pageLimit is reached or no more pages are available.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ImportStripePaymentsArgs",
+          "required": true,
+          "default": "",
+          "description": "Arguments including tenant ID, importer adapter, and pagination settings",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ImportStripePaymentsResult>",
+      "error_cases": [
+        {
+          "name": "ImporterFetchFailure",
+          "condition": "args.importer.fetchPayments throws exception",
+          "error_type": "Exception",
+          "error_data": {
+            "tenantId": "args.tenantId",
+            "source": "importer.fetchPayments"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be a valid tenant identifier",
+        "args.importer must implement StripeImporter interface with fetchPayments method"
+      ],
+      "postconditions": [
+        "Returns result with fetched, inserted, versioned, unchanged, customerLinksFound, customerLinksMissing counts",
+        "Result.errors contains details of any per-payment failures",
+        "All successfully ingested payments are upserted to external_payments table",
+        "All successfully ingested payments are recorded in imported_records table"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls args.importer.fetchPayments() multiple times with pagination cursor",
+        "Calls upsertExternalPayment for each fetched payment",
+        "Calls recordImport for each successfully ingested payment",
+        "Logs warnings via logger.warn for per-payment failures"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Stripe API via importer.fetchPayments",
+          "description": "Fetches payment data from Stripe Connect account"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "external_payments table",
+          "description": "Upserts payment records with versioning"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "imported_records table",
+          "description": "Records (stripe, invoice, ch_xxx) → payment.id mappings"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Logs per-payment import failures"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "ingestOne",
+      "description": "Ingests a single Stripe payment: resolves customer link if possible, upserts to external_payments, records import mapping, and returns outcome details.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "payment",
+          "type_ref": "StripePayment",
+          "required": true,
+          "default": "",
+          "description": "Stripe payment data to ingest",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestOutcome>",
+      "error_cases": [
+        {
+          "name": "UpsertFailure",
+          "condition": "upsertExternalPayment throws exception",
+          "error_type": "Exception",
+          "error_data": {
+            "tenantId": "tenantId",
+            "externalId": "payment.externalId"
+          }
+        },
+        {
+          "name": "RecordImportFailure",
+          "condition": "recordImport throws exception",
+          "error_type": "Exception",
+          "error_data": {
+            "tenantId": "tenantId",
+            "externalId": "payment.externalId"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid tenant identifier",
+        "payment must have valid externalId, amountCents, currency, status, and occurredAt"
+      ],
+      "postconditions": [
+        "Payment is upserted to external_payments with customerId linked if Stripe customer was previously imported",
+        "Import record created in imported_records mapping (stripe, invoice, externalId) to payment.id",
+        "Returns outcome with action (inserted/versioned/unchanged), customerLinked boolean, and paymentId"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls findReeveCustomerForStripeId if payment.externalCustomerId is present",
+        "Calls upsertExternalPayment with payment data and resolved customerId",
+        "Calls recordImport with payment mapping details"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_payments table",
+          "description": "Upserts versioned payment record with customer link if available"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "imported_records table",
+          "description": "Records import mapping with externalType='invoice', internalType='booking'"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findReeveCustomerForStripeId",
+      "description": "Looks up the reeve CustomerId for a given Stripe customer external ID by querying the imported_records table. Returns null if no mapping exists.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "externalCustomerId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Stripe customer external ID (e.g., cus_xxx)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<CustomerId | null>",
+      "error_cases": [
+        {
+          "name": "FindImportedRecordFailure",
+          "condition": "findImportedRecord throws exception",
+          "error_type": "Exception",
+          "error_data": {
+            "tenantId": "tenantId",
+            "externalCustomerId": "externalCustomerId"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId must be a valid tenant identifier",
+        "externalCustomerId must be a non-empty string"
+      ],
+      "postconditions": [
+        "Returns CustomerId if imported_records contains mapping for (tenantId, 'stripe', 'customer', externalCustomerId)",
+        "Returns null if no mapping exists"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Calls findImportedRecord(tenantId, 'stripe', 'customer', externalCustomerId)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "imported_records table",
+          "description": "Queries for customer import mapping"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/imports/stripe-imports-interface",
+    "../domain/types",
+    "../observability/logger",
+    "../persistence/external-payments",
+    "../persistence/imported-records"
+  ],
+  "dependency_contracts": {
+    "../persistence/external-payments": [
+      "upsertExternalPayment"
+    ],
+    "../persistence/imported-records": [
+      "findImportedRecord",
+      "recordImport"
+    ],
+    "../observability/logger": [
+      "logger.warn"
+    ],
+    "../adapters/imports/stripe-imports-interface": [
+      "StripeImporter.fetchPayments"
+    ],
+    "../domain/types": [
+      "TenantId",
+      "CustomerId"
+    ]
+  },
+  "invariants": [
+    "DEFAULT_PAGE_LIMIT = 50",
+    "Payments with externalCustomerId but no reeve customer link have customerId=NULL and externalCustomerId set",
+    "Import records use externalType='invoice' and internalType='booking' for payment mappings",
+    "All import records have source='stripe'",
+    "Per-payment errors do not halt the entire import job; they are collected in result.errors"
+  ],
+  "requires": [
+    "Stripe importer adapter must implement fetchPayments method",
+    "Database must support versioned upserts in external_payments table",
+    "imported_records table must exist with (tenantId, source, externalType, externalId) → internalId mapping"
+  ],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "imported_records table (via findImportedRecord)"
+    ],
+    "writes": [
+      "external_payments table (via upsertExternalPayment)",
+      "imported_records table (via recordImport)"
+    ],
+    "rationale": "Reads imported customer mappings to link payments to reeve customers. Writes payment records with versioning and creates import mappings for external charge IDs.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "Stripe Connect API"
+        ],
+        "rationale": "Fetches payment charges from operator's Stripe account via importer adapter"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "logger.warn"
+        ],
+        "rationale": "Logs per-payment import failures for debugging and monitoring"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

@@ -1,0 +1,1016 @@
+{
+  "component_id": "src_web_auth_flows",
+  "name": "Web Auth Flows",
+  "description": "High-level authentication flows orchestrating magic-link-based signup and login with email-enumeration resistance. Routes call these flows; they coordinate persistence (auth-events, magic-links, operators, sessions, tenants) and email sending. Returns constant-shaped responses regardless of email existence to prevent user enumeration.",
+  "version": 1,
+  "types": [
+    {
+      "name": "AuthFlowsConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "emailSender",
+          "type_ref": "EmailSender",
+          "required": true,
+          "default": "",
+          "description": "Email adapter interface for sending magic links",
+          "validators": []
+        },
+        {
+          "name": "baseUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Base URL for constructing verification links",
+          "validators": []
+        },
+        {
+          "name": "magicLinkSenderAddress",
+          "type_ref": "string",
+          "required": false,
+          "default": "Reeve <hello@reeve.tools>",
+          "description": "From address for magic link emails",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for creating AuthFlows instance",
+      "owner_component": ""
+    },
+    {
+      "name": "SignupPayload",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "businessName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the tenant business",
+          "validators": []
+        },
+        {
+          "name": "displayName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Display name for the operator",
+          "validators": []
+        },
+        {
+          "name": "timezone",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Timezone for the tenant",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "User-provided data for signup flow",
+      "owner_component": ""
+    },
+    {
+      "name": "VerifyResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "session",
+          "type_ref": "CreatedSession",
+          "required": true,
+          "default": "",
+          "description": "Newly created session",
+          "validators": []
+        },
+        {
+          "name": "operator",
+          "type_ref": "Operator",
+          "required": true,
+          "default": "",
+          "description": "Authenticated operator",
+          "validators": []
+        },
+        {
+          "name": "tenant",
+          "type_ref": "Tenant",
+          "required": true,
+          "default": "",
+          "description": "Tenant the operator belongs to",
+          "validators": []
+        },
+        {
+          "name": "purpose",
+          "type_ref": "MagicLinkPurpose",
+          "required": true,
+          "default": "",
+          "description": "Whether this was signup or login",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Successful token verification outcome",
+      "owner_component": ""
+    },
+    {
+      "name": "AuthFlows",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "startSignup",
+          "type_ref": "function",
+          "required": true,
+          "default": "",
+          "description": "Initiates signup flow by issuing magic link",
+          "validators": []
+        },
+        {
+          "name": "startLogin",
+          "type_ref": "function",
+          "required": true,
+          "default": "",
+          "description": "Initiates login flow by issuing magic link for known operators",
+          "validators": []
+        },
+        {
+          "name": "verifyToken",
+          "type_ref": "function",
+          "required": true,
+          "default": "",
+          "description": "Redeems magic link token and completes authentication",
+          "validators": []
+        },
+        {
+          "name": "logout",
+          "type_ref": "function",
+          "required": true,
+          "default": "",
+          "description": "Revokes session",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface for authentication flow operations",
+      "owner_component": ""
+    },
+    {
+      "name": "MagicLinkBody",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "purpose",
+          "type_ref": "MagicLinkPurpose",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recipientEmail",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "verifyUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Template data for rendering magic link emails",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "renderMagicLinkText",
+      "description": "Renders plain-text body for magic link email with expiration notice and verify URL",
+      "inputs": [
+        {
+          "name": "body",
+          "type_ref": "MagicLinkBody",
+          "required": true,
+          "default": "",
+          "description": "Template data including token, purpose, email, and verify URL",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "body.purpose must be 'signup' or 'login'"
+      ],
+      "postconditions": [
+        "Returns newline-delimited text with verify URL",
+        "Includes '15 minutes' expiration notice",
+        "Action text depends on purpose: 'finish signing up' or 'sign in'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "renderMagicLinkHtml",
+      "description": "Renders HTML body for magic link email with styled button and expiration notice",
+      "inputs": [
+        {
+          "name": "body",
+          "type_ref": "MagicLinkBody",
+          "required": true,
+          "default": "",
+          "description": "Template data including token, purpose, email, and verify URL",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "body.purpose must be 'signup' or 'login'"
+      ],
+      "postconditions": [
+        "Returns complete HTML document with inline styles",
+        "Includes styled CTA button linking to verifyUrl",
+        "Action text depends on purpose: 'Finish signing up' or 'Sign in'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "createAuthFlows",
+      "description": "Factory function that creates AuthFlows instance with configured email sender and base URL",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "AuthFlowsConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration with emailSender, baseUrl, and optional sender address",
+          "validators": []
+        }
+      ],
+      "output_type": "AuthFlows",
+      "error_cases": [],
+      "preconditions": [
+        "config.emailSender must implement EmailSender interface",
+        "config.baseUrl must be valid URL string"
+      ],
+      "postconditions": [
+        "Returns object with startSignup, startLogin, verifyToken, logout methods",
+        "Captures config in closure for use by returned methods"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "startSignup",
+      "description": "Initiates signup flow by logging auth event, issuing magic link, and sending email. Always issues link even if operator exists (enumeration resistance).",
+      "inputs": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address for signup",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "SignupPayload",
+          "required": true,
+          "default": "",
+          "description": "Business name, display name, optional timezone",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Client IP address",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<{accepted: true, emailSent: boolean}>",
+      "error_cases": [],
+      "preconditions": [
+        "payload.businessName must be non-empty string",
+        "payload.displayName must be non-empty string"
+      ],
+      "postconditions": [
+        "Logs 'signup_started' auth event",
+        "Issues magic link with purpose='signup' and pendingSignupPayload",
+        "Returns {accepted: true, emailSent: true} on successful send",
+        "Returns {accepted: true, emailSent: false} if email send fails (error swallowed for timing-leak prevention)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to auth_events table",
+        "Writes to magic_links table",
+        "Sends email via config.emailSender"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "auth_events table",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "magic_links table",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "email service",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "startLogin",
+      "description": "Initiates login flow by looking up operator, logging auth event, and conditionally issuing magic link. Returns constant shape regardless of operator existence (enumeration resistance).",
+      "inputs": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address for login",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Client IP address",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<{accepted: true, emailSent: boolean}>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If operator not found: logs 'login_attempt_unknown_email', returns {accepted: true, emailSent: false}, does NOT issue magic link",
+        "If operator found: logs 'login_started', issues magic link with purpose='login', returns {accepted: true, emailSent: true/false} depending on send success"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from operators table",
+        "Writes to auth_events table",
+        "Conditionally writes to magic_links table",
+        "Conditionally sends email via config.emailSender"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "operators table (read)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "auth_events table",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "magic_links table (conditional)",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "email service (conditional)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "verifyToken",
+      "description": "Redeems magic link token and completes signup or login by creating session and related entities. Returns null if token is invalid/expired or verification fails.",
+      "inputs": [
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Magic link token to redeem",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Client IP address",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Client user agent",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<VerifyResult | null>",
+      "error_cases": [
+        {
+          "name": "invalid_token",
+          "condition": "token not found or expired",
+          "error_type": "null return",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If token invalid/expired: logs 'verify_failed_invalid_or_expired', returns null",
+        "If purpose='signup': delegates to finishSignup",
+        "If purpose='login': delegates to finishLogin",
+        "On success: returns VerifyResult with session, operator, tenant, purpose"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads and marks magic_links as redeemed",
+        "Writes to auth_events table",
+        "Conditionally creates tenant, operator, session"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "magic_links table",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "auth_events table",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "tenants table (conditional)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "operators table (conditional)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "sessions table (conditional)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "logout",
+      "description": "Revokes session and logs logout event",
+      "inputs": [
+        {
+          "name": "sessionIdValue",
+          "type_ref": "SessionId",
+          "required": true,
+          "default": "",
+          "description": "Session ID to revoke",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Session is revoked with reason='logout'",
+        "Logs 'logout' auth event with session_id in payload"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Updates sessions table (marks revoked)",
+        "Writes to auth_events table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "sessions table",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "auth_events table",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "sendMagicLink",
+      "description": "Internal: constructs verify URL and sends magic link email with text and HTML bodies",
+      "inputs": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Recipient email",
+          "validators": []
+        },
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Magic link token",
+          "validators": []
+        },
+        {
+          "name": "purpose",
+          "type_ref": "MagicLinkPurpose",
+          "required": true,
+          "default": "",
+          "description": "signup or login",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "email_send_failure",
+          "condition": "emailSender.send() throws",
+          "error_type": "Error (propagated to caller)",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "config.baseUrl must be set",
+        "config.emailSender must be available"
+      ],
+      "postconditions": [
+        "Sends email with subject based on purpose",
+        "Email contains text and HTML bodies with verify URL",
+        "Verify URL is {baseUrl}/auth/verify?token={urlencoded token}"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Sends email via config.emailSender"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "email service",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "issueAndSend",
+      "description": "Internal: issues magic link in DB then sends email. Swallows email send errors to prevent timing leaks; logs failure to auth_events instead.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IssueMagicLinkArgs & {recipientEmail: string}",
+          "required": true,
+          "default": "",
+          "description": "Combined args for issueMagicLink plus recipientEmail",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<{accepted: true, emailSent: boolean}>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Always issues magic link in DB",
+        "On email success: returns {accepted: true, emailSent: true}",
+        "On email failure: logs 'magic_link_email_failed', returns {accepted: true, emailSent: false}"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to magic_links table",
+        "Attempts to send email",
+        "On email error: logs to logger and writes to auth_events"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "magic_links table",
+          "description": ""
+        },
+        {
+          "kind": "network_call",
+          "target": "email service",
+          "description": ""
+        },
+        {
+          "kind": "logging",
+          "target": "logger (on error)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "auth_events table (on error)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "finishSignup",
+      "description": "Internal: completes signup flow by creating tenant, operator, and session. Handles race condition where operator already exists by falling back to login.",
+      "inputs": [
+        {
+          "name": "link",
+          "type_ref": "MagicLink",
+          "required": true,
+          "default": "",
+          "description": "Redeemed magic link",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null | undefined",
+          "required": true,
+          "default": "",
+          "description": "Client IP",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string | null | undefined",
+          "required": true,
+          "default": "",
+          "description": "Client user agent",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<VerifyResult | null>",
+      "error_cases": [
+        {
+          "name": "missing_payload",
+          "condition": "link.pendingSignupPayload is null or not object",
+          "error_type": "null return",
+          "error_data": {}
+        },
+        {
+          "name": "malformed_payload",
+          "condition": "businessName or displayName missing/wrong type",
+          "error_type": "null return",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "link.purpose === 'signup'",
+        "link.pendingSignupPayload must exist and be object"
+      ],
+      "postconditions": [
+        "If payload missing/malformed: logs warning, returns null",
+        "If operator exists (race): delegates to finishLoginForOperator",
+        "Otherwise: creates tenant with businessName/timezone, creates operator with displayName/email, creates session, logs 'signup_completed', returns VerifyResult"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from operators table",
+        "Conditionally creates tenant, operator, session",
+        "Writes to auth_events table",
+        "Logs warnings on payload issues"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "logging",
+          "target": "logger (on payload issues)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "operators table (read)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "tenants table (conditional)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "operators table (conditional write)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "sessions table (conditional)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "auth_events table",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "finishLogin",
+      "description": "Internal: completes login flow by looking up operator and delegating to finishLoginForOperator. Returns null if operator not found.",
+      "inputs": [
+        {
+          "name": "link",
+          "type_ref": "MagicLink",
+          "required": true,
+          "default": "",
+          "description": "Redeemed magic link",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null | undefined",
+          "required": true,
+          "default": "",
+          "description": "Client IP",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string | null | undefined",
+          "required": true,
+          "default": "",
+          "description": "Client user agent",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<VerifyResult | null>",
+      "error_cases": [
+        {
+          "name": "operator_not_found",
+          "condition": "lookupOperatorByEmail returns null",
+          "error_type": "null return",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "link.purpose === 'login'"
+      ],
+      "postconditions": [
+        "If operator not found: logs 'verify_login_unknown_email', returns null",
+        "Otherwise: delegates to finishLoginForOperator"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from operators table",
+        "Conditionally writes to auth_events (if not found)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "operators table (read)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "auth_events table (conditional)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "finishLoginForOperator",
+      "description": "Internal: completes login for known operator by loading tenant from auth pool, creating session, logging event, and returning VerifyResult. Returns null if tenant not found.",
+      "inputs": [
+        {
+          "name": "operator",
+          "type_ref": "Operator",
+          "required": true,
+          "default": "",
+          "description": "Operator to log in",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator email",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null | undefined",
+          "required": true,
+          "default": "",
+          "description": "Client IP",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string | null | undefined",
+          "required": true,
+          "default": "",
+          "description": "Client user agent",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<VerifyResult | null>",
+      "error_cases": [
+        {
+          "name": "tenant_not_found",
+          "condition": "operator.tenantId does not exist in tenants table",
+          "error_type": "null return",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "operator.tenantId must be valid"
+      ],
+      "postconditions": [
+        "Loads tenant directly from tenants table via auth pool (bypasses RLS)",
+        "If tenant not found: logs error, returns null",
+        "Otherwise: creates session, logs 'login_completed', returns VerifyResult with purpose='login'"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from tenants table via auth pool",
+        "Creates session",
+        "Writes to auth_events table",
+        "Logs error if tenant missing"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenants table (read via auth pool)",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "sessions table",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "auth_events table",
+          "description": ""
+        },
+        {
+          "kind": "logging",
+          "target": "logger (on missing tenant)",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../adapters/email/interface",
+    "../../domain/types",
+    "../../observability/logger",
+    "../../persistence/auth-events",
+    "../../persistence/magic-links",
+    "../../persistence/operators",
+    "../../persistence/sessions",
+    "../../persistence/tenants",
+    "../../persistence/auth-pool"
+  ],
+  "dependency_contracts": {
+    "../../adapters/email/interface": [
+      "EmailSender.send"
+    ],
+    "../../domain/types": [
+      "Operator",
+      "Tenant"
+    ],
+    "../../observability/logger": [
+      "logger.error",
+      "logger.warn"
+    ],
+    "../../persistence/auth-events": [
+      "appendAuthEvent"
+    ],
+    "../../persistence/magic-links": [
+      "issueMagicLink",
+      "redeemMagicLink",
+      "IssueMagicLinkArgs",
+      "MagicLink",
+      "MagicLinkPurpose"
+    ],
+    "../../persistence/operators": [
+      "createOperator",
+      "lookupOperatorByEmail"
+    ],
+    "../../persistence/sessions": [
+      "createSession",
+      "revokeSession",
+      "CreatedSession",
+      "SessionId"
+    ],
+    "../../persistence/tenants": [
+      "createTenant"
+    ],
+    "../../persistence/auth-pool": [
+      "getAuthPool"
+    ]
+  },
+  "invariants": [
+    "Email enumeration resistance: startLogin returns {accepted: true, emailSent: boolean} regardless of whether operator exists",
+    "Magic links are NOT issued for unknown emails in startLogin (prevents phantom rows)",
+    "All auth events are logged to auth_events table for audit trail",
+    "Email send failures are swallowed in issueAndSend to prevent timing leaks",
+    "Default timezone is 'America/Chicago' if not provided in signup payload",
+    "Default sender address is 'Reeve <hello@reeve.tools>' if not configured",
+    "Magic links expire in 15 minutes (documented in email templates)",
+    "Signup flow handles race condition: if operator created between issuance and redemption, falls back to login",
+    "finishLoginForOperator bypasses RLS by using auth pool to load tenant"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "operators",
+      "tenants",
+      "magic_links"
+    ],
+    "writes": [
+      "auth_events",
+      "magic_links",
+      "operators",
+      "sessions",
+      "tenants"
+    ],
+    "rationale": "Orchestrates authentication by reading operator/tenant state, issuing/redeeming magic links, creating sessions, and auditing all events",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "email",
+        "fields": [
+          "to",
+          "from",
+          "subject",
+          "text",
+          "html"
+        ],
+        "rationale": "Sends magic link emails via EmailSender adapter"
+      },
+      {
+        "type": "logging",
+        "classification": "audit",
+        "fields": [
+          "eventType",
+          "actor",
+          "email",
+          "ipAddress",
+          "userAgent",
+          "payload"
+        ],
+        "rationale": "Logs all authentication events for security audit trail"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "authentication",
+      "magic_links",
+      "auth_events"
+    ],
+    "rationale": "Owns high-level authentication flow orchestration, magic link lifecycle (issue/redeem), and auth event audit logging"
+  }
+}

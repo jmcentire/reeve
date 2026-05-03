@@ -1,0 +1,863 @@
+{
+  "component_id": "src_agents_pricing-bootstrap",
+  "name": "Pricing Bootstrap Agent",
+  "description": "Agent that bootstraps a structured pricing model by scraping the operator's website and cross-referencing recent invoice line items. Proposes a pricing model (services, units, amounts, source citations) for operator review via queued action 'propose_pricing_model'. Always classified as 'sensitive' review class—never auto-ships, even in Phase 3—because pricing affects every future quote and collections decision.",
+  "version": 1,
+  "types": [
+    {
+      "name": "InvoiceSample",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Invoice line item description",
+          "validators": []
+        },
+        {
+          "name": "amountCents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Total amount in cents",
+          "validators": []
+        },
+        {
+          "name": "unitPriceCents",
+          "type_ref": "number | null",
+          "required": true,
+          "default": "",
+          "description": "Unit price in cents if applicable",
+          "validators": []
+        },
+        {
+          "name": "quantity",
+          "type_ref": "number | null",
+          "required": true,
+          "default": "",
+          "description": "Quantity if applicable",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Invoice line samples the agent uses for cross-reference. Caller (the bootstrap orchestrator) is responsible for picking samples; this agent doesn't decide what's representative.",
+      "owner_component": ""
+    },
+    {
+      "name": "PricingBootstrapInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "operatorBusinessName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator's business name for prompt personalization",
+          "validators": []
+        },
+        {
+          "name": "websiteUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Starting URL to scrape for pricing information",
+          "validators": []
+        },
+        {
+          "name": "invoiceSamples",
+          "type_ref": "readonly InvoiceSample[]",
+          "required": true,
+          "default": "",
+          "description": "Recent invoice line items for cross-reference",
+          "validators": []
+        },
+        {
+          "name": "correlationId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional correlation ID for action tracking",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input parameters for the pricing bootstrap agent run",
+      "owner_component": ""
+    },
+    {
+      "name": "Scraper",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "(args: ScrapeArgs) => Promise<ScrapeResult>"
+      ],
+      "description": "Injectable scraper function type. Default uses the real fetch-based scraper; tests pass a function returning a canned ScrapeResult.",
+      "owner_component": ""
+    },
+    {
+      "name": "PricingBootstrapRunArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Transport layer for agent LLM communication",
+          "validators": []
+        },
+        {
+          "name": "scraper",
+          "type_ref": "Scraper",
+          "required": false,
+          "default": "",
+          "description": "Optional scraper override for testing",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "PricingBootstrapInput",
+          "required": true,
+          "default": "",
+          "description": "Pricing bootstrap input parameters",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for runPricingBootstrap function",
+      "owner_component": ""
+    },
+    {
+      "name": "PricingBootstrapRunResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "action",
+          "type_ref": "Action",
+          "required": true,
+          "default": "",
+          "description": "Created action (propose_pricing_model or flag_for_human_review)",
+          "validators": []
+        },
+        {
+          "name": "decision",
+          "type_ref": "Decision",
+          "required": true,
+          "default": "",
+          "description": "Hypervisor decision about the action",
+          "validators": []
+        },
+        {
+          "name": "scrapeResult",
+          "type_ref": "ScrapeResult",
+          "required": true,
+          "default": "",
+          "description": "Result from website scraping",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result from pricing bootstrap agent run",
+      "owner_component": ""
+    },
+    {
+      "name": "FlagKind",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "insufficient_evidence",
+        "unknown_tool",
+        "no_tool_call"
+      ],
+      "inner_types": [],
+      "description": "Type discriminator for flagged (non-proposal) outcomes",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "loadPrompt",
+      "description": "Loads and caches the pricing-bootstrap prompt template from disk. Returns cached prompt on subsequent calls.",
+      "inputs": [],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "file_read_error",
+          "condition": "Prompt file does not exist or cannot be read",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "./prompts/pricing-bootstrap.md exists relative to module"
+      ],
+      "postconditions": [
+        "Returns prompt text with {{operator_name}} placeholder",
+        "Caches result in module-level cachedPrompt variable"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads file from filesystem on first call",
+        "Mutates module-level cachedPrompt variable"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "src/agents/prompts/pricing-bootstrap.md",
+          "description": ""
+        },
+        {
+          "kind": "mutates_state",
+          "target": "cachedPrompt",
+          "description": "Caches loaded prompt"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runPricingBootstrap",
+      "description": "Main entry point for pricing bootstrap agent. Scrapes website, loads prompt, invokes LLM with tools, and persists the result as an action (either a pricing proposal or a flag).",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "PricingBootstrapRunArgs",
+          "required": true,
+          "default": "",
+          "description": "Transport, optional scraper override, and input parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PricingBootstrapRunResult>",
+      "error_cases": [
+        {
+          "name": "scraper_error",
+          "condition": "Scraper function throws or rejects",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "prompt_load_error",
+          "condition": "loadPrompt fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "transport_error",
+          "condition": "transport.run fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "persist_error",
+          "condition": "createAction or getCurrentPhase fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.transport is configured",
+        "args.input.websiteUrl is a valid URL"
+      ],
+      "postconditions": [
+        "Returns action persisted to database",
+        "Returns hypervisor decision",
+        "Returns scrape result"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Scrapes website via scraper function",
+        "Loads prompt from disk (first call)",
+        "Calls LLM via transport.run",
+        "Creates action in database via createAction",
+        "Calls getCurrentPhase for tenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Website scraping",
+          "description": "Fetches pages from input.websiteUrl"
+        },
+        {
+          "kind": "reads_file",
+          "target": "Prompt template",
+          "description": "First call only"
+        },
+        {
+          "kind": "network_call",
+          "target": "LLM API",
+          "description": "Via transport.run"
+        },
+        {
+          "kind": "writes_file",
+          "target": "Database",
+          "description": "Persists action via createAction"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "buildUserContext",
+      "description": "Builds the user-facing context string from scrape result and invoice samples. Formats scraped pages, errors, and invoice samples into structured markdown text for the LLM.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "PricingBootstrapInput",
+          "required": true,
+          "default": "",
+          "description": "Input containing websiteUrl and invoiceSamples",
+          "validators": []
+        },
+        {
+          "name": "scrape",
+          "type_ref": "ScrapeResult",
+          "required": true,
+          "default": "",
+          "description": "Scrape result with pages and errors",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns markdown-formatted context with website pages, scrape errors, and invoice samples"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "formatCents",
+      "description": "Formats an integer cents amount as a dollar string with two decimal places.",
+      "inputs": [
+        {
+          "name": "cents",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Amount in cents",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "cents is a number"
+      ],
+      "postconditions": [
+        "Returns string in format '$X.XX'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "persistProposal",
+      "description": "Persists a propose_pricing_model action. Parses tool input, classifies action, gets hypervisor decision, and creates action record in database.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "PricingBootstrapInput",
+          "required": true,
+          "default": "",
+          "description": "Original bootstrap input",
+          "validators": []
+        },
+        {
+          "name": "scrape",
+          "type_ref": "ScrapeResult",
+          "required": true,
+          "default": "",
+          "description": "Scrape result",
+          "validators": []
+        },
+        {
+          "name": "toolInput",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Raw tool input from LLM",
+          "validators": []
+        },
+        {
+          "name": "turn",
+          "type_ref": "{ text: string | null; usage: { inputTokens: number; outputTokens: number } }",
+          "required": true,
+          "default": "",
+          "description": "LLM turn metadata",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PricingBootstrapRunResult>",
+      "error_cases": [
+        {
+          "name": "classify_error",
+          "condition": "classifyAction fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "phase_error",
+          "condition": "getCurrentPhase fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "create_action_error",
+          "condition": "createAction fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "toolInput contains fields matching propose_pricing_model schema"
+      ],
+      "postconditions": [
+        "Action created with disposition 'rejected' if decision.kind is 'reject', else 'pending'",
+        "Returns action, decision, and scrapeResult"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls classifyAction",
+        "Calls getCurrentPhase",
+        "Calls decide",
+        "Calls createAction"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "Database",
+          "description": "Creates action via createAction"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "persistFlagged",
+      "description": "Persists a flag_for_human_review action when the agent cannot produce a pricing proposal (insufficient evidence, no tool call, or unknown tool).",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "PricingBootstrapInput",
+          "required": true,
+          "default": "",
+          "description": "Original bootstrap input",
+          "validators": []
+        },
+        {
+          "name": "scrape",
+          "type_ref": "ScrapeResult",
+          "required": true,
+          "default": "",
+          "description": "Scrape result",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable reason for flagging",
+          "validators": []
+        },
+        {
+          "name": "flagKind",
+          "type_ref": "FlagKind",
+          "required": true,
+          "default": "",
+          "description": "Discriminator for flag type",
+          "validators": []
+        },
+        {
+          "name": "turn",
+          "type_ref": "{ text: string | null; usage: { inputTokens: number; outputTokens: number } }",
+          "required": true,
+          "default": "",
+          "description": "LLM turn metadata",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PricingBootstrapRunResult>",
+      "error_cases": [
+        {
+          "name": "phase_error",
+          "condition": "getCurrentPhase fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "create_action_error",
+          "condition": "createAction fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Action created with reviewClass 'sensitive', confidence 0, disposition 'pending'",
+        "Returns action, decision, and scrapeResult"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls getCurrentPhase",
+        "Calls decide",
+        "Calls createAction"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "Database",
+          "description": "Creates flag action via createAction"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseProposalFromToolInput",
+      "description": "Parses the LLM's tool-input payload into typed PricingProposal. Does not trust LLM shape; missing or wrong-typed fields fall back to safe defaults rather than throwing.",
+      "inputs": [
+        {
+          "name": "raw",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Raw tool input from LLM",
+          "validators": []
+        },
+        {
+          "name": "scrape",
+          "type_ref": "ScrapeResult",
+          "required": true,
+          "default": "",
+          "description": "Scrape result for extracting URLs",
+          "validators": []
+        },
+        {
+          "name": "invoiceSampleSize",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of invoice samples provided",
+          "validators": []
+        }
+      ],
+      "output_type": "PricingProposal",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns valid PricingProposal",
+        "model_confidence clamped to [0, 1]",
+        "currency normalized via normalizeCurrency",
+        "entries filtered to valid PricingEntry objects only"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "normalizeCurrency",
+      "description": "Normalizes currency code to uppercase and validates against ALLOWED_CURRENCIES allowlist (USD, CAD, MXN, EUR, GBP, AUD, NZD). Defaults to 'USD' for null/invalid input.",
+      "inputs": [
+        {
+          "name": "raw",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Raw currency code",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns uppercase 3-letter currency code from ALLOWED_CURRENCIES",
+        "Returns 'USD' if raw is null or not in allowlist"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseEntry",
+      "description": "Parses a single pricing entry from raw LLM tool output. Returns null for invalid entries (missing required fields or invalid enum values).",
+      "inputs": [
+        {
+          "name": "raw",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Raw entry object from LLM",
+          "validators": []
+        }
+      ],
+      "output_type": "PricingEntry | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns PricingEntry if raw has valid service_name, unit (flat|hourly|per_unit|by_quote), and source (website|invoice_history|inferred)",
+        "Returns null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "isPricingUnit",
+      "description": "Type guard checking if a string is a valid PricingUnit enum value.",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "String to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if s is 'flat', 'hourly', 'per_unit', or 'by_quote'",
+        "Returns false otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readString",
+      "description": "Safe string extractor from unknown value. Returns null if value is not a string.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value to extract string from",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns value if typeof value === 'string'",
+        "Returns null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readInt",
+      "description": "Safe integer extractor from unknown value. Accepts number (if integer) or string matching /^-?\\d+$/.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value to extract integer from",
+          "validators": []
+        }
+      ],
+      "output_type": "number | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns integer number if value is number and Number.isInteger(value)",
+        "Returns parsed integer if value is string matching /^-?\\d+$/",
+        "Returns null otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:fs/promises",
+    "node:url",
+    "../adapters/web-scrape/index.js",
+    "../domain/pricing.js",
+    "../domain/role-catalog.js",
+    "../domain/types.js",
+    "../hypervisor/index.js",
+    "../persistence/actions.js",
+    "./runtime.js"
+  ],
+  "dependency_contracts": {
+    "../adapters/web-scrape/index.js": [
+      "scrapeWebsite",
+      "ScrapeArgs",
+      "ScrapeResult"
+    ],
+    "../domain/pricing.js": [
+      "PricingEntry",
+      "PricingProposal"
+    ],
+    "../domain/role-catalog.js": [
+      "CatalogActionSpec",
+      "registerRole"
+    ],
+    "../domain/types.js": [
+      "TenantId"
+    ],
+    "../hypervisor/index.js": [
+      "Decision",
+      "ReviewClass",
+      "classifyAction",
+      "decide",
+      "getCurrentPhase"
+    ],
+    "../persistence/actions.js": [
+      "Action",
+      "createAction"
+    ],
+    "./runtime.js": [
+      "AgentTool",
+      "AgentTransport"
+    ],
+    "node:fs/promises": [
+      "readFile"
+    ],
+    "node:url": [
+      "fileURLToPath"
+    ]
+  },
+  "invariants": [
+    "PROPOSE_PRICING_MODEL_TOOL always has reviewClass 'sensitive'",
+    "ALLOWED_CURRENCIES contains only {USD, CAD, MXN, EUR, GBP, AUD, NZD}",
+    "propose_pricing_model actions never auto-ship (always queue for review)",
+    "cachedPrompt is undefined initially, then immutable after first loadPrompt call",
+    "All persisted actions have proposedBy='pricing'",
+    "Flag actions have confidence=0 and reviewClass='sensitive'"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "filesystem (prompt template)",
+      "database (getCurrentPhase)"
+    ],
+    "writes": [
+      "database (createAction)"
+    ],
+    "rationale": "Agent reads prompt templates and tenant phase configuration, writes actions to database, and makes network calls to scrape websites and invoke LLM",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external",
+        "fields": [
+          "website scraping",
+          "LLM API via transport"
+        ],
+        "rationale": "Agent scrapes operator websites and calls LLM to generate pricing proposals"
+      },
+      {
+        "type": "database_write",
+        "classification": "sensitive",
+        "fields": [
+          "actions table"
+        ],
+        "rationale": "Persists propose_pricing_model and flag_for_human_review actions"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "pricing_bootstrap_agent"
+    ],
+    "rationale": "Owns the pricing bootstrap agent workflow—scraping, proposal generation, and action persistence for pricing models"
+  }
+}

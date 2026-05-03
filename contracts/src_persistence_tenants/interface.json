@@ -1,0 +1,468 @@
+{
+  "component_id": "src_persistence_tenants",
+  "name": "Tenant Persistence",
+  "description": "Tenant lifecycle persistence operations. Provides system-mode tenant creation (privileged insert bypassing RLS), tenant-context queries (RLS-verified lookups), and tenant property updates (name, voice mode). Handles the bootstrapping problem of creating a tenant before its context exists via transient self-referential context.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CreateTenantInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant name",
+          "validators": []
+        },
+        {
+          "name": "timezone",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Tenant timezone, defaults to 'America/Chicago' if not provided",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "TenantStatus",
+          "required": false,
+          "default": "",
+          "description": "Tenant status, defaults to 'pending' if not provided",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input parameters for creating a new tenant",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "UUID tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant name",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "TenantStatus",
+          "required": true,
+          "default": "",
+          "description": "Tenant status",
+          "validators": []
+        },
+        {
+          "name": "timezone",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant timezone",
+          "validators": []
+        },
+        {
+          "name": "voice_mode",
+          "type_ref": "VoiceMode",
+          "required": true,
+          "default": "",
+          "description": "Voice answer mode setting",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when tenant was created",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when tenant was last updated",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation of a tenant record",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToTenant",
+      "description": "Maps a database TenantRow to a domain Tenant object, converting snake_case fields to camelCase",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "TenantRow",
+          "required": true,
+          "default": "",
+          "description": "Database row from tenants table",
+          "validators": []
+        }
+      ],
+      "output_type": "Tenant",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Tenant with id converted via toTenantId",
+        "voice_mode mapped to voiceMode",
+        "created_at mapped to createdAt",
+        "updated_at mapped to updatedAt"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "createTenant",
+      "description": "System-mode privileged tenant creation. Generates UUID, sets transient tenant context to that UUID, inserts tenant row with defaults (status='pending', timezone='America/Chicago'), commits transaction. Used by signup flow.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "CreateTenantInput",
+          "required": true,
+          "default": "",
+          "description": "Tenant creation parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Tenant>",
+      "error_cases": [
+        {
+          "name": "uuid_generation_failed",
+          "condition": "gen_random_uuid() returns no id or rows[0] is undefined",
+          "error_type": "Error",
+          "error_data": {
+            "message": "failed to generate tenant id"
+          }
+        },
+        {
+          "name": "insert_returned_no_row",
+          "condition": "INSERT RETURNING produces no rows",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert tenant returned no row"
+          }
+        },
+        {
+          "name": "database_error",
+          "condition": "Any database query fails during transaction",
+          "error_type": "Error",
+          "error_data": {
+            "message": "Database error propagated from client.query, transaction rolled back"
+          }
+        }
+      ],
+      "preconditions": [
+        "Called within system-mode execution context (privileged)",
+        "Database connection available via withSystem"
+      ],
+      "postconditions": [
+        "New tenant row inserted with generated UUID",
+        "Tenant status defaults to 'pending' if not provided",
+        "Tenant timezone defaults to 'America/Chicago' if not provided",
+        "Transaction committed on success",
+        "Returns fully populated Tenant domain object"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Executes database transaction (BEGIN/COMMIT/ROLLBACK)",
+        "Inserts row into tenants table",
+        "Sets session config 'app.current_tenant_id' transiently"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenants table",
+          "description": "Inserts new tenant row"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database transaction",
+          "description": "Manages BEGIN/COMMIT/ROLLBACK"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "setTenantName",
+      "description": "Renames an existing tenant. Used by onboarder agent to update placeholder name to business name during onboarding step 1. Executes within tenant context (RLS verified).",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "New tenant name",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Tenant>",
+      "error_cases": [
+        {
+          "name": "tenant_not_found",
+          "condition": "UPDATE returns no rows (tenant does not exist or RLS blocks access)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "tenant ${id} not found"
+          }
+        }
+      ],
+      "preconditions": [
+        "Tenant with id exists",
+        "Caller has tenant-context access to id"
+      ],
+      "postconditions": [
+        "Tenant name updated to provided value",
+        "Returns updated Tenant object"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Updates tenants table row"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenants table",
+          "description": "Updates name field for specified tenant"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "setTenantVoiceMode",
+      "description": "Updates tenant's voice answer mode setting. Requires tenant-context (operator-initiated, not system job). Executes within tenant context (RLS verified).",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "mode",
+          "type_ref": "VoiceMode",
+          "required": true,
+          "default": "",
+          "description": "New voice mode setting",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Tenant>",
+      "error_cases": [
+        {
+          "name": "tenant_not_found",
+          "condition": "UPDATE returns no rows (tenant does not exist or RLS blocks access)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "tenant ${id} not found"
+          }
+        }
+      ],
+      "preconditions": [
+        "Tenant with id exists",
+        "Caller has tenant-context access to id"
+      ],
+      "postconditions": [
+        "Tenant voice_mode updated to provided value",
+        "Returns updated Tenant object"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Updates tenants table row"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "tenants table",
+          "description": "Updates voice_mode field for specified tenant"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getTenantById",
+      "description": "Retrieves a single tenant by ID within tenant context. RLS-verified lookup; returns null if not found or access denied.",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier to lookup",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Tenant | null>",
+      "error_cases": [],
+      "preconditions": [
+        "Caller has tenant-context for id"
+      ],
+      "postconditions": [
+        "Returns Tenant object if found and accessible",
+        "Returns null if tenant not found or RLS blocks access"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "Executes SELECT query on tenants table"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listAllActiveTenants",
+      "description": "Privileged cross-tenant query returning all active tenants ordered by creation date. Bypasses RLS using auth pool. Intended for system jobs (scheduler cycles, morning summary) not application code.",
+      "inputs": [],
+      "output_type": "Promise<readonly Tenant[]>",
+      "error_cases": [],
+      "preconditions": [
+        "Caller has privileged access (system job context)",
+        "Should only be called from src/jobs/ code paths"
+      ],
+      "postconditions": [
+        "Returns all tenants with status='active'",
+        "Results ordered by created_at ASC",
+        "Returns empty array if no active tenants exist"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "Executes SELECT query bypassing RLS via auth pool"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types.js",
+    "./auth-pool.js",
+    "./tenant-context.js"
+  ],
+  "dependency_contracts": {
+    "../domain/types.js": [
+      "Tenant",
+      "TenantId",
+      "TenantStatus",
+      "VoiceMode",
+      "tenantId (as toTenantId)"
+    ],
+    "./auth-pool.js": [
+      "getAuthPool"
+    ],
+    "./tenant-context.js": [
+      "withSystem",
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All tenant mutations (except creation) execute within tenant-context and are RLS-verified",
+    "Tenant creation uses system-mode with transient self-referential context",
+    "Default timezone is 'America/Chicago' for new tenants",
+    "Default status is 'pending' for new tenants",
+    "listAllActiveTenants bypasses RLS and should only be called by system jobs",
+    "All database row mappings use rowToTenant for consistent domain object construction"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenants table"
+    ],
+    "writes": [
+      "tenants table"
+    ],
+    "rationale": "Core persistence layer for tenant entity lifecycle - creates, reads, and updates tenant records",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "tenant_data",
+        "fields": [
+          "id",
+          "name",
+          "status",
+          "timezone",
+          "voice_mode"
+        ],
+        "rationale": "Manages tenant entity state including identity, configuration, and metadata"
+      },
+      {
+        "type": "database_read",
+        "classification": "tenant_data",
+        "fields": [
+          "id",
+          "name",
+          "status",
+          "timezone",
+          "voice_mode",
+          "created_at",
+          "updated_at"
+        ],
+        "rationale": "Retrieves tenant records for authentication, context establishment, and system jobs"
+      },
+      {
+        "type": "transaction_management",
+        "classification": "system",
+        "fields": [],
+        "rationale": "createTenant manages explicit BEGIN/COMMIT/ROLLBACK for atomic tenant creation with context setup"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "tenant_lifecycle",
+      "tenant_metadata"
+    ],
+    "rationale": "This module owns the persistence operations for tenant creation, lookup, and property updates. It is the authoritative source for tenant CRUD operations and handles the special bootstrapping case of tenant creation before context exists."
+  }
+}

@@ -1,0 +1,1031 @@
+{
+  "component_id": "src_persistence_demo-chat",
+  "name": "Demo Chat Persistence",
+  "description": "Pre-tenant database persistence layer for the marketing-site demo chat surface. Manages sessions, messages, IP blacklist, and cost ledger. All access goes through the auth pool without RLS scope since visitors don't have tenants. Provides abuse mitigation via IP blacklisting and rejection tracking.",
+  "version": 1,
+  "types": [
+    {
+      "name": "DemoChatState",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "pending",
+        "soft_rejected",
+        "approved",
+        "locked"
+      ],
+      "inner_types": [],
+      "description": "State of a demo chat session lifecycle",
+      "owner_component": ""
+    },
+    {
+      "name": "DemoChatRole",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "visitor",
+        "agent",
+        "supervisor",
+        "system"
+      ],
+      "inner_types": [],
+      "description": "Role type for chat message participants",
+      "owner_component": ""
+    },
+    {
+      "name": "DemoChatCallKind",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "supervisor_intent",
+        "supervisor_quality",
+        "receptionist"
+      ],
+      "inner_types": [],
+      "description": "Type of LLM call for cost tracking",
+      "owner_component": ""
+    },
+    {
+      "name": "DemoChatSession",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique session identifier",
+          "validators": []
+        },
+        {
+          "name": "ipAddress",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Client IP address",
+          "validators": []
+        },
+        {
+          "name": "userAgent",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Client user agent string",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "DemoChatState",
+          "required": true,
+          "default": "",
+          "description": "Current session state",
+          "validators": []
+        },
+        {
+          "name": "messageCount",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of messages in session",
+          "validators": []
+        },
+        {
+          "name": "messageBudget",
+          "type_ref": "3 | 7",
+          "required": true,
+          "default": "",
+          "description": "Maximum allowed messages",
+          "validators": []
+        },
+        {
+          "name": "lockedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when session was locked",
+          "validators": []
+        },
+        {
+          "name": "lockedReason",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Reason for locking the session",
+          "validators": []
+        },
+        {
+          "name": "registeredBetaInterestId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Associated beta interest registration ID",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Session creation timestamp",
+          "validators": []
+        },
+        {
+          "name": "updatedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Last update timestamp",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A demo chat session with state tracking and budget management",
+      "owner_component": ""
+    },
+    {
+      "name": "SessionRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "ip_address",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "user_agent",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "state",
+          "type_ref": "DemoChatState",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "message_count",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "message_budget",
+          "type_ref": "3 | 7",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "locked_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "locked_reason",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "registered_beta_interest_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation of demo_chat_session table",
+      "owner_component": ""
+    },
+    {
+      "name": "UpdateDemoChatSessionArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "state",
+          "type_ref": "DemoChatState",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "messageCount",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "messageBudget",
+          "type_ref": "3 | 7",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "lockedReason",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "registeredBetaInterestId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Optional fields for atomic session update. locked_at is set automatically when state transitions to 'locked'.",
+      "owner_component": ""
+    },
+    {
+      "name": "DemoChatMessage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique message identifier",
+          "validators": []
+        },
+        {
+          "name": "sessionId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Parent session ID",
+          "validators": []
+        },
+        {
+          "name": "role",
+          "type_ref": "DemoChatRole",
+          "required": true,
+          "default": "",
+          "description": "Message sender role",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Message text content",
+          "validators": []
+        },
+        {
+          "name": "meta",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Additional metadata (includes verdict for supervisor messages)",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Message creation timestamp",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A single message within a demo chat session",
+      "owner_component": ""
+    },
+    {
+      "name": "MessageRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "session_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "role",
+          "type_ref": "DemoChatRole",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "meta",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation of demo_chat_message table",
+      "owner_component": ""
+    },
+    {
+      "name": "BlacklistEntry",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "ipAddress",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "blacklistedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "IP blacklist entry with expiration",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToSession",
+      "description": "Converts a database SessionRow to a DemoChatSession object, mapping snake_case DB fields to camelCase domain model",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "SessionRow",
+          "required": true,
+          "default": "",
+          "description": "Database row from demo_chat_session table",
+          "validators": []
+        }
+      ],
+      "output_type": "DemoChatSession",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a DemoChatSession with all fields mapped from the input row"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "createDemoChatSession",
+      "description": "Creates a new demo chat session in the database with optional IP and user agent tracking",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "{ipAddress?: string | null, userAgent?: string | null}",
+          "required": true,
+          "default": "",
+          "description": "Optional IP address and user agent for the new session",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DemoChatSession>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database INSERT does not return a row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "createDemoChatSession: no row returned"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Session is inserted into demo_chat_session table",
+        "Returns a DemoChatSession with server-generated id, default state, timestamps"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to demo_chat_session table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "demo_chat_session table",
+          "description": "Inserts new session row"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes INSERT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getDemoChatSession",
+      "description": "Retrieves a demo chat session by ID, returning null if not found",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Session ID to retrieve",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DemoChatSession | null>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns DemoChatSession if session exists",
+        "Returns null if session does not exist"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from demo_chat_session table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "demo_chat_session table",
+          "description": "Queries session by ID"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes SELECT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "updateDemoChatSession",
+      "description": "Atomically updates a demo chat session. Only supplied fields are written. locked_at is set automatically when state transitions to 'locked'. Returns existing session unchanged if no fields provided.",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Session ID to update",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "UpdateDemoChatSessionArgs",
+          "required": true,
+          "default": "",
+          "description": "Fields to update (all optional)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DemoChatSession>",
+      "error_cases": [
+        {
+          "name": "SessionNotFound",
+          "condition": "Session ID does not exist in database",
+          "error_type": "Error",
+          "error_data": {
+            "message": "updateDemoChatSession: session {id} not found"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If args is empty, returns existing session via getDemoChatSession",
+        "If state='locked', locked_at is set to now() if not already set",
+        "Returns updated DemoChatSession with modified fields"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads and writes to demo_chat_session table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "demo_chat_session table",
+          "description": "Reads session if no updates provided"
+        },
+        {
+          "kind": "writes_file",
+          "target": "demo_chat_session table",
+          "description": "Updates session fields if provided"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes UPDATE or SELECT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "appendDemoChatMessage",
+      "description": "Appends a new message to a demo chat session with role, body, and optional metadata",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "{sessionId: string, role: DemoChatRole, body: string, meta?: Record<string, unknown>}",
+          "required": true,
+          "default": "",
+          "description": "Message details including sessionId, role, body, and optional meta",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DemoChatMessage>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database INSERT does not return a row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "appendDemoChatMessage: no row returned"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Message is inserted into demo_chat_message table",
+        "Returns DemoChatMessage with server-generated id and timestamp"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to demo_chat_message table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "demo_chat_message table",
+          "description": "Inserts new message row"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes INSERT query with JSONB meta"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listDemoChatMessages",
+      "description": "Retrieves all messages for a session, ordered by creation timestamp ascending",
+      "inputs": [
+        {
+          "name": "sessionId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Session ID to retrieve messages for",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly DemoChatMessage[]>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of DemoChatMessage sorted by createdAt ASC",
+        "Returns empty array if no messages exist for session"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from demo_chat_message table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "demo_chat_message table",
+          "description": "Queries messages by session_id"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes SELECT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "isIpBlacklisted",
+      "description": "Checks if an IP address is currently blacklisted (has non-expired entry in demo_chat_blacklist)",
+      "inputs": [
+        {
+          "name": "ipAddress",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "IP address to check",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<boolean>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if IP has at least one blacklist entry with expires_at > now()",
+        "Returns false otherwise"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from demo_chat_blacklist table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "demo_chat_blacklist table",
+          "description": "Counts non-expired entries for IP"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes SELECT COUNT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "blacklistIp",
+      "description": "Blacklists an IP address with a reason and optional duration. Uses UPSERT to update existing entries. Defaults to 24-hour duration.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "{ipAddress: string, reason: string, durationMs?: number}",
+          "required": true,
+          "default": "",
+          "description": "IP to blacklist, reason, and optional duration in milliseconds (default 24 hours)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "IP is inserted or updated in demo_chat_blacklist table",
+        "expires_at is set to now() + durationMs",
+        "If IP already exists, reason, blacklisted_at, and expires_at are updated"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to demo_chat_blacklist table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "demo_chat_blacklist table",
+          "description": "Inserts or updates blacklist entry"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes INSERT ON CONFLICT UPDATE query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "appendCostLedger",
+      "description": "Records an LLM call cost and token usage to the demo_chat_cost_ledger for budget tracking",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "{sessionId: string, callKind: DemoChatCallKind, costMicroUsd: number, inputTokens?: number, outputTokens?: number, cachedTokens?: number}",
+          "required": true,
+          "default": "",
+          "description": "Session, call type, cost in micro-USD, and optional token counts",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Cost entry is inserted into demo_chat_cost_ledger table"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to demo_chat_cost_ledger table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "demo_chat_cost_ledger table",
+          "description": "Inserts cost ledger entry"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes INSERT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "todaySpendUsd",
+      "description": "Returns cumulative spend in USD for today (UTC date). Used to enforce daily budget ceiling before LLM calls.",
+      "inputs": [],
+      "output_type": "Promise<number>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns sum of cost_micro_usd / 1,000,000 for all entries where occurred_at >= start of today UTC",
+        "Returns 0 if no entries exist for today"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from demo_chat_cost_ledger table via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "demo_chat_cost_ledger table",
+          "description": "Sums costs for current UTC day"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes SELECT SUM query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recentRejectionsForIp",
+      "description": "Counts recent supervisor rejections from an IP within a time window. Used for auto-blacklisting after 3 fast-failure or supervisor-rejection events from same IP within an hour.",
+      "inputs": [
+        {
+          "name": "ipAddress",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "IP address to check",
+          "validators": []
+        },
+        {
+          "name": "windowMs",
+          "type_ref": "number",
+          "required": false,
+          "default": "3600000",
+          "description": "Time window in milliseconds (default 1 hour)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<number>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns count of supervisor messages with verdict='soft_rejected' or 'locked' from the IP within windowMs",
+        "Returns 0 if no rejections found"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from demo_chat_message and demo_chat_session tables via auth pool"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "demo_chat_message and demo_chat_session tables",
+          "description": "Counts supervisor rejections via JOIN"
+        },
+        {
+          "kind": "network_call",
+          "target": "database auth pool",
+          "description": "Executes SELECT COUNT with JOIN query"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./auth-pool.js"
+  ],
+  "dependency_contracts": {
+    "./auth-pool.js": [
+      "getAuthPool"
+    ]
+  },
+  "invariants": [
+    "All database access goes through the auth pool (getAuthPool())",
+    "No RLS scope — visitors don't have tenants",
+    "SESSION_COLUMNS constant defines the full column list for session queries",
+    "Message budget is restricted to literal values 3 or 7",
+    "Default blacklist duration is 24 hours (86400000 ms)",
+    "Default rejection window is 1 hour (3600000 ms)",
+    "Cost is tracked in micro-USD (1 USD = 1,000,000 micro-USD)",
+    "Today's spend calculation uses UTC date truncation",
+    "locked_at is automatically set when state transitions to 'locked' and preserves existing value if already set (COALESCE)",
+    "Blacklist uses UPSERT pattern to update existing entries",
+    "Messages are ordered by created_at ASC when listing",
+    "Supervisor rejections are identified by role='supervisor' and meta.verdict in ('soft_rejected', 'locked')"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "demo_chat_session",
+      "demo_chat_message",
+      "demo_chat_blacklist",
+      "demo_chat_cost_ledger"
+    ],
+    "writes": [
+      "demo_chat_session",
+      "demo_chat_message",
+      "demo_chat_blacklist",
+      "demo_chat_cost_ledger"
+    ],
+    "rationale": "Persistence layer for demo chat: manages sessions, messages, IP blacklist, and cost tracking for abuse mitigation and budget enforcement",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "session_creation",
+        "fields": [
+          "ip_address",
+          "user_agent"
+        ],
+        "rationale": "Tracks visitor IP and user agent for abuse detection"
+      },
+      {
+        "type": "database_write",
+        "classification": "session_update",
+        "fields": [
+          "state",
+          "message_count",
+          "message_budget",
+          "locked_at",
+          "locked_reason",
+          "registered_beta_interest_id"
+        ],
+        "rationale": "Updates session state and budget tracking"
+      },
+      {
+        "type": "database_write",
+        "classification": "message_append",
+        "fields": [
+          "session_id",
+          "role",
+          "body",
+          "meta"
+        ],
+        "rationale": "Stores chat messages with metadata"
+      },
+      {
+        "type": "database_write",
+        "classification": "ip_blacklist",
+        "fields": [
+          "ip_address",
+          "reason",
+          "expires_at"
+        ],
+        "rationale": "Implements abuse mitigation via IP blacklisting"
+      },
+      {
+        "type": "database_write",
+        "classification": "cost_tracking",
+        "fields": [
+          "session_id",
+          "call_kind",
+          "cost_micro_usd",
+          "input_tokens",
+          "output_tokens",
+          "cached_tokens"
+        ],
+        "rationale": "Tracks LLM costs for budget enforcement"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "demo_chat_sessions",
+      "demo_chat_messages",
+      "demo_chat_blacklist",
+      "demo_chat_cost_ledger"
+    ],
+    "rationale": "Owns all persistence operations for the pre-tenant demo chat feature including session lifecycle, message history, abuse mitigation, and cost tracking"
+  }
+}

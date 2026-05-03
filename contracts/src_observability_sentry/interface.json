@@ -1,0 +1,499 @@
+{
+  "component_id": "src_observability_sentry",
+  "name": "Sentry Observability Integration",
+  "description": "Provides Sentry error tracking integration with comprehensive PII scrubbing. Initializes Sentry SDK with privacy-first configuration (sendDefaultPii: false, includeLocalVariables: false, tracesSampleRate: 0) when SENTRY_REEVE_DSN is present. All error events and breadcrumbs pass through scrubObject/redactPiiInString to remove sensitive data from extra, contexts, tags, user, request headers/cookies/body, exception messages, stack frame variables, and breadcrumb data before transmission.",
+  "version": 1,
+  "types": [
+    {
+      "name": "Env",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "SENTRY_REEVE_DSN",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Sentry DSN URL; when absent, Sentry remains disabled",
+          "validators": []
+        },
+        {
+          "name": "NODE_ENV",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Node environment (e.g., development, production)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Environment configuration object containing Sentry DSN and environment name",
+      "owner_component": "src_config_env"
+    },
+    {
+      "name": "SentryErrorEvent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "extra",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "contexts",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tags",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "user",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "request",
+          "type_ref": "SentryRequest",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "exception",
+          "type_ref": "SentryException",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "breadcrumbs",
+          "type_ref": "list[SentryBreadcrumb]",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Sentry ErrorEvent structure with multiple PII carrier fields",
+      "owner_component": "@sentry/node"
+    },
+    {
+      "name": "SentryRequest",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "data",
+          "type_ref": "unknown",
+          "required": false,
+          "default": "",
+          "description": "HTTP request body",
+          "validators": []
+        },
+        {
+          "name": "headers",
+          "type_ref": "Record<string, string>",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "cookies",
+          "type_ref": "Record<string, string>",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "query_string",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "HTTP request metadata attached to Sentry events",
+      "owner_component": "@sentry/node"
+    },
+    {
+      "name": "SentryException",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "values",
+          "type_ref": "list[ExceptionValue]",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Exception data with values array containing stack traces",
+      "owner_component": "@sentry/node"
+    },
+    {
+      "name": "ExceptionValue",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "value",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Exception message that may contain PII (e.g., Postgres constraint errors)",
+          "validators": []
+        },
+        {
+          "name": "stacktrace",
+          "type_ref": "StackTrace",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Individual exception with message and stack trace",
+      "owner_component": "@sentry/node"
+    },
+    {
+      "name": "StackTrace",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "frames",
+          "type_ref": "list[StackFrame]",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Stack trace with frames containing local variables",
+      "owner_component": "@sentry/node"
+    },
+    {
+      "name": "StackFrame",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vars",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "Local variables (should be empty due to includeLocalVariables: false)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Individual stack frame with local variables",
+      "owner_component": "@sentry/node"
+    },
+    {
+      "name": "SentryBreadcrumb",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "data",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "Arbitrary data (contains URLs, request bodies, etc.)",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Breadcrumb message (may contain logged PII)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Breadcrumb event with potentially leaky data and message fields",
+      "owner_component": "@sentry/node"
+    }
+  ],
+  "functions": [
+    {
+      "name": "initSentry",
+      "description": "Initializes the Sentry SDK with privacy-first configuration. Only runs once (idempotent via module-level initialized flag) and only when SENTRY_REEVE_DSN is present in env. Sets tracesSampleRate to 0 (no performance monitoring), sendDefaultPii to false, includeLocalVariables to false, and registers scrubEvent/scrubBreadcrumb hooks for PII redaction. Logs initialization to logger on success.",
+      "inputs": [
+        {
+          "name": "env",
+          "type_ref": "Env",
+          "required": true,
+          "default": "",
+          "description": "Environment configuration object",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [
+        "env must be a valid Env object"
+      ],
+      "postconditions": [
+        "If initialized flag is true, function returns early with no effect",
+        "If env.SENTRY_REEVE_DSN is absent/falsy, function returns early with no effect",
+        "If both conditions pass, Sentry.init is called with DSN, environment, release, and privacy settings",
+        "initialized flag is set to true",
+        "logger.info is called with env.NODE_ENV and 'sentry initialized' message"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Mutates module-level initialized flag",
+        "Calls Sentry.init which establishes network connection to Sentry",
+        "Calls logger.info for audit logging"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "initialized flag",
+          "description": "Sets module-level initialized to true"
+        },
+        {
+          "kind": "network_call",
+          "target": "Sentry SDK",
+          "description": "Initializes Sentry SDK which establishes connection to env.SENTRY_REEVE_DSN"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.info",
+          "description": "Logs initialization event with environment name"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "captureException",
+      "description": "Captures an exception to Sentry with optional context data. No-op if Sentry is not initialized. If context is provided, scrubs it through scrubObject before attaching as extra data to the Sentry event.",
+      "inputs": [
+        {
+          "name": "err",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Exception or error object to capture",
+          "validators": []
+        },
+        {
+          "name": "context",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "Optional structured context data to attach to the error event",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If initialized is false, function returns early with no effect",
+        "If initialized is true and context is absent, calls Sentry.captureException(err)",
+        "If initialized is true and context is present, scrubs context via scrubObject and calls Sentry.captureException(err, { extra: scrubbed })"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls Sentry.captureException which transmits error data to Sentry service"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Sentry.captureException",
+          "description": "Sends exception and optional context to Sentry service"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "scrubEvent",
+      "description": "beforeSend hook that walks all Sentry ErrorEvent structured data carriers (extra, contexts, tags, user, request.data/headers/cookies/query_string, exception.values[].value, exception.values[].stacktrace.frames[].vars, breadcrumbs[].data/message) and scrubs PII. Mutates event in-place per Sentry SDK contract. String exception values pass through redactPiiInString; all other carriers use scrubObject. Breadcrumb data/message fields are set to undefined.",
+      "inputs": [
+        {
+          "name": "event",
+          "type_ref": "SentryErrorEvent",
+          "required": true,
+          "default": "",
+          "description": "Sentry error event to scrub",
+          "validators": []
+        }
+      ],
+      "output_type": "SentryErrorEvent",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "event.extra is scrubbed via scrubObject if present",
+        "event.contexts is scrubbed via scrubObject if present",
+        "event.tags is scrubbed via scrubObject if present",
+        "event.user is scrubbed via scrubObject if present",
+        "event.request.data is scrubbed via scrubObject if present",
+        "event.request.headers is scrubbed via scrubObject if present",
+        "event.request.cookies is scrubbed via scrubObject if present",
+        "event.request.query_string is scrubbed via scrubObject if present",
+        "event.exception.values[].value is redacted via redactPiiInString if it is a string",
+        "event.exception.values[].stacktrace.frames[].vars is scrubbed via scrubObject if present",
+        "event.breadcrumbs[].data is set to undefined for all breadcrumbs",
+        "event.breadcrumbs[].message is set to undefined for all breadcrumbs",
+        "Returns the mutated event object"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Mutates event object in-place (all nested fields)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "event parameter",
+          "description": "Directly mutates all PII carrier fields in the event object"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "scrubBreadcrumb",
+      "description": "beforeBreadcrumb hook that removes data and message fields from breadcrumbs to prevent leaking PII through URLs (presigned R2 URLs, OAuth callbacks), logged messages, and request bodies. Sets data and message to undefined via loose type cast to avoid TypeScript exactOptionalPropertyTypes issues.",
+      "inputs": [
+        {
+          "name": "breadcrumb",
+          "type_ref": "SentryBreadcrumb",
+          "required": true,
+          "default": "",
+          "description": "Sentry breadcrumb to scrub",
+          "validators": []
+        }
+      ],
+      "output_type": "SentryBreadcrumb | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "breadcrumb.data is set to undefined",
+        "breadcrumb.message is set to undefined",
+        "Returns the mutated breadcrumb object (category and timestamp remain intact)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Mutates breadcrumb object in-place"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "breadcrumb parameter",
+          "description": "Sets data and message fields to undefined"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "@sentry/node",
+    "src.config.env",
+    "src.observability.logger",
+    "src.observability.pii-scrub"
+  ],
+  "dependency_contracts": {
+    "src.observability.pii-scrub": [
+      "scrubObject",
+      "redactPiiInString"
+    ],
+    "src.observability.logger": [
+      "logger"
+    ],
+    "@sentry/node": [
+      "init",
+      "captureException"
+    ]
+  },
+  "invariants": [
+    "initialized flag starts false and can only transition to true (never back to false)",
+    "Sentry.init is called at most once per process lifetime (guarded by initialized flag)",
+    "tracesSampleRate is always 0 (performance monitoring disabled)",
+    "sendDefaultPii is always false",
+    "includeLocalVariables is always false",
+    "All outbound Sentry events pass through scrubEvent before transmission",
+    "All breadcrumbs pass through scrubBreadcrumb before attachment",
+    "When SENTRY_REEVE_DSN is absent, all Sentry operations are no-ops",
+    "PII scrubbing uses shared PII_FIELD_NAMES_SET from pii-fields.ts (same as logger redaction)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "environment_variables"
+    ],
+    "writes": [],
+    "rationale": "Reads SENTRY_REEVE_DSN and NODE_ENV from environment; sends scrubbed error telemetry to Sentry; maintains initialization state",
+    "side_effects": [
+      {
+        "type": "network_egress",
+        "classification": "error_telemetry",
+        "fields": [
+          "scrubbed_exception_data",
+          "scrubbed_context",
+          "environment",
+          "release_version"
+        ],
+        "rationale": "Transmits error events to Sentry service after PII redaction"
+      },
+      {
+        "type": "module_state_mutation",
+        "classification": "initialization_flag",
+        "fields": [
+          "initialized"
+        ],
+        "rationale": "Tracks whether Sentry SDK has been initialized to ensure single initialization"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "error_observability",
+      "pii_scrubbing"
+    ],
+    "rationale": "Owns Sentry integration initialization, error capture, and comprehensive PII redaction for all Sentry event carriers"
+  }
+}

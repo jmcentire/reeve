@@ -1,0 +1,602 @@
+{
+  "component_id": "src_adapters_calendar_google",
+  "name": "Google Calendar Adapter",
+  "description": "Google Calendar inbound fetcher that polls an operator's primary calendar using Google Calendar API v3. Retrieves events using incremental sync with updatedMin cursor (RFC 3339 timestamp). Fetches single event instances (expands recurring events), includes deleted events for cancellation tracking, and maintains cursor as the latest vendor updated timestamp.",
+  "version": 1,
+  "types": [
+    {
+      "name": "GoogleCalendarConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "signet",
+          "type_ref": "SignetClient",
+          "required": true,
+          "default": "",
+          "description": "Token management client",
+          "validators": []
+        },
+        {
+          "name": "googleOauthProvider",
+          "type_ref": "OauthProvider",
+          "required": true,
+          "default": "",
+          "description": "OAuth provider for Google authentication",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": false,
+          "default": "",
+          "description": "Optional fetch implementation override for testing",
+          "validators": []
+        },
+        {
+          "name": "calendarId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Override calendar ID (defaults to 'primary')",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for Google Calendar fetcher",
+      "owner_component": ""
+    },
+    {
+      "name": "EventsListResponse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "items",
+          "type_ref": "readonly GoogleEvent[]",
+          "required": false,
+          "default": "",
+          "description": "Array of calendar events",
+          "validators": []
+        },
+        {
+          "name": "nextPageToken",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Pagination token for next page",
+          "validators": []
+        },
+        {
+          "name": "nextSyncToken",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Sync token for incremental sync",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Response from Google Calendar events.list API",
+      "owner_component": ""
+    },
+    {
+      "name": "GoogleEventDateTime",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "dateTime",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "RFC 3339 timestamp with timezone for timed events",
+          "validators": []
+        },
+        {
+          "name": "date",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "YYYY-MM-DD format for all-day events",
+          "validators": []
+        },
+        {
+          "name": "timeZone",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "IANA timezone identifier",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Google Calendar event date-time representation",
+      "owner_component": ""
+    },
+    {
+      "name": "GoogleEventAttendee",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Attendee email address",
+          "validators": []
+        },
+        {
+          "name": "responseStatus",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Response status (accepted, declined, tentative, needsAction)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Attendee information from Google Calendar event",
+      "owner_component": ""
+    },
+    {
+      "name": "GoogleEvent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Event identifier",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Event status: confirmed, tentative, or cancelled",
+          "validators": []
+        },
+        {
+          "name": "summary",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Event title",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Event description",
+          "validators": []
+        },
+        {
+          "name": "location",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Event location",
+          "validators": []
+        },
+        {
+          "name": "start",
+          "type_ref": "GoogleEventDateTime",
+          "required": false,
+          "default": "",
+          "description": "Event start time",
+          "validators": []
+        },
+        {
+          "name": "end",
+          "type_ref": "GoogleEventDateTime",
+          "required": false,
+          "default": "",
+          "description": "Event end time",
+          "validators": []
+        },
+        {
+          "name": "organizer",
+          "type_ref": "{ email?: string }",
+          "required": false,
+          "default": "",
+          "description": "Event organizer information",
+          "validators": []
+        },
+        {
+          "name": "attendees",
+          "type_ref": "readonly GoogleEventAttendee[]",
+          "required": false,
+          "default": "",
+          "description": "List of event attendees",
+          "validators": []
+        },
+        {
+          "name": "updated",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "RFC 3339 timestamp of last modification",
+          "validators": []
+        },
+        {
+          "name": "recurringEventId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "ID of the recurring event this instance belongs to",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Google Calendar event object from API",
+      "owner_component": ""
+    },
+    {
+      "name": "GoogleCalendarFetcher",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Constant value 'google'",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": true,
+          "default": "",
+          "description": "HTTP fetch implementation",
+          "validators": []
+        },
+        {
+          "name": "calendarId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Calendar ID to fetch from",
+          "validators": []
+        },
+        {
+          "name": "config",
+          "type_ref": "GoogleCalendarConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration object",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Main class implementing CalendarFetcher for Google Calendar API",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "GoogleCalendarFetcher.fetch",
+      "description": "Fetches calendar events from Google Calendar API using incremental sync. Retrieves events updated since cursor timestamp, with fallback to bootstrapSince or last 24 hours. Expands recurring events, includes deleted events, and returns results with pagination support.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchCalendarArgs",
+          "required": true,
+          "default": "",
+          "description": "Fetch arguments containing tenantId, cursor, bootstrapSince, and limit",
+          "validators": []
+        }
+      ],
+      "output_type": "FetchCalendarResult",
+      "error_cases": [
+        {
+          "name": "ApiError",
+          "condition": "res.ok is false",
+          "error_type": "Error",
+          "error_data": {
+            "message": "google calendar events.list failed: {status} {text}"
+          }
+        },
+        {
+          "name": "TokenRefreshError",
+          "condition": "ensureFreshAccessToken fails",
+          "error_type": "Error",
+          "error_data": {
+            "source": "ensureFreshAccessToken"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be valid for ensureFreshAccessToken",
+        "config.signet and config.googleOauthProvider must be initialized"
+      ],
+      "postconditions": [
+        "Returns events array with parsed CalendarEvent objects",
+        "nextCursor is ISO 8601 string of newest vendorUpdatedAt or updatedMin",
+        "hasMore is true if nextPageToken exists in response"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP GET request to Google Calendar API",
+        "Calls ensureFreshAccessToken which may refresh OAuth tokens"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "https://www.googleapis.com/calendar/v3/calendars/{calendarId}/events",
+          "description": "Fetches events from Google Calendar API"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "OAuth token state",
+          "description": "May refresh access token via ensureFreshAccessToken"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseGoogleEvent",
+      "description": "Parses a Google Calendar API event object into normalized CalendarEvent. Filters out events without id or start/end times. Normalizes attendee emails to lowercase trimmed values. Extracts recurring event metadata.",
+      "inputs": [
+        {
+          "name": "ev",
+          "type_ref": "GoogleEvent",
+          "required": true,
+          "default": "",
+          "description": "Google Calendar event object from API",
+          "validators": []
+        },
+        {
+          "name": "calendarId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Calendar ID this event belongs to",
+          "validators": []
+        }
+      ],
+      "output_type": "CalendarEvent | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if ev.id is missing",
+        "Returns null if ev.start or ev.end is missing",
+        "Returns null if parseEventDateTime fails for start or end",
+        "Returns CalendarEvent with normalized status (confirmed, tentative, or cancelled)",
+        "attendeeEmails are trimmed, lowercased, and non-empty",
+        "organizerEmail is trimmed, lowercased, or null",
+        "isAllDay is true when ev.start.date exists and ev.start.dateTime does not"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseEventDateTime",
+      "description": "Parses GoogleEventDateTime into Date object. Handles both timed events (dateTime RFC 3339) and all-day events (date YYYY-MM-DD). All-day events are interpreted as UTC midnight.",
+      "inputs": [
+        {
+          "name": "dt",
+          "type_ref": "GoogleEventDateTime",
+          "required": true,
+          "default": "",
+          "description": "Google Calendar date-time object",
+          "validators": []
+        }
+      ],
+      "output_type": "Date | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Date if dt.dateTime is valid RFC 3339 timestamp",
+        "Returns Date if dt.date is valid YYYY-MM-DD format (as UTC midnight)",
+        "Returns null if both dateTime and date are missing",
+        "Returns null if date parsing results in invalid Date (NaN)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "normalizeStatus",
+      "description": "Normalizes Google Calendar event status string to CalendarEvent status enum. Maps 'tentative' and 'cancelled' explicitly, defaults to 'confirmed'.",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Google Calendar event status string",
+          "validators": []
+        }
+      ],
+      "output_type": "CalendarEvent['status']",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns 'tentative' if s === 'tentative'",
+        "Returns 'cancelled' if s === 'cancelled'",
+        "Returns 'confirmed' for any other value including undefined"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseCursor",
+      "description": "Parses cursor string (ISO 8601 / RFC 3339 timestamp) into Date object. Returns null for invalid or missing cursors.",
+      "inputs": [
+        {
+          "name": "cursor",
+          "type_ref": "string | null | undefined",
+          "required": false,
+          "default": "",
+          "description": "ISO 8601 cursor string",
+          "validators": []
+        }
+      ],
+      "output_type": "Date | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if cursor is null, undefined, or falsy",
+        "Returns null if Date parsing results in invalid Date (NaN)",
+        "Returns Date object if cursor is valid timestamp string"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "cursorOf",
+      "description": "Encodes Date object as RFC 3339 ISO 8601 cursor string for use in subsequent fetch calls.",
+      "inputs": [
+        {
+          "name": "d",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Date to encode as cursor",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns ISO 8601 string representation of Date"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../signet/interface.js",
+    "../../signet/token-refresh.js",
+    "../oauth/interface.js",
+    "./inbound-interface.js"
+  ],
+  "dependency_contracts": {
+    "../../signet/interface.js": [
+      "SignetClient"
+    ],
+    "../../signet/token-refresh.js": [
+      "ensureFreshAccessToken"
+    ],
+    "../oauth/interface.js": [
+      "OauthProvider"
+    ],
+    "./inbound-interface.js": [
+      "CalendarEvent",
+      "CalendarFetcher",
+      "FetchCalendarArgs",
+      "FetchCalendarResult"
+    ]
+  },
+  "invariants": [
+    "GCAL_API = 'https://www.googleapis.com/calendar/v3'",
+    "PRIMARY_CALENDAR_ID = 'primary'",
+    "vendor field always equals 'google' for GoogleCalendarFetcher instances",
+    "Cursor is always RFC 3339 / ISO 8601 timestamp string",
+    "updatedMin is exclusive (events with exact timestamp are not re-fetched)",
+    "maxResults is capped at min(limit, 2500)",
+    "Default limit is 250",
+    "Default lookback for missing cursor is 24 hours",
+    "showDeleted=true ensures cancelled events are included",
+    "singleEvents=true expands recurring events into instances",
+    "orderBy=updated maintains cursor monotonicity",
+    "Attendee emails are always normalized to lowercase and trimmed",
+    "Organizer email is normalized to lowercase and trimmed or null"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "google_calendar_api"
+    ],
+    "writes": [],
+    "rationale": "Reads calendar event data from Google Calendar API v3. Does not persist data directly; returns normalized events for upstream processing.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "events",
+          "nextPageToken",
+          "nextSyncToken"
+        ],
+        "rationale": "HTTP GET to Google Calendar API events.list endpoint with OAuth bearer token"
+      },
+      {
+        "type": "token_refresh",
+        "classification": "oauth_state",
+        "fields": [
+          "access_token"
+        ],
+        "rationale": "May trigger OAuth token refresh via ensureFreshAccessToken"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "google_calendar_events"
+    ],
+    "rationale": "Owns the transformation of Google Calendar API event data into normalized CalendarEvent format. Authoritative for Google-specific event parsing, cursor management, and API interaction patterns."
+  }
+}

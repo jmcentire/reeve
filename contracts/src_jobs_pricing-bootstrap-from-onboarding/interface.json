@@ -1,0 +1,323 @@
+{
+  "component_id": "src_jobs_pricing-bootstrap-from-onboarding",
+  "name": "Pricing Bootstrap Job Queue Integration",
+  "description": "Persistent job queue integration for pricing-bootstrap agent execution during tenant onboarding. Wraps the pricing-bootstrap agent as a pg-boss queued job with retry semantics, replacing the v0.5 fire-and-forget HTTP call. Provides enqueue helper for onboarder step 3 and worker handler for scheduler process. Jobs persist across server restarts, retry on transient failure (3 attempts with 60s exponential backoff), and expose visible job state for operations.",
+  "version": 1,
+  "types": [
+    {
+      "name": "PricingBootstrapJobData",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Target tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "websiteUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Website URL to scrape for pricing information",
+          "validators": []
+        },
+        {
+          "name": "correlationId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional correlation ID for distributed tracing",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Job data payload for pricing bootstrap queue. Contains tenant identification, website URL to scrape, and optional correlation ID for request tracing.",
+      "owner_component": ""
+    },
+    {
+      "name": "PricingBootstrapEnqueue",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "(data: PricingBootstrapJobData) => Promise<void>",
+      "variants": [],
+      "inner_types": [],
+      "description": "Function type signature for enqueuing pricing bootstrap jobs. Production uses pg-boss implementation; tests inject stubs.",
+      "owner_component": ""
+    },
+    {
+      "name": "PricingBootstrapInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "operatorBusinessName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant business name fetched from persistence layer",
+          "validators": []
+        },
+        {
+          "name": "websiteUrl",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "invoiceSamples",
+          "type_ref": "array",
+          "required": true,
+          "default": "",
+          "description": "Always empty array in this job context",
+          "validators": []
+        },
+        {
+          "name": "correlationId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input structure for runPricingBootstrap agent (defined in ../agents/pricing-bootstrap.js)",
+      "owner_component": "src_agents_pricing-bootstrap"
+    },
+    {
+      "name": "RunPricingBootstrapJobArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "Agent runtime transport layer for external API calls",
+          "validators": []
+        },
+        {
+          "name": "data",
+          "type_ref": "PricingBootstrapJobData",
+          "required": true,
+          "default": "",
+          "description": "Job data deserialized from queue",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments structure for runPricingBootstrapJob worker handler",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "makeBossEnqueue",
+      "description": "Factory function that creates a PricingBootstrapEnqueue implementation backed by pg-boss. Returns async function that enqueues job to 'reeve.pricing-bootstrap-from-onboarding' queue with retry configuration (3 attempts, 60s delay, exponential backoff).",
+      "inputs": [
+        {
+          "name": "boss",
+          "type_ref": "PgBoss",
+          "required": true,
+          "default": "",
+          "description": "pg-boss instance for job queue operations",
+          "validators": []
+        }
+      ],
+      "output_type": "PricingBootstrapEnqueue",
+      "error_cases": [
+        {
+          "name": "DatabaseConnectionError",
+          "condition": "pg-boss database connection fails during boss.send",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "QueueSendError",
+          "condition": "pg-boss.send fails due to constraint violation or database error",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "boss instance must be initialized and connected to database"
+      ],
+      "postconditions": [
+        "Returns function that enqueues jobs with retryLimit=3, retryDelay=60s, retryBackoff=true"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Returned function writes job row to pg-boss queue table when invoked"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "pg-boss queue: reeve.pricing-bootstrap-from-onboarding",
+          "description": "Enqueues job with retry metadata"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runPricingBootstrapJob",
+      "description": "Worker handler invoked by pg-boss scheduler for each dequeued pricing-bootstrap job. Fetches tenant by ID, constructs PricingBootstrapInput with tenant name and empty invoiceSamples, delegates to runPricingBootstrap agent. Silently returns (non-retryable) if tenant deleted between enqueue and dequeue.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RunPricingBootstrapJobArgs",
+          "required": true,
+          "default": "",
+          "description": "Destructured object with transport and data fields",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "TenantFetchError",
+          "condition": "getTenantById throws database error",
+          "error_type": "Error",
+          "error_data": {
+            "retryable": "true"
+          }
+        },
+        {
+          "name": "PricingBootstrapError",
+          "condition": "runPricingBootstrap throws (network error, LLM API failure, scrape timeout, persistence failure)",
+          "error_type": "Error",
+          "error_data": {
+            "retryable": "true",
+            "retry_limit": "3"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.data.tenantId must reference existing tenant (or function returns silently)",
+        "args.transport must be initialized AgentTransport"
+      ],
+      "postconditions": [
+        "If tenant exists: runPricingBootstrap completes, persisting propose_pricing_model action to tenant review queue",
+        "If tenant does not exist: logs warning and returns without retry"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads tenant record from persistence layer via getTenantById",
+        "Logs warning if tenant not found",
+        "Invokes runPricingBootstrap which scrapes website, calls LLM API, persists pricing proposal"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "database: tenants table",
+          "description": "getTenantById query"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Logs when tenant deleted between enqueue/dequeue"
+        },
+        {
+          "kind": "network_call",
+          "target": "runPricingBootstrap -> website scrape + LLM API",
+          "description": "Scrapes websiteUrl and calls pricing model API via transport"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database: pricing proposals / actions",
+          "description": "runPricingBootstrap persists propose_pricing_model action"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "pg-boss",
+    "../agents/pricing-bootstrap.js",
+    "../agents/runtime.js",
+    "../domain/types.js",
+    "../observability/logger.js",
+    "../persistence/tenants.js"
+  ],
+  "dependency_contracts": {
+    "../agents/pricing-bootstrap.js": [
+      "runPricingBootstrap",
+      "PricingBootstrapInput"
+    ],
+    "../agents/runtime.js": [
+      "AgentTransport"
+    ],
+    "../domain/types.js": [
+      "TenantId"
+    ],
+    "../observability/logger.js": [
+      "logger"
+    ],
+    "../persistence/tenants.js": [
+      "getTenantById"
+    ]
+  },
+  "invariants": [
+    "PRICING_BOOTSTRAP_QUEUE = 'reeve.pricing-bootstrap-from-onboarding' (queue name constant)",
+    "Retry configuration: retryLimit=3, retryDelay=60 seconds, retryBackoff=true (exponential)",
+    "invoiceSamples always empty array in job context (onboarding step 3 has no invoice samples yet)",
+    "Missing tenant is non-retryable: function returns silently without throwing",
+    "All errors from runPricingBootstrap are retryable (pg-boss retries up to limit)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenants table (via getTenantById)"
+    ],
+    "writes": [
+      "pg-boss queue table (via boss.send)",
+      "pricing proposals / actions (via runPricingBootstrap persistence)"
+    ],
+    "rationale": "Job enqueuer writes to pg-boss queue; worker reads tenant metadata and writes pricing proposals through agent",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external",
+        "fields": [
+          "websiteUrl",
+          "LLM API endpoint"
+        ],
+        "rationale": "runPricingBootstrap scrapes website and calls pricing model API"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "tenantId"
+        ],
+        "rationale": "Logs warning when tenant deleted between enqueue/dequeue"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "pricing-bootstrap-job-lifecycle"
+    ],
+    "rationale": "Owns the job queue integration layer for pricing bootstrap. Does not own pricing logic (delegated to pricing-bootstrap agent) or tenant persistence (delegated to persistence layer), but owns the queuing mechanics, retry policy, and worker orchestration."
+  }
+}

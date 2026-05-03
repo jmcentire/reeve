@@ -1,0 +1,1204 @@
+{
+  "component_id": "src_persistence_actions",
+  "name": "Action Persistence",
+  "description": "Action persistence layer recording queued and dispositioned agent proposals. Every agent action flows through this module: created pending, decided by operator (approved/edited/rejected) or auto-shipped, then marked shipped or failed. Reads and writes are scoped per tenant via RLS. Emits domain events (action_proposed, action_decided, action_shipped_auto, action_shipped, action_failed) transactionally within the tenant context.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ActionId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type for action identifiers",
+      "owner_component": ""
+    },
+    {
+      "name": "ActionDisposition",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "pending",
+        "approved",
+        "edited",
+        "rejected",
+        "shipped_auto",
+        "failed"
+      ],
+      "description": "State of an action in its lifecycle",
+      "owner_component": ""
+    },
+    {
+      "name": "AgentRole",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "receptionist",
+        "scheduler",
+        "pricing",
+        "collections",
+        "summarizer",
+        "operator-facing"
+      ],
+      "description": "Agent proposing an action",
+      "owner_component": ""
+    },
+    {
+      "name": "Action",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "ActionId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "proposedBy",
+          "type_ref": "AgentRole",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reviewClass",
+          "type_ref": "ReviewClass",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "confidence",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "rationale",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "disposition",
+          "type_ref": "ActionDisposition",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "payloadFinal",
+          "type_ref": "Readonly<Record<string, unknown>> | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "decidedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "correlationId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "assignedOperatorId",
+          "type_ref": "OperatorId | null",
+          "required": true,
+          "default": "",
+          "description": "Operator earmarked to handle this work; NULL until routing or for non-assignable categories",
+          "validators": []
+        },
+        {
+          "name": "shippedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalSendId",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "updatedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Complete action record including proposal metadata, decision state, and lifecycle timestamps",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "proposed_by",
+          "type_ref": "AgentRole",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "action_type",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "review_class",
+          "type_ref": "ReviewClass",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "confidence",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "rationale",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "disposition",
+          "type_ref": "ActionDisposition",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "payload_final",
+          "type_ref": "Record<string, unknown> | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "operator_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "decided_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversation_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "correlation_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "assigned_operator_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "shipped_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_send_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape from actions table (snake_case fields)",
+      "owner_component": ""
+    },
+    {
+      "name": "CreateActionArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "proposedBy",
+          "type_ref": "AgentRole",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reviewClass",
+          "type_ref": "ReviewClass",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "confidence",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "rationale",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": false,
+          "default": "{}",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "disposition",
+          "type_ref": "ActionDisposition",
+          "required": false,
+          "default": "pending",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId | null",
+          "required": false,
+          "default": "null",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId | null",
+          "required": false,
+          "default": "null",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "correlationId",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "null",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "assignedOperatorId",
+          "type_ref": "OperatorId | null",
+          "required": false,
+          "default": "null",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for creating a new action",
+      "owner_component": ""
+    },
+    {
+      "name": "ListPendingActionsOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": false,
+          "default": "100",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Options for listing pending actions",
+      "owner_component": ""
+    },
+    {
+      "name": "DecideActionArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "disposition",
+          "type_ref": "'approved' | 'edited' | 'rejected'",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "payloadFinal",
+          "type_ref": "Readonly<Record<string, unknown>> | null",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for operator decision on a queued action",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "actionId",
+      "description": "Casts a string to branded ActionId type",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "ActionId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns the input string with ActionId brand"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowToAction",
+      "description": "Transforms database row (snake_case) to domain Action object (camelCase). Applies branded types and handles nullable fields.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Action",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "All snake_case fields mapped to camelCase",
+        "String IDs cast to branded types (ActionId, TenantId, OperatorId, CustomerId, ConversationId)",
+        "Null strings converted to null"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "createAction",
+      "description": "Creates a new action record in the database within a tenant-scoped transaction and emits action_proposed event. Defaults disposition to 'pending' and rationale to empty object if not provided.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "CreateActionArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Action>",
+      "error_cases": [
+        {
+          "name": "insert_failed",
+          "condition": "INSERT returns no row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert action returned no row"
+          }
+        },
+        {
+          "name": "event_emission_failed",
+          "condition": "emitEventIn throws",
+          "error_type": "Error",
+          "error_data": {
+            "message": "Transaction rolled back by withTenant"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "args.confidence is a number",
+        "args.payload is a valid JSON object"
+      ],
+      "postconditions": [
+        "Action inserted into actions table with generated id and timestamps",
+        "action_proposed event emitted in same transaction",
+        "Returns full Action object with all fields populated"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "actions table (database)",
+          "description": "INSERT action row"
+        },
+        {
+          "kind": "writes_file",
+          "target": "events table (database)",
+          "description": "INSERT action_proposed event via emitEventIn"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getActionById",
+      "description": "Retrieves a single action by id within tenant scope. Returns null if not found.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "ActionId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Action | null>",
+      "error_cases": [],
+      "preconditions": [
+        "tenantId is valid",
+        "id is valid ActionId"
+      ],
+      "postconditions": [
+        "Returns Action if found in tenant scope",
+        "Returns null if not found"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "actions table (database)",
+          "description": "SELECT by id"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listPendingActions",
+      "description": "Lists pending actions for a tenant, optionally filtered by customerId. Ordered by created_at ASC, limited to 100 by default.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "ListPendingActionsOptions",
+          "required": true,
+          "default": "{}",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Action[]>",
+      "error_cases": [],
+      "preconditions": [
+        "tenantId is valid",
+        "options.limit defaults to 100 if not provided"
+      ],
+      "postconditions": [
+        "Returns array of actions with disposition='pending'",
+        "If customerId provided, filters to that customer",
+        "Ordered by created_at ASC",
+        "Limited to options.limit rows"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "actions table (database)",
+          "description": "SELECT pending actions with optional customer filter"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listPendingActionsForRole",
+      "description": "Lists pending actions visible to a specific operator role, filtered by action category and assignment. Apprentices see only assigned actions; journeymen see assigned or unassigned; owner/read_only/bookkeeper see all. Filters in application layer after querying all pending actions.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "role",
+          "type_ref": "OperatorRole",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "viewerOperatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "ListPendingActionsOptions",
+          "required": true,
+          "default": "{}",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Action[]>",
+      "error_cases": [],
+      "preconditions": [
+        "tenantId is valid",
+        "role is valid OperatorRole",
+        "viewerOperatorId is valid"
+      ],
+      "postconditions": [
+        "Returns subset of pending actions visible to role",
+        "Filters by actionCategoriesVisibleToRole(role)",
+        "Apprentice: only assignedOperatorId === viewerOperatorId",
+        "Journeyman: assignedOperatorId === null OR assignedOperatorId === viewerOperatorId",
+        "Other roles: no assignment filter"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "actions table (database)",
+          "description": "SELECT pending actions via listPendingActions"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "decideAction",
+      "description": "Records operator decision on a pending action. Updates disposition, operator_id, payload_final, and decided_at. Only succeeds if current disposition is 'pending'. Emits action_decided event.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "ActionId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "DecideActionArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Action>",
+      "error_cases": [
+        {
+          "name": "not_pending_or_not_found",
+          "condition": "Action not found or disposition is not 'pending'",
+          "error_type": "Error",
+          "error_data": {
+            "message": "decideAction: action {id} not pending or not found in tenant {tenantId}"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "id is valid ActionId",
+        "args.disposition is one of 'approved', 'edited', 'rejected'",
+        "Action exists and disposition is 'pending'"
+      ],
+      "postconditions": [
+        "Action disposition updated to args.disposition",
+        "operator_id set to args.operatorId",
+        "payload_final set to args.payloadFinal or null",
+        "decided_at set to now()",
+        "action_decided event emitted"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "actions table (database)",
+          "description": "UPDATE action row with decision"
+        },
+        {
+          "kind": "writes_file",
+          "target": "events table (database)",
+          "description": "INSERT action_decided event"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "markAutoShipped",
+      "description": "Marks a pending action as 'shipped_auto' (hypervisor auto-ship path). Updates disposition and decided_at. Emits action_shipped_auto event.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "ActionId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Action>",
+      "error_cases": [
+        {
+          "name": "not_pending_or_not_found",
+          "condition": "Action not found or disposition is not 'pending'",
+          "error_type": "Error",
+          "error_data": {
+            "message": "markAutoShipped: action {id} not pending or not found"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "id is valid ActionId",
+        "Action exists and disposition is 'pending'"
+      ],
+      "postconditions": [
+        "Action disposition updated to 'shipped_auto'",
+        "decided_at set to now()",
+        "action_shipped_auto event emitted"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "actions table (database)",
+          "description": "UPDATE action to shipped_auto"
+        },
+        {
+          "kind": "writes_file",
+          "target": "events table (database)",
+          "description": "INSERT action_shipped_auto event"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "markActionShipped",
+      "description": "Marks an approved/edited action as shipped to vendor. Sets shipped_at and external_send_id. Disposition remains approved/edited. Emits action_shipped event.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "ActionId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalSendId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Action>",
+      "error_cases": [
+        {
+          "name": "not_approved_edited_or_already_shipped",
+          "condition": "Action not in approved/edited state or already shipped",
+          "error_type": "Error",
+          "error_data": {
+            "message": "markActionShipped: action {id} not approved/edited or already shipped"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "id is valid ActionId",
+        "Action disposition is 'approved' or 'edited'",
+        "shipped_at is NULL (not already shipped)"
+      ],
+      "postconditions": [
+        "shipped_at set to now()",
+        "external_send_id set to externalSendId",
+        "action_shipped event emitted"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "actions table (database)",
+          "description": "UPDATE shipped_at and external_send_id"
+        },
+        {
+          "kind": "writes_file",
+          "target": "events table (database)",
+          "description": "INSERT action_shipped event"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "markActionFailed",
+      "description": "Marks an approved/edited/shipped_auto action as 'failed' when underlying side effect (SMS send, etc.) errors. Merges failure metadata into rationale, sets decided_at if null. Emits action_failed event.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "ActionId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Action>",
+      "error_cases": [
+        {
+          "name": "not_in_failable_state",
+          "condition": "Action disposition is not approved/edited/shipped_auto",
+          "error_type": "Error",
+          "error_data": {
+            "message": "markActionFailed: action {id} not in a failable state (must be approved/edited/shipped_auto)"
+          }
+        }
+      ],
+      "preconditions": [
+        "tenantId is valid",
+        "id is valid ActionId",
+        "Action disposition is 'approved', 'edited', or 'shipped_auto'"
+      ],
+      "postconditions": [
+        "disposition updated to 'failed'",
+        "rationale merged with {failure_reason, failed_at}",
+        "decided_at set to now() if was null",
+        "action_failed event emitted"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "actions table (database)",
+          "description": "UPDATE disposition to failed, merge failure metadata"
+        },
+        {
+          "kind": "writes_file",
+          "target": "events table (database)",
+          "description": "INSERT action_failed event"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listShippableActions",
+      "description": "Privileged cross-tenant query for actions approved/edited but not yet shipped. Bypasses RLS, uses auth pool directly. For outbound shipper job only.",
+      "inputs": [
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": true,
+          "default": "200",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly Action[]>",
+      "error_cases": [],
+      "preconditions": [
+        "limit defaults to 200"
+      ],
+      "postconditions": [
+        "Returns actions where disposition in ('approved', 'edited') and shipped_at IS NULL",
+        "Ordered by created_at ASC",
+        "Limited to limit rows",
+        "Bypasses tenant RLS (cross-tenant query)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "actions table (database)",
+          "description": "Cross-tenant SELECT via auth pool"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/operator-authority.js",
+    "../domain/types.js",
+    "../hypervisor/index.js",
+    "./auth-pool.js",
+    "./conversations.js",
+    "./events.js",
+    "./tenant-context.js"
+  ],
+  "dependency_contracts": {
+    "../domain/operator-authority.js": [
+      "actionCategoriesVisibleToRole",
+      "actionCategoryFor"
+    ],
+    "../domain/types.js": [
+      "CustomerId",
+      "OperatorId",
+      "OperatorRole",
+      "TenantId"
+    ],
+    "../hypervisor/index.js": [
+      "ReviewClass"
+    ],
+    "./auth-pool.js": [
+      "getAuthPool"
+    ],
+    "./conversations.js": [
+      "ConversationId"
+    ],
+    "./events.js": [
+      "emitEventIn"
+    ],
+    "./tenant-context.js": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "ACTION_COLUMNS constant defines the SELECT projection used by all queries",
+    "All mutations within tenant scope use withTenant transaction wrapper",
+    "Every state transition emits a corresponding domain event (action_proposed, action_decided, action_shipped_auto, action_shipped, action_failed)",
+    "disposition transitions are one-way: pending → (approved|edited|rejected|shipped_auto), approved/edited → shipped or failed",
+    "decided_at is set when disposition leaves 'pending' state",
+    "payloadFinal is only set when disposition is 'approved' or 'edited'",
+    "listShippableActions is the only function that bypasses tenant RLS"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "actions table"
+    ],
+    "writes": [
+      "actions table",
+      "events table"
+    ],
+    "rationale": "Primary persistence layer for agent action lifecycle. Reads and writes actions table; emits events to events table on all state transitions.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "action_lifecycle"
+    ],
+    "rationale": "Owns the canonical state and history of all agent-proposed actions and operator decisions"
+  }
+}

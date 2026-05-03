@@ -1,0 +1,521 @@
+{
+  "component_id": "src_persistence_events",
+  "name": "Event Persistence Module",
+  "description": "Append-only event log for multi-tenant audit trails. Provides two emit paths: appendEvent (standalone, opens its own connection) and emitEventIn (transaction-scoped, uses existing client for atomic writes). Immutability enforced by database triggers. Supports tenant-scoped event queries with filtering by event type and actor prefix.",
+  "version": 1,
+  "types": [
+    {
+      "name": "DomainEvent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Auto-generated UUID for the event",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant that owns this event",
+          "validators": []
+        },
+        {
+          "name": "eventType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Event type identifier",
+          "validators": []
+        },
+        {
+          "name": "actor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Actor who triggered the event",
+          "validators": []
+        },
+        {
+          "name": "correlationId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional correlation ID for tracing related events",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Event-specific data as JSON object",
+          "validators": []
+        },
+        {
+          "name": "occurredAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when event occurred (set by database)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain event record returned from event operations. All fields immutable.",
+      "owner_component": ""
+    },
+    {
+      "name": "EventRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "event_type",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "actor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "correlation_id",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "occurred_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row representation with snake_case field names",
+      "owner_component": ""
+    },
+    {
+      "name": "EmitEventArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "eventType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Type identifier for the event",
+          "validators": []
+        },
+        {
+          "name": "actor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Actor performing the action (e.g., user ID or plugin identifier)",
+          "validators": []
+        },
+        {
+          "name": "correlationId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional correlation ID for request tracing",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "",
+          "description": "Event-specific data; defaults to empty object if omitted",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for emitting an event",
+      "owner_component": ""
+    },
+    {
+      "name": "ListEventsOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "eventType",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Filter by exact event_type match",
+          "validators": []
+        },
+        {
+          "name": "actorPrefix",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Filter by actor prefix (e.g., 'plugin:reeve.tcpa')",
+          "validators": []
+        },
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": false,
+          "default": "200",
+          "description": "Maximum number of events to return",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Filtering and pagination options for event queries",
+      "owner_component": ""
+    },
+    {
+      "name": "PgClient",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "PostgreSQL client type extracted from withTenant callback parameter. Supports query method for database operations.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "appendEvent",
+      "description": "Appends an event to the event log in a standalone transaction. Opens its own database connection via withTenant. Use when the event is not part of a larger transaction.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant ID for the event",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "EmitEventArgs",
+          "required": true,
+          "default": "",
+          "description": "Event data including type, actor, optional correlation ID and payload",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DomainEvent>",
+      "error_cases": [
+        {
+          "name": "no_row_returned",
+          "condition": "Database INSERT returns no row (result.rows[0] is undefined)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert event returned no row"
+          }
+        },
+        {
+          "name": "database_connection_failure",
+          "condition": "withTenant fails to establish connection or tenant context",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "database_constraint_violation",
+          "condition": "Database constraint violation (e.g., invalid tenant_id)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "args.eventType must be a non-empty string",
+        "args.actor must be a non-empty string"
+      ],
+      "postconditions": [
+        "Returns a DomainEvent with auto-generated id and occurredAt timestamp",
+        "Event is persisted to events table with tenant_id set",
+        "correlationId defaults to null if not provided",
+        "payload defaults to empty object {} if not provided"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts row into events table",
+        "Opens and closes database connection via withTenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "events table in database",
+          "description": "Inserts event row into PostgreSQL events table"
+        },
+        {
+          "kind": "network_call",
+          "target": "PostgreSQL database",
+          "description": "Opens database connection via withTenant"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "emitEventIn",
+      "description": "Emits an event within an existing transaction using a provided client. The event INSERT is part of the same transaction as the caller's mutation, ensuring atomicity. Use when audit row must be atomic with a state change.",
+      "inputs": [
+        {
+          "name": "client",
+          "type_ref": "PgClient",
+          "required": true,
+          "default": "",
+          "description": "Existing PostgreSQL client already in a tenant context",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant ID for the event",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "EmitEventArgs",
+          "required": true,
+          "default": "",
+          "description": "Event data including type, actor, optional correlation ID and payload",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<DomainEvent>",
+      "error_cases": [
+        {
+          "name": "no_row_returned",
+          "condition": "Database INSERT returns no row (result.rows[0] is undefined)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "insert event returned no row"
+          }
+        },
+        {
+          "name": "database_constraint_violation",
+          "condition": "Database constraint violation within transaction",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "transaction_aborted",
+          "condition": "Transaction is already aborted or client connection is closed",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "client must be a valid PgClient in an active transaction",
+        "tenantId must be valid",
+        "args.eventType must be a non-empty string",
+        "args.actor must be a non-empty string"
+      ],
+      "postconditions": [
+        "Returns a DomainEvent with auto-generated id and occurredAt timestamp",
+        "Event is persisted within the existing transaction",
+        "correlationId defaults to null if not provided",
+        "payload defaults to empty object {} if not provided",
+        "Event commit/rollback follows the transaction lifecycle"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts row into events table within the provided transaction"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "events table in database",
+          "description": "Inserts event row into PostgreSQL events table within existing transaction"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listEvents",
+      "description": "Retrieves a tenant-scoped list of events with optional filtering by event type and actor prefix. Row-level security (RLS) automatically limits results to the tenant's events. Used by per-plugin audit dashboards and tests.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant ID to query events for",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "ListEventsOptions",
+          "required": false,
+          "default": "{}",
+          "description": "Optional filtering and pagination options",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly DomainEvent[]>",
+      "error_cases": [
+        {
+          "name": "database_connection_failure",
+          "condition": "withTenant fails to establish connection or tenant context",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "query_execution_error",
+          "condition": "SQL query fails due to syntax or database error",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid"
+      ],
+      "postconditions": [
+        "Returns array of DomainEvent objects sorted by occurredAt DESC",
+        "Results limited to options.limit (defaults to 200)",
+        "Results filtered by options.eventType if provided (exact match)",
+        "Results filtered by options.actorPrefix if provided (LIKE prefix%)",
+        "All returned events belong to the specified tenantId (enforced by RLS)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from events table",
+        "Opens and closes database connection via withTenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "events table in database",
+          "description": "Queries events table with optional WHERE filters and LIMIT"
+        },
+        {
+          "kind": "network_call",
+          "target": "PostgreSQL database",
+          "description": "Opens database connection via withTenant"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "src.domain.types",
+    "src.persistence.tenant-context"
+  ],
+  "dependency_contracts": {
+    "src.domain.types": [
+      "TenantId"
+    ],
+    "src.persistence.tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "Events are append-only; immutability enforced by database triggers",
+    "All events are tenant-scoped; multi-tenancy enforced by RLS",
+    "Default limit for listEvents is 200",
+    "correlationId defaults to null when not provided",
+    "payload defaults to empty object {} when not provided",
+    "Events are always ordered by occurredAt DESC in listEvents",
+    "id and occurredAt are auto-generated by the database"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "events table"
+    ],
+    "writes": [
+      "events table"
+    ],
+    "rationale": "Persistence layer for append-only event log. Reads and writes to the events table; writes are append-only.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "append-only",
+        "fields": [
+          "id",
+          "tenant_id",
+          "event_type",
+          "actor",
+          "correlation_id",
+          "payload",
+          "occurred_at"
+        ],
+        "rationale": "Inserts audit events into events table; immutability enforced by database triggers"
+      },
+      {
+        "type": "database_read",
+        "classification": "tenant-scoped",
+        "fields": [
+          "id",
+          "tenant_id",
+          "event_type",
+          "actor",
+          "correlation_id",
+          "payload",
+          "occurred_at"
+        ],
+        "rationale": "Queries events table filtered by tenant via RLS and optional eventType/actorPrefix filters"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "event-log",
+      "audit-trail"
+    ],
+    "rationale": "Owns the append-only event log domain; authoritative source for all audit events across the system"
+  }
+}

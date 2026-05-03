@@ -1,0 +1,327 @@
+{
+  "component_id": "src_plugins_egress",
+  "name": "Plugin Egress Control",
+  "description": "Plugin egress wrapper that enforces hostname-based allowlisting for outbound HTTP calls. Validates plugin manifests, checks URL hostnames against egress allowlists, and emits audit events for all egress attempts (allowed, denied, or failed). Throws EgressDeniedError when plugin is not loaded, URL is malformed, or host is not in manifest allowlist.",
+  "version": 1,
+  "types": [
+    {
+      "name": "EgressDeniedError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "pluginId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the plugin attempting egress",
+          "validators": []
+        },
+        {
+          "name": "host",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Target hostname (or sentinel like '<unknown>' or '<unparseable>')",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message in format: 'egress denied [pluginId → host]: reason'",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Always 'EgressDeniedError'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Error thrown when egress is denied due to plugin not loaded, malformed URL, or host not in allowlist",
+      "owner_component": ""
+    },
+    {
+      "name": "PluginFetchArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "pluginId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the plugin making the request",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for audit events",
+          "validators": []
+        },
+        {
+          "name": "url",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Target URL for the fetch request",
+          "validators": []
+        },
+        {
+          "name": "init",
+          "type_ref": "RequestInit",
+          "required": false,
+          "default": "",
+          "description": "Optional fetch request initialization options",
+          "validators": []
+        },
+        {
+          "name": "correlationId",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Optional correlation ID for tracing related events",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for pluginFetch function encapsulating plugin context and HTTP request details",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "pluginFetch",
+      "description": "Performs an outbound fetch on behalf of a plugin. Validates plugin is loaded, parses URL to extract hostname, checks hostname against plugin manifest's egress allowlist, makes the fetch if allowed, and emits audit events for all outcomes (success, denial, error).",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "PluginFetchArgs",
+          "required": true,
+          "default": "",
+          "description": "Plugin context and fetch parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Response>",
+      "error_cases": [
+        {
+          "name": "plugin_not_loaded",
+          "condition": "getLoadedPlugin(pluginId) returns null/undefined",
+          "error_type": "EgressDeniedError",
+          "error_data": {
+            "pluginId": "args.pluginId",
+            "host": "<unknown>",
+            "reason": "plugin '{pluginId}' is not loaded"
+          }
+        },
+        {
+          "name": "malformed_url",
+          "condition": "new URL(url) throws exception",
+          "error_type": "EgressDeniedError",
+          "error_data": {
+            "pluginId": "args.pluginId",
+            "host": "<unparseable>",
+            "reason": "URL '{url}' is malformed"
+          }
+        },
+        {
+          "name": "host_not_in_allowlist",
+          "condition": "plugin.manifest.egress does not include extracted hostname",
+          "error_type": "EgressDeniedError",
+          "error_data": {
+            "pluginId": "args.pluginId",
+            "host": "parsed hostname",
+            "reason": "host not declared in manifest's egress"
+          }
+        },
+        {
+          "name": "fetch_failure",
+          "condition": "Global fetch(url, init) throws or rejects",
+          "error_type": "Error",
+          "error_data": {
+            "reason": "Original error message from fetch"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.pluginId must reference a loaded plugin",
+        "args.url must be a valid parseable URL",
+        "Hostname extracted from args.url must be in plugin.manifest.egress allowlist"
+      ],
+      "postconditions": [
+        "On success: emits 'plugin.egress_called' event with url, host, and response status",
+        "On success: returns the Response from global fetch()",
+        "On any denial: emits 'plugin.egress_blocked' event before throwing",
+        "On fetch error: emits 'plugin.egress_failed' event before re-throwing"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls getLoadedPlugin(pluginId) to retrieve plugin manifest",
+        "Calls global fetch(url, init) if allowlist check passes",
+        "Emits audit events via appendEvent() for all code paths",
+        "May log warnings if event emission fails"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "args.url",
+          "description": "Makes outbound HTTP request using global fetch if allowlist check passes"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "persistence/events",
+          "description": "Appends audit events: plugin.egress_called, plugin.egress_blocked, or plugin.egress_failed"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Warns if audit event emission fails"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "emit",
+      "description": "Internal helper that emits audit events for plugin egress attempts. Wraps appendEvent with error handling to ensure audit failures do not block egress logic. Logs warnings on emission failure.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the event",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "PluginFetchArgs",
+          "required": true,
+          "default": "",
+          "description": "Plugin fetch arguments for extracting pluginId and correlationId",
+          "validators": []
+        },
+        {
+          "name": "eventType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Event type identifier (e.g., 'plugin.egress_called', 'plugin.egress_blocked', 'plugin.egress_failed')",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Event payload containing url, host, status, reason, etc.",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Attempts to append event to persistence layer",
+        "On appendEvent failure: logs warning with error message but does not throw"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls appendEvent(tenantId, eventData) to persist audit event",
+        "Logs warning via logger.warn if appendEvent throws"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "persistence/events",
+          "description": "Appends event with eventType, actor (plugin:{pluginId}), correlationId, and payload"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Warns with error details if appendEvent fails"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "../observability/logger",
+    "../persistence/events",
+    "./loader"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId"
+    ],
+    "../observability/logger": [
+      "logger"
+    ],
+    "../persistence/events": [
+      "appendEvent"
+    ],
+    "./loader": [
+      "getLoadedPlugin"
+    ]
+  },
+  "invariants": [
+    "All egress attempts (successful, denied, failed) emit an audit event",
+    "Actor field in events is always formatted as 'plugin:{pluginId}'",
+    "Egress allowlist matching is hostname-only; path, protocol, and port are ignored beyond hostname extraction",
+    "Audit event emission failures are logged but never block egress flow",
+    "EgressDeniedError uses sentinel host values: '<unknown>' when plugin not loaded, '<unparseable>' when URL parse fails"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "plugin_manifests",
+      "event_log"
+    ],
+    "writes": [
+      "event_log"
+    ],
+    "rationale": "Reads plugin manifests to validate egress allowlists; writes audit events for all egress attempts",
+    "side_effects": [
+      {
+        "type": "network_egress",
+        "classification": "controlled",
+        "fields": [
+          "url",
+          "init"
+        ],
+        "rationale": "Makes outbound HTTP calls on behalf of plugins after allowlist validation"
+      },
+      {
+        "type": "audit_logging",
+        "classification": "required",
+        "fields": [
+          "eventType",
+          "actor",
+          "correlationId",
+          "payload"
+        ],
+        "rationale": "All egress attempts are logged for security audit and operator dashboards"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "plugin_egress_control"
+    ],
+    "rationale": "Owns enforcement of plugin egress policies and audit trail for all plugin outbound network calls"
+  }
+}

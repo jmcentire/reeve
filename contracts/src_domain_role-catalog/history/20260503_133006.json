@@ -1,0 +1,498 @@
+{
+  "component_id": "src_domain_role-catalog",
+  "name": "Role Catalog",
+  "description": "Declarative metadata registry for agent roles in reeve. Maintains a process-wide catalog of role definitions (tools, actions, constraints) used for operator-visible documentation, test introspection, and future plugin SDK support. Pure domain module with no vendor or job dependencies.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CatalogReviewClass",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "'routine'",
+        "'standard'",
+        "'sensitive'",
+        "'restricted'"
+      ],
+      "description": "Four severity classes from architecture.md for action review gating. Stays in lockstep with src/hypervisor/review-classes.ts",
+      "owner_component": ""
+    },
+    {
+      "name": "ConstraintEnforcement",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "'db'",
+        "'signet'",
+        "'tenant_policy'",
+        "'role_permission'",
+        "'phase'"
+      ],
+      "description": "Layer where constraint is enforced: db (Postgres), signet (per-tenant policy), tenant_policy (operator-configurable), role_permission (operator authority), or phase (hypervisor gate)",
+      "owner_component": ""
+    },
+    {
+      "name": "ActionDispatch",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "'shipper'",
+        "'on_decide'"
+      ],
+      "description": "Dispatch mechanism for action side effects: shipper (jobs/outbound-action.ts periodic handler) or on_decide (immediate at decide-time)",
+      "owner_component": ""
+    },
+    {
+      "name": "RoleId",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "'onboarder'",
+        "'operator-facing'",
+        "'receptionist'",
+        "'scheduler'",
+        "'logistics'",
+        "'pricing'",
+        "'collections'",
+        "'summarizer'"
+      ],
+      "description": "Set of role identifiers reeve knows about. Extending this union requires a new role file with registerRole call",
+      "owner_component": ""
+    },
+    {
+      "name": "CatalogToolSpec",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "'read'",
+          "required": true,
+          "default": "",
+          "description": "Fixed literal 'read' to distinguish from actions",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tool name visible to agent",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable tool description for agent context",
+          "validators": []
+        },
+        {
+          "name": "inputSchema",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "JSON schema describing tool input parameters (opaque blob)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Lightweight read-side tool descriptor. Mirrors AgentTool shape from agents/runtime.ts but redeclared to keep domain pure. Agent calls tool for lookup; no hypervisor gate, no write",
+      "owner_component": ""
+    },
+    {
+      "name": "CatalogActionSpec",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "'action'",
+          "required": true,
+          "default": "",
+          "description": "Fixed literal 'action' to distinguish from tools",
+          "validators": []
+        },
+        {
+          "name": "type",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "action_type string used in actions table, hypervisor classifier, and outbound-action.ts handler registry",
+          "validators": []
+        },
+        {
+          "name": "reviewClass",
+          "type_ref": "CatalogReviewClass",
+          "required": true,
+          "default": "",
+          "description": "Baseline review class. Per-payload escalation rules layer on top in hypervisor/classifier.ts",
+          "validators": []
+        },
+        {
+          "name": "category",
+          "type_ref": "ActionCategory",
+          "required": true,
+          "default": "",
+          "description": "Category for role-scoped UI visibility. Mirrors domain/operator-authority.ts:actionCategoryFor value for same action type",
+          "validators": []
+        },
+        {
+          "name": "dispatch",
+          "type_ref": "ActionDispatch",
+          "required": true,
+          "default": "",
+          "description": "Where side effect runs. Determines which registry catalog parity test consults",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Agent-facing tool name the LLM sees",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Agent-facing tool description the LLM sees",
+          "validators": []
+        },
+        {
+          "name": "inputSchema",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "JSON schema describing action input parameters (opaque blob)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Write-side action descriptor. Agent proposes; hypervisor gates. Handler registered in jobs/outbound-action.ts executes after operator approval",
+      "owner_component": ""
+    },
+    {
+      "name": "CatalogConstraintSpec",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable constraint description",
+          "validators": []
+        },
+        {
+          "name": "enforcement",
+          "type_ref": "ConstraintEnforcement",
+          "required": true,
+          "default": "",
+          "description": "Layer where constraint is enforced",
+          "validators": []
+        },
+        {
+          "name": "key",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional rule key for tenant_policy / signet: 'no_sundays', 'pricing_min_amount', etc.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Categorical operator policy constraint. Forbid-by-default; agent cannot override",
+      "owner_component": ""
+    },
+    {
+      "name": "RoleDefinition",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "RoleId",
+          "required": true,
+          "default": "",
+          "description": "Role identifier from RoleId union",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable description surfaced in 'what can this role do?' UI views",
+          "validators": []
+        },
+        {
+          "name": "promptPath",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Path (URL form, NodeNext-style) to role prompt. Optional — some roles compose at runtime, some have no LLM prompt",
+          "validators": []
+        },
+        {
+          "name": "tools",
+          "type_ref": "readonly CatalogToolSpec[]",
+          "required": true,
+          "default": "",
+          "description": "Read-side / safe-side tools the agent can call",
+          "validators": []
+        },
+        {
+          "name": "actions",
+          "type_ref": "readonly CatalogActionSpec[]",
+          "required": true,
+          "default": "",
+          "description": "Write-side actions the agent proposes and hypervisor gates",
+          "validators": []
+        },
+        {
+          "name": "constraints",
+          "type_ref": "readonly CatalogConstraintSpec[]",
+          "required": true,
+          "default": "",
+          "description": "Categorical operator policy constraints the agent cannot override",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Complete role definition with tools, actions, and constraints. Registered via registerRole at module load time",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "registerRole",
+      "description": "Registers a role definition in the process-wide catalog. Module-load registration; no runtime mutation after bootstrap. Throws if role ID already registered to prevent silent overwrites",
+      "inputs": [
+        {
+          "name": "def",
+          "type_ref": "RoleDefinition",
+          "required": true,
+          "default": "",
+          "description": "Complete role definition to register",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [
+        {
+          "name": "duplicate_role_id",
+          "condition": "roles.has(def.id) returns true",
+          "error_type": "Error",
+          "error_data": {
+            "message": "role-catalog: role '${def.id}' already registered"
+          }
+        }
+      ],
+      "preconditions": [
+        "def.id must not already be registered in roles Map"
+      ],
+      "postconditions": [
+        "roles Map contains def keyed by def.id",
+        "def is retrievable via getRole(def.id)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates global roles Map by adding def"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "roles Map",
+          "description": "Adds role definition to process-wide registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "__test_clearRoleCatalog",
+      "description": "Clears all role definitions from the registry. Exported for tests that want to reset registry state between runs. Production code never calls this",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "roles Map is empty",
+        "listRoles() returns empty array",
+        "getRole(any_id) returns undefined for all ids"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates global roles Map by clearing all entries"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "roles Map",
+          "description": "Clears entire role registry (test-only)"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listRoles",
+      "description": "Returns all registered role definitions sorted alphabetically by id. Non-mutating query; safe to call from any context",
+      "inputs": [],
+      "output_type": "readonly RoleDefinition[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of all RoleDefinition values from roles Map",
+        "Returned array is sorted by id using localeCompare",
+        "Returned array is a snapshot; mutations do not affect registry"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getRole",
+      "description": "Retrieves a single role definition by id. Returns undefined if id not registered. Non-mutating lookup; safe read-only access to registry",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "RoleId",
+          "required": true,
+          "default": "",
+          "description": "Role identifier to look up",
+          "validators": []
+        }
+      ],
+      "output_type": "RoleDefinition | undefined",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns RoleDefinition if roles.has(id) is true",
+        "Returns undefined if roles.has(id) is false",
+        "Returned value is the exact RoleDefinition stored at registration time"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listDeclaredActionTypes",
+      "description": "Returns every unique action.type from all registered roles' actions. Used by integration tests to assert every declared action has a handler in outbound shipper registry. Returns sorted array of action type strings",
+      "inputs": [],
+      "output_type": "readonly string[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns deduplicated set of action.type strings from all roles' actions arrays",
+        "Returned array is sorted alphabetically",
+        "Returned array contains no duplicates even if multiple roles declare same action type",
+        "Empty array if no roles registered or no roles have actions"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findRoleForAction",
+      "description": "Looks up which role declares a given action type. Useful for review-queue UI and debug introspection. Returns null when no registered role declares the action (forward-compat for plugin-contributed types). If multiple roles declare same type, returns first match in Map iteration order",
+      "inputs": [
+        {
+          "name": "actionType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Action type string to search for",
+          "validators": []
+        }
+      ],
+      "output_type": "RoleDefinition | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns RoleDefinition if any role.actions contains an action with action.type === actionType",
+        "Returns null if no role declares the actionType",
+        "Returns first matching role in Map iteration order if multiple roles declare same actionType"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./operator-authority.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "roles Map is append-only after bootstrap (no removal, no overwrite)",
+    "Each RoleId can appear at most once as a key in roles Map",
+    "All RoleDefinition.id values in roles Map match their Map keys",
+    "CatalogReviewClass values stay in lockstep with src/hypervisor/review-classes.ts",
+    "CatalogActionSpec.category values mirror domain/operator-authority.ts:actionCategoryFor for same action type",
+    "Module has no imports from vendor/, jobs/, or hypervisor/ to keep domain pure"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Pure in-memory registry. No database or file I/O. State held in process-wide Map",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "role-metadata",
+      "agent-capabilities"
+    ],
+    "rationale": "Authoritative registry for role definitions (tools, actions, constraints). Single source of truth for what each agent role can and cannot do. Consumed by hypervisor, test harness, operator UI, and future plugin SDK"
+  }
+}

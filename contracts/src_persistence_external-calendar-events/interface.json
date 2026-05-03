@@ -1,0 +1,717 @@
+{
+  "component_id": "src_persistence_external-calendar-events",
+  "name": "External Calendar Events Persistence",
+  "description": "Persistence layer for external calendar events from vendor calendars (currently Google). Provides upsert semantics on (tenant, vendor, calendar, external_id) to maintain faithful copies of events that update in place on re-polls. Handles tenant-scoped database operations for external calendar event storage and retrieval.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ExternalCalendarEvent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Internal database identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant this event belongs to",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Calendar vendor identifier (e.g., 'google')",
+          "validators": []
+        },
+        {
+          "name": "externalCalendarId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor's calendar identifier",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor's event identifier",
+          "validators": []
+        },
+        {
+          "name": "summary",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Event title/summary",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Event description/body",
+          "validators": []
+        },
+        {
+          "name": "location",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Event location",
+          "validators": []
+        },
+        {
+          "name": "startsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Event start time",
+          "validators": []
+        },
+        {
+          "name": "endsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Event end time",
+          "validators": []
+        },
+        {
+          "name": "isAllDay",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether event is all-day",
+          "validators": []
+        },
+        {
+          "name": "organizerEmail",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Email of event organizer",
+          "validators": []
+        },
+        {
+          "name": "attendeeEmails",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "Array of attendee email addresses",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "EventStatus",
+          "required": true,
+          "default": "",
+          "description": "Event confirmation status",
+          "validators": []
+        },
+        {
+          "name": "vendorUpdatedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp from vendor of last update",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model representing an external calendar event with all metadata from vendor calendar",
+      "owner_component": ""
+    },
+    {
+      "name": "EventStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "confirmed",
+        "tentative",
+        "cancelled"
+      ],
+      "inner_types": [],
+      "description": "Event confirmation status enum",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_calendar_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "summary",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "location",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "starts_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "ends_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "is_all_day",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "organizer_email",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "attendee_emails",
+          "type_ref": "string[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "EventStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vendor_updated_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row representation with snake_case column names",
+      "owner_component": ""
+    },
+    {
+      "name": "UpsertExternalCalendarEventArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalCalendarId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "summary",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "location",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "startsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "endsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "isAllDay",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "organizerEmail",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "attendeeEmails",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "EventStatus",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vendorUpdatedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Raw vendor event data for debugging/auditing",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for upserting an external calendar event, excluding tenant_id which is passed separately",
+      "owner_component": ""
+    },
+    {
+      "name": "UpsertOutcome",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "event",
+          "type_ref": "ExternalCalendarEvent",
+          "required": true,
+          "default": "",
+          "description": "The resulting event after upsert",
+          "validators": []
+        },
+        {
+          "name": "action",
+          "type_ref": "UpsertAction",
+          "required": true,
+          "default": "",
+          "description": "Whether the operation inserted or updated. Note: 'updated' is returned even if payload unchanged due to Postgres limitation",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of an upsert operation indicating whether the event was inserted or updated",
+      "owner_component": ""
+    },
+    {
+      "name": "UpsertAction",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "inserted",
+        "updated"
+      ],
+      "inner_types": [],
+      "description": "Action taken during upsert operation",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToEvent",
+      "description": "Transforms a database row (snake_case) into an ExternalCalendarEvent domain object (camelCase). Performs type coercion on tenant_id to TenantId type.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "Database row with snake_case fields",
+          "validators": []
+        }
+      ],
+      "output_type": "ExternalCalendarEvent",
+      "error_cases": [],
+      "preconditions": [
+        "row must contain all required fields"
+      ],
+      "postconditions": [
+        "Returns ExternalCalendarEvent with all fields mapped from row",
+        "tenant_id is cast to TenantId type",
+        "Field names converted from snake_case to camelCase"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "upsertExternalCalendarEvent",
+      "description": "Inserts or updates an external calendar event in the database. Uses ON CONFLICT to update existing events based on unique constraint (tenant_id, external_vendor, external_calendar_id, external_id). Detects insert vs update using Postgres xmax internal field.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for scoping the operation",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "UpsertExternalCalendarEventArgs",
+          "required": true,
+          "default": "",
+          "description": "Event data to insert or update",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<UpsertOutcome>",
+      "error_cases": [
+        {
+          "name": "no_row_returned",
+          "condition": "Database query returns no rows",
+          "error_type": "Error",
+          "error_data": {
+            "message": "upsert external_calendar_events returned no row"
+          }
+        },
+        {
+          "name": "database_error",
+          "condition": "Database connection or query fails",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "args.startsAt and args.endsAt must be valid Date objects",
+        "args.status must be one of 'confirmed', 'tentative', or 'cancelled'"
+      ],
+      "postconditions": [
+        "Event is persisted to external_calendar_events table",
+        "If conflict on (tenant_id, external_vendor, external_calendar_id, external_id), existing row is updated",
+        "Returns the resulting event with action='inserted' if new, 'updated' if existing",
+        "Dates are converted to ISO string format for database storage",
+        "attendee_emails are cast to citext[] array in database"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to external_calendar_events table in Postgres database",
+        "May insert new row or update existing row based on conflict"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "external_calendar_events table",
+          "description": "INSERT or UPDATE operation"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "Persists event data"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getExternalCalendarEventByExternalId",
+      "description": "Retrieves a single external calendar event by its external vendor identifiers (vendor, calendar ID, event ID). Returns null if not found. Query is tenant-scoped via withTenant context.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for scoping the query",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Calendar vendor identifier",
+          "validators": []
+        },
+        {
+          "name": "externalCalendarId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor's calendar identifier",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor's event identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ExternalCalendarEvent | null>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database connection or query fails",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid"
+      ],
+      "postconditions": [
+        "Returns ExternalCalendarEvent if matching event found",
+        "Returns null if no event matches the criteria",
+        "Query respects tenant isolation via withTenant context"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads from external_calendar_events table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "external_calendar_events table",
+          "description": "SELECT query by external identifiers"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All database operations are tenant-scoped via withTenant context",
+    "Unique constraint on (tenant_id, external_vendor, external_calendar_id, external_id) enforces single copy per external event",
+    "Database column names use snake_case; domain objects use camelCase",
+    "Dates are stored as ISO strings in database, retrieved as Date objects",
+    "attendee_emails stored as citext[] array in Postgres, cast to text[] on retrieval",
+    "xmax='0' indicates INSERT; xmax≠'0' indicates UPDATE (Postgres internal, documented behavior)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "external_calendar_events table"
+    ],
+    "writes": [
+      "external_calendar_events table"
+    ],
+    "rationale": "Persistence layer for external calendar event data from vendor APIs (Google Calendar). Reads events by external identifiers; writes via upsert to maintain synchronized copies.",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "external_calendar_events",
+        "fields": [
+          "id",
+          "tenant_id",
+          "external_vendor",
+          "external_calendar_id",
+          "external_id",
+          "summary",
+          "description",
+          "location",
+          "starts_at",
+          "ends_at",
+          "is_all_day",
+          "organizer_email",
+          "attendee_emails",
+          "status",
+          "vendor_updated_at"
+        ],
+        "rationale": "Query operations retrieve full event records"
+      },
+      {
+        "type": "database_write",
+        "classification": "external_calendar_events",
+        "fields": [
+          "tenant_id",
+          "external_vendor",
+          "external_calendar_id",
+          "external_id",
+          "summary",
+          "description",
+          "location",
+          "starts_at",
+          "ends_at",
+          "is_all_day",
+          "organizer_email",
+          "attendee_emails",
+          "status",
+          "vendor_updated_at",
+          "raw"
+        ],
+        "rationale": "Upsert operations insert or update all event fields including raw vendor payload"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "external_calendar_events"
+    ],
+    "rationale": "Owns the persistence and retrieval logic for external calendar events. Authoritative for mapping between vendor calendar data and internal storage representation."
+  }
+}

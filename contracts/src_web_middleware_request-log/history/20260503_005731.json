@@ -1,0 +1,284 @@
+{
+  "component_id": "src_web_middleware_request-log",
+  "name": "Request Log Middleware",
+  "description": "Per-request structured logging middleware for Hono web framework. Captures HTTP method, path, status, latency, correlation ID, and tenant ID for stdout-JSON pipeline consumption by Fly/BetterStack/Sentry. Manages correlation ID lifecycle (validates inbound x-correlation-id header or generates UUIDv4), sets response header, and emits structured logs at appropriate levels (error for 5xx, warn for 4xx, info otherwise). Resolves tenant ID from auth context or path parameters.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ContextVariableMap",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "correlationId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "UUID or validated correlation identifier for request tracing",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Hono context variable map extension that adds correlationId to request context",
+      "owner_component": ""
+    },
+    {
+      "name": "Context",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Hono HTTP context object (external dependency)",
+      "owner_component": "hono"
+    },
+    {
+      "name": "Next",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Hono middleware next function type (external dependency)",
+      "owner_component": "hono"
+    }
+  ],
+  "functions": [
+    {
+      "name": "acceptableCorrelationId",
+      "description": "Validates inbound correlation ID against security constraints (length max 128, alphanumeric plus ._- only) to prevent log injection attacks, bloated log lines, and log-shipping cost abuse. Returns validated ID or null if invalid.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Inbound correlation ID from x-correlation-id header",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if value is undefined, empty, exceeds 128 chars, or contains non-[A-Za-z0-9._-] characters",
+        "Returns the original value if it passes all validation checks"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 1,
+        "max_memory_mb": null,
+        "complexity": "O(n)"
+      }
+    },
+    {
+      "name": "requestLogMiddleware",
+      "description": "Hono middleware that wraps request handlers to emit structured logs with correlation ID, method, path, status, latency, and tenant ID. Validates or generates correlation ID, sets response header, measures request latency via hrtime, catches and re-throws handler errors after logging, and emits final log at appropriate level based on status/error state.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        },
+        {
+          "name": "next",
+          "type_ref": "Next",
+          "required": true,
+          "default": "",
+          "description": "Next middleware/handler in chain",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "handler_error",
+          "condition": "When next() throws any error",
+          "error_type": "any",
+          "error_data": {
+            "behavior": "Logs error with correlation_id/method/path/err fields, then re-throws original error"
+          }
+        }
+      ],
+      "preconditions": [
+        "Context c must have req.header() method to read headers",
+        "Context c must have set() and header() methods for storing correlation ID",
+        "Next function must be callable and may throw errors"
+      ],
+      "postconditions": [
+        "c.set('correlationId', <validated or generated UUID>) is always called",
+        "Response header x-correlation-id is set to correlation ID",
+        "Structured log is emitted with correlation_id, method, path, status, latency_ms fields",
+        "Log includes tenant_id if resolveTenantId returns a value",
+        "Log level is error if status >= 500 or handler threw, warn if status >= 400, info otherwise",
+        "Handler errors are re-thrown after logging",
+        "Latency is measured in milliseconds rounded to 2 decimal places"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Mutates context by setting correlationId variable and x-correlation-id response header",
+        "Emits structured logs to logger at info/warn/error levels",
+        "Calls randomUUID() if correlation ID validation fails",
+        "Calls process.hrtime.bigint() to measure latency"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "Context.correlationId",
+          "description": "Sets correlationId on context variable map"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "Response.x-correlation-id",
+          "description": "Sets x-correlation-id response header"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Emits structured log on every request at info/warn/error level; also logs errors during handler execution"
+        },
+        {
+          "kind": "network_call",
+          "target": "logger",
+          "description": "Logger may emit to external observability pipeline (BetterStack/Sentry)"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 5,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    },
+    {
+      "name": "resolveTenantId",
+      "description": "Best-effort tenant ID resolution from context. Checks auth context populated by sessionMiddleware first, then falls back to :tenantId path parameter, or returns undefined for anonymous routes.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        }
+      ],
+      "output_type": "string | undefined",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns auth.tenantId if c.get('auth')?.tenantId exists",
+        "Returns c.req.param('tenantId') if auth context has no tenantId but path param exists",
+        "Returns undefined if neither auth context nor path parameter provide tenant ID"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 1,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    }
+  ],
+  "dependencies": [
+    "node:crypto",
+    "hono",
+    "../../observability/logger.js"
+  ],
+  "dependency_contracts": {
+    "node:crypto": [
+      "randomUUID"
+    ],
+    "hono": [
+      "Context",
+      "Next"
+    ],
+    "../../observability/logger.js": [
+      "logger.info",
+      "logger.warn",
+      "logger.error"
+    ]
+  },
+  "invariants": [
+    "CORRELATION_HEADER = 'x-correlation-id' (constant header name)",
+    "MAX_CORRELATION_ID_LENGTH = 128 (security constraint on inbound correlation IDs)",
+    "SAFE_CORRELATION_ID = /^[A-Za-z0-9._-]+$/ (allowed charset for correlation IDs)",
+    "Correlation ID is always set on context and response header for every request",
+    "Latency measurement uses process.hrtime.bigint() for nanosecond precision",
+    "Status code is forced to 500 in logs when handler threw, even if response status is still default 200",
+    "Tenant ID resolution priority: auth.tenantId > path param 'tenantId' > undefined"
+  ],
+  "requires": [],
+  "processing_register": "Reeve web middleware layer for request observability. Integrates with Fly.io stdout-JSON pipeline for cost-conscious v0 observability (per reeve v0 cost-consciousness directive). Supports correlation ID propagation for distributed tracing and tenant isolation tracking.",
+  "data_access": {
+    "reads": [
+      "Context variables (correlationId, auth)",
+      "Request headers (x-correlation-id)",
+      "Request path parameters (tenantId)"
+    ],
+    "writes": [
+      "Context variables (correlationId)",
+      "Response headers (x-correlation-id)",
+      "Structured logs to stdout-JSON pipeline"
+    ],
+    "rationale": "Middleware reads inbound correlation headers and auth context, writes to context/response headers, and emits structured logs for observability pipeline consumption by Fly/BetterStack/Sentry",
+    "side_effects": [
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "correlation_id",
+          "method",
+          "path",
+          "status",
+          "latency_ms",
+          "tenant_id",
+          "errored",
+          "err"
+        ],
+        "rationale": "Structured logging for request tracing and monitoring dashboards"
+      },
+      {
+        "type": "state_mutation",
+        "classification": "request_context",
+        "fields": [
+          "correlationId"
+        ],
+        "rationale": "Sets correlation ID on Hono context for downstream middleware/handlers"
+      },
+      {
+        "type": "response_header",
+        "classification": "http_response",
+        "fields": [
+          "x-correlation-id"
+        ],
+        "rationale": "Echo correlation ID to client for request tracing"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

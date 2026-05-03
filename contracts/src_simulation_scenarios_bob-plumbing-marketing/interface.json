@@ -1,0 +1,313 @@
+{
+  "component_id": "src_simulation_scenarios_bob-plumbing-marketing",
+  "name": "Bob's Plumbing TCPA Marketing Scenario",
+  "description": "Simulation scenario testing TCPA marketing-vs-transactional consent paths in a non-HIPAA plumbing business context. Demonstrates: (1) implied consent for transactional messages on customer-initiated threads, (2) explicit consent requirement for marketing messages, (3) TCPA gate rejection when marketing consent is missing, (4) consent grant via CTIA opt-in keywords (YES/START), and (5) successful marketing send after consent is granted. Provides a BobPlumbingTransport agent that handles homeowner messages about plumbing services.",
+  "version": 1,
+  "types": [
+    {
+      "name": "BobPlumbingTransport",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Agent transport implementation for Bob's Plumbing scenario that pattern-matches homeowner messages and generates SMS reply proposals",
+      "owner_component": "src_simulation_scenarios_bob-plumbing-marketing"
+    },
+    {
+      "name": "AgentTurnResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "toolUses",
+          "type_ref": "Array<{ toolName: string; input: Record<string, unknown> }>",
+          "required": true,
+          "default": "",
+          "description": "Array of tool invocations",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional text response",
+          "validators": []
+        },
+        {
+          "name": "stopReason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Reason for stopping (e.g., 'tool_use')",
+          "validators": []
+        },
+        {
+          "name": "usage",
+          "type_ref": "{ inputTokens: number; outputTokens: number }",
+          "required": true,
+          "default": "",
+          "description": "Token usage metrics",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of an agent turn containing tool uses, text response, stop reason, and token usage",
+      "owner_component": "agents.runtime"
+    },
+    {
+      "name": "AgentTurnArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "userText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The user's message text",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments passed to agent turn handler",
+      "owner_component": "agents.runtime"
+    },
+    {
+      "name": "SimulationScenario",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique scenario identifier",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable scenario description",
+          "validators": []
+        },
+        {
+          "name": "setUp",
+          "type_ref": "() => Promise<SetUpResult>",
+          "required": true,
+          "default": "",
+          "description": "Async function that initializes tenant, operator, and personas",
+          "validators": []
+        },
+        {
+          "name": "steps",
+          "type_ref": "Array<SimulationStep>",
+          "required": true,
+          "default": "",
+          "description": "Ordered list of scenario steps",
+          "validators": []
+        },
+        {
+          "name": "assertions",
+          "type_ref": "Array<SimulationAssertion>",
+          "required": true,
+          "default": "",
+          "description": "Validation checks to verify scenario behavior",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Complete simulation scenario definition with setup, steps, and assertions",
+      "owner_component": "simulation.types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "toolUse",
+      "description": "Constructs an AgentTurnResult object representing a tool invocation with fixed token usage metrics",
+      "inputs": [
+        {
+          "name": "toolName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the tool to invoke (e.g., 'propose_sms_reply', 'flag_for_human_review')",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Dictionary of parameters to pass to the tool",
+          "validators": []
+        }
+      ],
+      "output_type": "AgentTurnResult",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns object with toolUses array containing single tool invocation",
+        "text field is null",
+        "stopReason is 'tool_use'",
+        "usage.inputTokens is 60",
+        "usage.outputTokens is 25"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "buildBobPlumbingMarketing",
+      "description": "Factory function that constructs and returns the complete Bob's Plumbing marketing scenario with its associated receptionist transport",
+      "inputs": [],
+      "output_type": "{ scenario: SimulationScenario; receptionistTransport: AgentTransport }",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns object with scenario field set to bobPlumbingMarketingScenario",
+        "Returns object with receptionistTransport field set to new BobPlumbingTransport instance"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": "Pure factory function, instantiates BobPlumbingTransport"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "BobPlumbingTransport.run",
+      "description": "Async agent turn handler that analyzes homeowner text messages and generates appropriate tool invocations for SMS replies based on keyword matching. Handles leak inquiries, booking confirmations, and acknowledgments.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AgentTurnArgs",
+          "required": true,
+          "default": "",
+          "description": "Agent turn arguments containing userText and context",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<AgentTurnResult>",
+      "error_cases": [],
+      "preconditions": [
+        "args.userText must be a string"
+      ],
+      "postconditions": [
+        "Returns AgentTurnResult with appropriate tool invocation based on message content",
+        "All SMS replies target HOMEOWNER_PHONE constant",
+        "Unrecognized messages result in flag_for_human_review tool use"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": "Pure function that returns tool invocations; actual side effects happen when tools are executed"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../agents/runtime.js",
+    "../../compliance/tcpa.js",
+    "../../domain/types.js",
+    "../../persistence/customer-phones.js",
+    "../../persistence/operators.js",
+    "../../persistence/tenant-compliance.js",
+    "../../persistence/tenants.js",
+    "../runner.js",
+    "../types.js"
+  ],
+  "dependency_contracts": {
+    "../../compliance/tcpa.js": [
+      "TCPA_COMPONENT_ID"
+    ],
+    "../../persistence/customer-phones.js": [
+      "attachPhoneToCustomer",
+      "findOrCreateCustomerByPhone",
+      "getPhoneConsent"
+    ],
+    "../../persistence/operators.js": [
+      "createOperator"
+    ],
+    "../../persistence/tenant-compliance.js": [
+      "activateComponentForTenant"
+    ],
+    "../../persistence/tenants.js": [
+      "createTenant"
+    ],
+    "../runner.js": [
+      "actionsForPersona"
+    ],
+    "../../agents/runtime.js": [
+      "AgentTransport",
+      "AgentTurnArgs",
+      "AgentTurnResult"
+    ],
+    "../../domain/types.js": [
+      "CustomerId"
+    ],
+    "../types.js": [
+      "SimulationScenario"
+    ]
+  },
+  "invariants": [
+    "HOMEOWNER_PHONE = '+15553330000' (constant test phone number)",
+    "PERSONA_HOMEOWNER = 'homeowner' (constant persona identifier)",
+    "toolUse always returns usage { inputTokens: 60, outputTokens: 25 }",
+    "toolUse always sets stopReason to 'tool_use' and text to null",
+    "BobPlumbingTransport.run always targets HOMEOWNER_PHONE for SMS replies",
+    "Scenario ID is always 'bob-plumbing-marketing'",
+    "Scenario has exactly 13 steps covering two phases: transactional flow and marketing consent flow",
+    "Scenario has exactly 4 assertions validating TCPA consent behavior"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "customer_phones",
+      "tenant_compliance",
+      "simulation_actions"
+    ],
+    "writes": [
+      "tenants",
+      "operators",
+      "customers",
+      "customer_phones",
+      "tenant_compliance"
+    ],
+    "rationale": "Scenario setup creates tenant, operator, and customer records; assertions read phone consent state and simulation action history",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "simulation_scenarios",
+      "tcpa_marketing_testing"
+    ],
+    "rationale": "Owns the Bob's Plumbing TCPA marketing test scenario definition and associated agent transport"
+  }
+}

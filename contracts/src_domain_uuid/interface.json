@@ -1,0 +1,74 @@
+{
+  "component_id": "src_domain_uuid",
+  "name": "UUID Domain Validator",
+  "description": "UUID-shape validation module for trust boundaries (URL params, webhook path segments, etc.). Validates string format to prevent invalid input from reaching Postgres and causing server errors (500) instead of appropriate client errors (404).",
+  "version": 1,
+  "types": [
+    {
+      "name": "UUID_RE",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Regular expression constant for UUID format validation: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i (case-insensitive hexadecimal pattern)",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "isUuid",
+      "description": "Type guard that validates whether a value is a string matching UUID format (8-4-4-4-12 hexadecimal pattern). Used at trust boundaries to reject malformed UUIDs before they reach database queries.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "Value of any type to check for UUID format",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if and only if value is a string matching the pattern /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+        "Returns false for all non-string values",
+        "Returns false for strings that do not match UUID format"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "UUID_RE pattern enforces canonical UUID string format: 8-4-4-4-12 hexadecimal groups separated by hyphens",
+    "Validation is case-insensitive (accepts both uppercase and lowercase hex digits)",
+    "Function is pure and has no side effects"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Pure validation function with no data persistence or external reads",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "uuid_validation"
+    ],
+    "rationale": "Owns the validation logic for UUID format at application trust boundaries"
+  }
+}

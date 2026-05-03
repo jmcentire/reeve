@@ -1,0 +1,380 @@
+{
+  "component_id": "src_web_auth_middleware",
+  "name": "Web Auth Middleware",
+  "description": "Hono middleware that validates session cookies and attaches authenticated operator + tenant to the request context. Provides authentication gates (requireAuth) that return 401 for unauthenticated requests and role-based authorization gates (requireRole) that return 403 for operators outside allowed roles. Content-negotiates responses based on Accept header (JSON vs HTML redirect/page).",
+  "version": 1,
+  "types": [
+    {
+      "name": "AuthContext",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "session",
+          "type_ref": "OperatorSession",
+          "required": true,
+          "default": "",
+          "description": "Validated session object",
+          "validators": []
+        },
+        {
+          "name": "operator",
+          "type_ref": "Operator",
+          "required": true,
+          "default": "",
+          "description": "Authenticated operator entity",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier from session",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Authenticated request context containing session, operator, and tenant ID",
+      "owner_component": ""
+    },
+    {
+      "name": "Context",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Hono request context (external dependency type)",
+      "owner_component": "hono"
+    },
+    {
+      "name": "Next",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Hono middleware next function type (external dependency type)",
+      "owner_component": "hono"
+    },
+    {
+      "name": "Response",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "HTTP response object (external dependency type)",
+      "owner_component": "hono"
+    },
+    {
+      "name": "Operator",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain type for operator entity (external dependency type)",
+      "owner_component": "src.domain.types"
+    },
+    {
+      "name": "OperatorRole",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Operator role enumeration (external dependency type)",
+      "owner_component": "src.domain.types"
+    },
+    {
+      "name": "Tenant",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain type for tenant entity (external dependency type)",
+      "owner_component": "src.domain.types"
+    },
+    {
+      "name": "OperatorSession",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Session object containing tenantId, operatorId, id (external dependency type)",
+      "owner_component": "src.persistence.sessions"
+    }
+  ],
+  "functions": [
+    {
+      "name": "sessionMiddleware",
+      "description": "Hono middleware that reads session cookie, validates it, fetches operator, and attaches AuthContext to context variables if all lookups succeed. Always calls next() regardless of authentication status. Logs warning if session references missing operator.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        },
+        {
+          "name": "next",
+          "type_ref": "Next",
+          "required": true,
+          "default": "",
+          "description": "Next middleware function in chain",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "next() is always called",
+        "c.get('auth') is set to AuthContext if token exists, session is valid, and operator is found",
+        "c.get('auth') remains unset if any authentication step fails"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads session cookie from request",
+        "Validates session via persistence layer",
+        "Fetches operator by ID via persistence layer within tenant context",
+        "Logs warning if session references missing operator",
+        "Mutates context by setting 'auth' variable"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "session cookie",
+          "description": "Reads session token from HTTP cookie"
+        },
+        {
+          "kind": "network_call",
+          "target": "validateSession",
+          "description": "Calls persistence layer to validate session token"
+        },
+        {
+          "kind": "network_call",
+          "target": "getOperatorById",
+          "description": "Calls persistence layer to fetch operator within tenant context"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Logs warning when session references missing operator"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "context.auth",
+          "description": "Sets auth variable on Hono context when authentication succeeds"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "requireAuth",
+      "description": "Authentication gate that returns AuthContext if present, otherwise returns 401 response. Content-negotiates: JSON requests get {error: 'unauthenticated'} with 401 status, non-JSON requests get redirect to /login.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        }
+      ],
+      "output_type": "AuthContext | Response",
+      "error_cases": [
+        {
+          "name": "unauthenticated_json",
+          "condition": "auth is not set and Accept header includes 'application/json'",
+          "error_type": "Response",
+          "error_data": {
+            "status": "401",
+            "body": "{\"error\": \"unauthenticated\"}"
+          }
+        },
+        {
+          "name": "unauthenticated_html",
+          "condition": "auth is not set and Accept header does not include 'application/json'",
+          "error_type": "Response",
+          "error_data": {
+            "status": "302",
+            "location": "/login"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns AuthContext if c.get('auth') is truthy",
+        "Returns JSON response with 401 if auth absent and Accept header includes 'application/json'",
+        "Returns redirect to /login if auth absent and Accept header does not include 'application/json'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Reads Accept header from request"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "Accept header",
+          "description": "Reads Accept header to determine response format"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "requireRole",
+      "description": "Role-based authorization gate that returns AuthContext if operator's role is in allowed set, otherwise returns 401 (unauthenticated) or 403 (forbidden). Content-negotiates: JSON requests get JSON error responses, HTML requests get redirect to /login on 401 or 403 HTML page on role mismatch.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        },
+        {
+          "name": "allowed",
+          "type_ref": "readonly OperatorRole[]",
+          "required": true,
+          "default": "",
+          "description": "Array of operator roles permitted to access the resource",
+          "validators": []
+        }
+      ],
+      "output_type": "AuthContext | Response",
+      "error_cases": [
+        {
+          "name": "unauthenticated",
+          "condition": "auth context is not present",
+          "error_type": "Response",
+          "error_data": {
+            "status": "401",
+            "description": "Delegated to requireAuth - JSON or redirect"
+          }
+        },
+        {
+          "name": "forbidden_json",
+          "condition": "operator.role not in allowed and Accept header includes 'application/json'",
+          "error_type": "Response",
+          "error_data": {
+            "status": "403",
+            "body": "{\"error\": \"forbidden\"}"
+          }
+        },
+        {
+          "name": "forbidden_html",
+          "condition": "operator.role not in allowed and Accept header does not include 'application/json'",
+          "error_type": "Response",
+          "error_data": {
+            "status": "403",
+            "body": "HTML page with 'Your role does not have access to this page.'"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns AuthContext if authenticated and operator.role is in allowed array",
+        "Returns 401 response (JSON or redirect) if not authenticated",
+        "Returns 403 response (JSON or HTML page) if authenticated but operator.role not in allowed array"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls requireAuth which may read Accept header and generate responses",
+        "Reads Accept header to determine response format for 403"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "Accept header",
+          "description": "Reads Accept header to determine response format for 403"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "hono",
+    "src.domain.types",
+    "src.observability.logger",
+    "src.persistence.operators",
+    "src.persistence.sessions",
+    "src.persistence.tenant_context",
+    "src.web.auth.cookies"
+  ],
+  "dependency_contracts": {
+    "src.persistence.sessions": [
+      "validateSession"
+    ],
+    "src.persistence.operators": [
+      "getOperatorById"
+    ],
+    "src.persistence.tenant_context": [
+      "withTenant"
+    ],
+    "src.web.auth.cookies": [
+      "readSessionCookie"
+    ],
+    "src.observability.logger": [
+      "logger.warn"
+    ]
+  },
+  "invariants": [
+    "sessionMiddleware always calls next() regardless of authentication outcome",
+    "AuthContext is only set when token exists, session is valid, and operator is found",
+    "requireAuth returns either AuthContext or Response, never throws",
+    "requireRole returns either AuthContext or Response, never throws",
+    "Content negotiation based on 'application/json' substring in Accept header",
+    "Unauthenticated HTML requests redirect to /login",
+    "Forbidden HTML requests return inline 403 HTML page"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "session_cookie",
+      "context_variables",
+      "http_headers"
+    ],
+    "writes": [
+      "context_variables"
+    ],
+    "rationale": "Middleware reads session cookie and HTTP headers, validates session via persistence layer, and writes authentication context to Hono context variables",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "session_validation",
+        "fields": [
+          "session",
+          "operator"
+        ],
+        "rationale": "Validates session token and fetches operator entity from persistence layer"
+      },
+      {
+        "type": "logging",
+        "classification": "audit",
+        "fields": [
+          "session_id",
+          "operator_id"
+        ],
+        "rationale": "Logs warning when session references missing operator"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

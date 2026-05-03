@@ -1,0 +1,613 @@
+{
+  "component_id": "src_jobs_inbound-voice",
+  "name": "Inbound Voice Orchestrator",
+  "description": "Orchestrates the three-webhook voicemail flow from Telnyx: (1) call initiation creates customer/conversation records and instructs Telnyx to answer with voicemail greeting, (2) recording saved downloads audio from Telnyx and uploads to R2 storage, (3) transcription saved inserts the transcript as a voice message. All paths are idempotent on (tenant, external_call_id) to handle Telnyx retries.",
+  "version": 1,
+  "types": [
+    {
+      "name": "VoicemailGreetingProvider",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface for providing tenant-specific voicemail greeting text for TTS playback",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestCallInitiatedArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "adapter",
+          "type_ref": "Telephony",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "greetingProvider",
+          "type_ref": "VoicemailGreetingProvider",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "event",
+          "type_ref": "InboundVoiceCallInitiated",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for ingestCallInitiated function",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestCallInitiatedResult",
+      "kind": "union",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Either 'answered' or 'duplicate'",
+          "validators": []
+        },
+        {
+          "name": "call",
+          "type_ref": "VoiceCall",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "answered",
+        "duplicate"
+      ],
+      "description": "Result of ingestCallInitiated - either answered new call or detected duplicate",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestRecordingSavedArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "adapter",
+          "type_ref": "Telephony",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "storage",
+          "type_ref": "ObjectStorage",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "function",
+          "required": false,
+          "default": "",
+          "description": "Optional fetch implementation for testing",
+          "validators": []
+        },
+        {
+          "name": "event",
+          "type_ref": "InboundVoiceRecordingSaved",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for ingestRecordingSaved function",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestRecordingSavedResult",
+      "kind": "union",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Either 'stored', 'unknown_call', or 'duplicate'",
+          "validators": []
+        },
+        {
+          "name": "objectKey",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "R2 object key (present for stored and duplicate)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "stored",
+        "unknown_call",
+        "duplicate"
+      ],
+      "description": "Result of ingestRecordingSaved - stored, unknown_call, or duplicate",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestTranscriptionSavedArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "adapter",
+          "type_ref": "Telephony",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "event",
+          "type_ref": "InboundVoiceTranscriptionSaved",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for ingestTranscriptionSaved function",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestTranscriptionSavedResult",
+      "kind": "union",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Either 'inserted', 'duplicate', or 'unknown_call'",
+          "validators": []
+        },
+        {
+          "name": "messageId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "ID of inserted message (present for 'inserted' kind)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "inserted",
+        "duplicate",
+        "unknown_call"
+      ],
+      "description": "Result of ingestTranscriptionSaved - inserted, duplicate, or unknown_call",
+      "owner_component": ""
+    },
+    {
+      "name": "DefaultGreetingProvider",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantLookup",
+          "type_ref": "function",
+          "required": true,
+          "default": "",
+          "description": "Function (tenantId: TenantId) => Promise<{name: string, voiceMode: VoiceMode}>",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Default greeting provider that branches on tenant voice_mode to generate appropriate greeting text",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "ingestCallInitiated",
+      "description": "Handles Telnyx call.initiated webhook: finds or creates customer by phone, finds or creates conversation, records call initiation in voice_calls table, and instructs Telnyx to answer with voicemail greeting. Idempotent on (tenant, external_call_id).",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IngestCallInitiatedArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains tenantId, adapter, greetingProvider, and event",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestCallInitiatedResult>",
+      "error_cases": [],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "args.event.fromNumber must be present",
+        "args.event.callId must be present",
+        "args.event.callControlId must be present"
+      ],
+      "postconditions": [
+        "Customer record exists for event.fromNumber",
+        "Conversation exists for (tenant, vendor, fromNumber)",
+        "voice_calls row exists with externalCallId=event.callId",
+        "If not duplicate: adapter.answerWithVoicemail called with greeting and callControlId"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Database: finds or creates customer",
+        "Database: finds or creates conversation",
+        "Database: inserts voice_calls row (unless duplicate)",
+        "External API: calls adapter.answerWithVoicemail (unless duplicate)",
+        "Logging: debug log on duplicate detection"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database.customers",
+          "description": "Find or create customer by phone"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.conversations",
+          "description": "Find or create conversation"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.voice_calls",
+          "description": "Insert call initiation record"
+        },
+        {
+          "kind": "network_call",
+          "target": "adapter.answerWithVoicemail",
+          "description": "Instruct Telnyx to answer call with voicemail"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.debug",
+          "description": "Log duplicate call detection"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "ingestRecordingSaved",
+      "description": "Handles Telnyx recording.saved webhook: downloads recording bytes from Telnyx URL, uploads to R2 storage, and attaches object key to voice_calls row. Returns unknown_call if voice_calls row doesn't exist, duplicate if recording already attached. Idempotent on (tenant, external_call_id).",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IngestRecordingSavedArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains tenantId, adapter, storage, optional fetchImpl, and event",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestRecordingSavedResult>",
+      "error_cases": [
+        {
+          "name": "FetchFailed",
+          "condition": "HTTP fetch from event.recordingUrl returns non-ok status",
+          "error_type": "Error",
+          "error_data": {
+            "message": "inbound voice: failed to fetch recording (HTTP <status>) from Telnyx"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "args.event.callId must exist in voice_calls table for 'stored' outcome",
+        "args.event.recordingUrl must be accessible"
+      ],
+      "postconditions": [
+        "If stored: recording bytes uploaded to R2 with key returned",
+        "If stored: voice_calls row updated with recordingObjectKey, recordingFormat, recordingDurationSeconds",
+        "If unknown_call: no state changes",
+        "If duplicate: no state changes"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Network: fetches recording from event.recordingUrl",
+        "Storage: uploads recording to R2",
+        "Database: updates voice_calls row with recording metadata",
+        "Logging: warn log if unknown call"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "event.recordingUrl",
+          "description": "Download recording bytes from Telnyx"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "R2.storage",
+          "description": "Upload recording to object storage"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.voice_calls",
+          "description": "Attach recording metadata"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Log unknown call warning"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "ingestTranscriptionSaved",
+      "description": "Handles Telnyx transcription.saved webhook: inserts transcript as a channel='voice' message and links it to the voice_calls row. Returns unknown_call if voice_calls row doesn't exist, duplicate if messageId already set. Idempotent on (tenant, external_call_id).",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IngestTranscriptionSavedArgs",
+          "required": true,
+          "default": "",
+          "description": "Contains tenantId, adapter, and event",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<IngestTranscriptionSavedResult>",
+      "error_cases": [],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "args.event.callId must exist in voice_calls table for 'inserted' outcome",
+        "args.event.transcript must be present"
+      ],
+      "postconditions": [
+        "If inserted: message row created with channel='voice' and transcript",
+        "If inserted: voice_calls row updated with messageId",
+        "If unknown_call: no state changes",
+        "If duplicate: no state changes"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Database: inserts message row",
+        "Database: updates voice_calls row with messageId",
+        "Logging: warn log if unknown call"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database.messages",
+          "description": "Insert voice transcript message"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "database.voice_calls",
+          "description": "Attach messageId to voice_calls row"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.warn",
+          "description": "Log unknown call warning"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "contentTypeFor",
+      "description": "Maps recording format extension to MIME content-type. Returns 'audio/mpeg' for mp3, 'audio/wav' for wav, 'application/octet-stream' for unknown formats.",
+      "inputs": [
+        {
+          "name": "format",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "File extension (e.g., 'mp3', 'wav')",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns 'audio/mpeg' if format === 'mp3'",
+        "Returns 'audio/wav' if format === 'wav'",
+        "Returns 'application/octet-stream' otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "DefaultGreetingProvider.greetingFor",
+      "description": "Generates voicemail greeting text based on tenant's business name and voice_mode. For 'live' mode returns open-ended prompt; for other modes returns terse 'leave a message' prompt.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [],
+      "preconditions": [
+        "tenantId must be valid and resolvable via tenantLookup"
+      ],
+      "postconditions": [
+        "Returns greeting string containing tenant business name",
+        "If voiceMode === 'live': returns extended prompt mentioning message-taking",
+        "Otherwise: returns terse voicemail prompt"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Calls tenantLookup to resolve tenant name and voiceMode"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenantLookup",
+          "description": "Lookup tenant configuration"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../adapters/telephony/interface.js",
+    "../domain/types.js",
+    "../observability/logger.js",
+    "../persistence/conversations.js",
+    "../persistence/customer-phones.js",
+    "../persistence/messages.js",
+    "../persistence/voice-calls.js",
+    "../storage/r2.js"
+  ],
+  "dependency_contracts": {
+    "../adapters/telephony/interface.js": [
+      "InboundVoiceCallInitiated",
+      "InboundVoiceRecordingSaved",
+      "InboundVoiceTranscriptionSaved",
+      "Telephony"
+    ],
+    "../domain/types.js": [
+      "TenantId",
+      "VoiceMode"
+    ],
+    "../observability/logger.js": [
+      "logger"
+    ],
+    "../persistence/conversations.js": [
+      "createConversation",
+      "findConversationByExternalThread"
+    ],
+    "../persistence/customer-phones.js": [
+      "findOrCreateCustomerByPhone"
+    ],
+    "../persistence/messages.js": [
+      "insertInboundVoice"
+    ],
+    "../persistence/voice-calls.js": [
+      "VoiceCall",
+      "attachRecording",
+      "attachTranscriptionMessage",
+      "findVoiceCall",
+      "recordCallInitiated"
+    ],
+    "../storage/r2.js": [
+      "ObjectStorage"
+    ]
+  },
+  "invariants": [
+    "All three webhook handlers (ingestCallInitiated, ingestRecordingSaved, ingestTranscriptionSaved) are idempotent on (tenantId, external_call_id)",
+    "Voice and SMS share a conversation per (vendor, customer_phone)",
+    "Recording processing happens before transcription, but they arrive on separate webhooks",
+    "contentTypeFor always returns a valid MIME type string",
+    "DefaultGreetingProvider always includes tenant business name in greeting"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "database.customers",
+      "database.conversations",
+      "database.voice_calls",
+      "tenant_configuration"
+    ],
+    "writes": [
+      "database.customers",
+      "database.conversations",
+      "database.voice_calls",
+      "database.messages",
+      "R2.recordings"
+    ],
+    "rationale": "Orchestrates voicemail flow state machine across three Telnyx webhooks with database persistence and external storage",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "adapter.answerWithVoicemail",
+          "event.recordingUrl"
+        ],
+        "rationale": "Calls Telnyx API to answer call and downloads recording bytes"
+      },
+      {
+        "type": "storage_write",
+        "classification": "object_storage",
+        "fields": [
+          "R2.recordings"
+        ],
+        "rationale": "Uploads recording audio to R2 object storage"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "logger.debug",
+          "logger.warn"
+        ],
+        "rationale": "Logs duplicate detection and unknown call warnings"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "voice_calls",
+      "voicemail_recordings"
+    ],
+    "rationale": "Owns the voicemail orchestration state machine and recording lifecycle"
+  }
+}

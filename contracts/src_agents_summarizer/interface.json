@@ -1,0 +1,504 @@
+{
+  "component_id": "src_agents_summarizer",
+  "name": "Morning Summarizer",
+  "description": "Pure data aggregator that builds a morning summary for operators at the start of their day. Collects metrics including pending actions count, new messages since yesterday, active customers in the last week, and active tenant policies. Renders them as plain text with no LLM involvement. Read-only across tenant data; never mutates state or proposes actions.",
+  "version": 1,
+  "types": [
+    {
+      "name": "MorningSummaryMetrics",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "pendingActions",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of pending action items in review queue",
+          "validators": []
+        },
+        {
+          "name": "newMessagesSinceYesterday",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of new inbound customer messages since yesterday",
+          "validators": []
+        },
+        {
+          "name": "activeCustomersLast7Days",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of distinct customers active in the last 7 days",
+          "validators": []
+        },
+        {
+          "name": "activePolicies",
+          "type_ref": "list[string]",
+          "required": true,
+          "default": "",
+          "description": "Keys of active tenant policies",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Metrics aggregated for the morning summary",
+      "owner_component": ""
+    },
+    {
+      "name": "MorningSummary",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "bodyText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Rendered plain text summary for operator",
+          "validators": []
+        },
+        {
+          "name": "metrics",
+          "type_ref": "MorningSummaryMetrics",
+          "required": true,
+          "default": "",
+          "description": "Underlying metrics data",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Complete morning summary with rendered text and underlying metrics",
+      "owner_component": ""
+    },
+    {
+      "name": "BuildSummaryArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for scoping data queries",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Display name of the tenant",
+          "validators": []
+        },
+        {
+          "name": "operatorDisplayName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Display name of the operator receiving the summary",
+          "validators": []
+        },
+        {
+          "name": "localDate",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Local date string for display in summary text",
+          "validators": []
+        },
+        {
+          "name": "newMessagesSince",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Cutoff timestamp for counting new messages (conventionally 24 hours before now in operator's local time)",
+          "validators": []
+        },
+        {
+          "name": "activeCustomersSince",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Cutoff timestamp for counting active customers (conventionally 7 days ago)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for building a morning summary",
+      "owner_component": ""
+    },
+    {
+      "name": "RenderArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "operatorDisplayName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Display name for personalized greeting",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Tenant name for summary header",
+          "validators": []
+        },
+        {
+          "name": "localDate",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Local date string for display",
+          "validators": []
+        },
+        {
+          "name": "metrics",
+          "type_ref": "MorningSummaryMetrics",
+          "required": true,
+          "default": "",
+          "description": "Metrics to render in the summary",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for rendering morning summary text",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier type (imported from domain/types)",
+      "owner_component": "src_domain_types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "buildMorningSummary",
+      "description": "Aggregates data across tenant persistence layers to build a complete morning summary. Queries pending actions, counts new messages since a cutoff, counts active customers, retrieves tenant policies, and renders the summary text.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "BuildSummaryArgs",
+          "required": true,
+          "default": "",
+          "description": "All parameters needed to build the summary",
+          "validators": []
+        }
+      ],
+      "output_type": "MorningSummary",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "When any database query fails (invalid tenantId, connection failure, query timeout)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "invalid_tenant",
+          "condition": "When tenantId does not correspond to a valid tenant in the database",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be a valid tenant identifier",
+        "args.newMessagesSince and args.activeCustomersSince must be valid Date objects"
+      ],
+      "postconditions": [
+        "Returns MorningSummary with non-null bodyText and metrics",
+        "metrics.pendingActions equals the count of pending actions (limited to 1000)",
+        "metrics.newMessagesSinceYesterday equals count of inbound messages since args.newMessagesSince",
+        "metrics.activeCustomersLast7Days equals distinct customer count since args.activeCustomersSince",
+        "metrics.activePolicies contains only keys from policies where isPolicyEnabled returns true"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from tenant-scoped database: actions table (pending actions)",
+        "Reads from tenant-scoped database: messages table (inbound messages, active customers)",
+        "Reads from tenant-scoped database: tenant policies"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant database - actions table",
+          "description": "Calls listPendingActions with limit 1000"
+        },
+        {
+          "kind": "reads_file",
+          "target": "tenant database - messages table",
+          "description": "Queries for inbound message counts and distinct customer counts"
+        },
+        {
+          "kind": "reads_file",
+          "target": "tenant database - tenant policies",
+          "description": "Calls listTenantPolicies"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "renderMorningSummaryText",
+      "description": "Pure function that renders morning summary metrics into a formatted plain text string. Includes personalized greeting, metric counts with proper pluralization, active policies list, and a closing message when no actions are pending.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RenderArgs",
+          "required": true,
+          "default": "",
+          "description": "Display names, date, and metrics to render",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns non-empty string with newline-separated lines",
+        "First line is greeting with operatorDisplayName",
+        "Contains tenantName and localDate in header",
+        "Pluralizes 'item/items', 'message/messages', 'customer/customers' correctly based on counts",
+        "Includes active policies line only if activePolicies array is non-empty",
+        "Includes 'Nothing waiting on you' message only if pendingActions === 0"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "countNewMessagesSince",
+      "description": "Counts inbound customer messages received at or after a given timestamp. Queries the messages table using tenant context, filtering for direction='inbound' and received_at (or created_at fallback) >= since.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant to query messages for",
+          "validators": []
+        },
+        {
+          "name": "since",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Cutoff timestamp for counting new messages",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "When SQL query fails (connection error, invalid tenant context, query timeout)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "parse_error",
+          "condition": "When count result cannot be parsed as integer (should be rare)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "since must be a valid Date object"
+      ],
+      "postconditions": [
+        "Returns non-negative integer count",
+        "Returns 0 if no matching messages found or query returns no rows"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Executes SQL query on tenant-scoped messages table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant database - messages table",
+          "description": "SELECT count(*) FROM messages WHERE direction='inbound' AND COALESCE(received_at, created_at) >= $1"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "countActiveCustomersSince",
+      "description": "Counts distinct customers who have had any message activity (sent or received) at or after a given timestamp. Queries the messages table for distinct customer_id values with received_at (or created_at fallback) >= since.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant to query customer activity for",
+          "validators": []
+        },
+        {
+          "name": "since",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Cutoff timestamp for counting active customers",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "When SQL query fails (connection error, invalid tenant context, query timeout)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "parse_error",
+          "condition": "When count result cannot be parsed as integer (should be rare)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "since must be a valid Date object"
+      ],
+      "postconditions": [
+        "Returns non-negative integer count of distinct customers",
+        "Returns 0 if no matching messages found or query returns no rows"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Executes SQL query on tenant-scoped messages table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant database - messages table",
+          "description": "SELECT count(DISTINCT customer_id) FROM messages WHERE COALESCE(received_at, created_at) >= $1"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "isPolicyEnabled",
+      "description": "Determines if a policy configuration object represents an active/enabled policy. Returns true if the object has an 'enabled' property set to true, or if the object is non-empty (for policies with different shapes like business_hours).",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Policy configuration object to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if 'enabled' property exists and equals true",
+        "Returns true if no 'enabled' property exists but object has at least one key",
+        "Returns false if 'enabled' property exists but is not true",
+        "Returns false if object is empty (no keys)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/role-catalog",
+    "../domain/types",
+    "../persistence/actions",
+    "../persistence/tenant-context",
+    "../persistence/tenant-policies"
+  ],
+  "dependency_contracts": {
+    "../persistence/actions": [
+      "listPendingActions"
+    ],
+    "../persistence/tenant-context": [
+      "withTenant"
+    ],
+    "../persistence/tenant-policies": [
+      "listTenantPolicies"
+    ],
+    "../domain/role-catalog": [
+      "registerRole"
+    ],
+    "../domain/types": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "The summarizer is read-only: never mutates customer-facing state, never proposes actions",
+    "No LLM tool calls or round trips in v0 implementation",
+    "Pending actions query is limited to 1000 items",
+    "All database queries are scoped to a single tenant via withTenant context",
+    "Message counts use COALESCE(received_at, created_at) for consistent timestamp handling",
+    "Active customers count includes all message directions (inbound and outbound)",
+    "New messages count only includes direction='inbound' messages"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenant database - actions table",
+      "tenant database - messages table",
+      "tenant database - tenant_policies table"
+    ],
+    "writes": [],
+    "rationale": "Read-only aggregator that queries tenant-scoped database tables to build morning summary metrics",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "tenant-scoped",
+        "fields": [
+          "actions.*, messages.direction, messages.received_at, messages.created_at, messages.customer_id, tenant_policies.key, tenant_policies.value"
+        ],
+        "rationale": "Aggregates counts and policy data for daily operator summary. All queries use tenant context for isolation."
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "morning_summary_generation",
+      "tenant_metrics_aggregation"
+    ],
+    "rationale": "Owns the logic for building and rendering morning summaries. Authoritative for what metrics matter at the start of an operator's day and how they are presented."
+  }
+}

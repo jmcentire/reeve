@@ -1,0 +1,694 @@
+{
+  "component_id": "src_web_marketing_beta-interest",
+  "name": "Beta Interest Form Handler",
+  "description": "HTTP endpoint for capturing beta-interest form submissions from the marketing site. Stores leads durably in beta_interest table and optionally synthesizes inbound emails in a founder's tenant for dogfooding the receptionist workflow. Implements in-memory rate limiting (5 submissions/hour per IP) and redirects to a thank-you page on success.",
+  "version": 1,
+  "types": [
+    {
+      "name": "RateLimitEntry",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "windowStart",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Timestamp (ms) when the current rate-limit window began",
+          "validators": []
+        },
+        {
+          "name": "count",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Number of submissions in the current window",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "In-memory state for tracking per-IP submission counts within a time window",
+      "owner_component": ""
+    },
+    {
+      "name": "BetaInterestRoutesArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "betaTenantId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Optional tenant ID where beta interest submissions should be synthesized as inbound emails",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for the beta-interest router",
+      "owner_component": ""
+    },
+    {
+      "name": "IngestArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Target tenant for the synthesized email",
+          "validators": []
+        },
+        {
+          "name": "submitter",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address of the submitter",
+          "validators": []
+        },
+        {
+          "name": "businessName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Business name from the form",
+          "validators": []
+        },
+        {
+          "name": "vertical",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Business vertical (optional)",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Additional notes from submitter (optional)",
+          "validators": []
+        },
+        {
+          "name": "interestId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "ID of the beta_interest record that was persisted",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Parameters for synthesizing a beta-interest submission as an inbound email",
+      "owner_component": ""
+    },
+    {
+      "name": "FormData",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "business_name",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "vertical",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "source",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Parsed form body from the HTTP request",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "checkRateLimit",
+      "description": "Checks if an IP address has exceeded the rate limit (5 submissions per hour). Mutates in-memory rate-limit state.",
+      "inputs": [
+        {
+          "name": "ip",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "IP address to check",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [
+        "ip is a non-empty string"
+      ],
+      "postconditions": [
+        "Returns true if submission is allowed",
+        "Returns false if rate limit exceeded",
+        "Updates in-memory rateLimit Map with new count or new window"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates global rateLimit Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "rateLimit Map (global in-memory state)",
+          "description": "Creates or updates entry for the IP address"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "betaInterestRoutes",
+      "description": "Creates a Hono router with POST /beta-interest endpoint. Validates form data, persists to database, optionally synthesizes inbound email, and redirects to thank-you page.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "BetaInterestRoutesArgs",
+          "required": false,
+          "default": "{}",
+          "description": "Configuration including optional betaTenantId for email synthesis",
+          "validators": []
+        }
+      ],
+      "output_type": "Hono",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a Hono app instance with /beta-interest POST route registered"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "POST /beta-interest (route handler)",
+      "description": "Handles beta-interest form submissions. Rate-limits by IP, validates fields, persists to beta_interest table, optionally synthesizes as inbound email, logs, and redirects.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        }
+      ],
+      "output_type": "Response",
+      "error_cases": [
+        {
+          "name": "rate_limit_exceeded",
+          "condition": "IP has submitted >= 5 times in the last hour",
+          "error_type": "HTTP 429",
+          "error_data": {
+            "message": "Too many submissions from this address. Try again in an hour."
+          }
+        },
+        {
+          "name": "form_parse_error",
+          "condition": "Request body cannot be parsed as form data",
+          "error_type": "HTTP 400",
+          "error_data": {
+            "message": "Could not parse the form submission."
+          }
+        },
+        {
+          "name": "validation_error",
+          "condition": "email missing, email malformed, business_name missing, or notes > 5000 chars",
+          "error_type": "HTTP 422",
+          "error_data": {
+            "message": "Joined validation error messages"
+          }
+        },
+        {
+          "name": "persistence_error",
+          "condition": "appendBetaInterest throws exception",
+          "error_type": "HTTP 500",
+          "error_data": {
+            "message": "Something went wrong on our end. Try again, or email hello@reeve.tools."
+          }
+        }
+      ],
+      "preconditions": [
+        "Request body is form-encoded",
+        "IP address has not exceeded rate limit"
+      ],
+      "postconditions": [
+        "On success: returns 303 redirect to thank-you page",
+        "On rate limit: returns 429 HTML error page",
+        "On parse error: returns 400 HTML error page",
+        "On validation error: returns 422 HTML error page",
+        "On persistence error: returns 500 HTML error page",
+        "Lead is always persisted to beta_interest table before any optional steps",
+        "Logs submission with redacted email"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to beta_interest table via appendBetaInterest",
+        "May write to conversations, customer_emails, and messages tables via ingestAsInboundEmail",
+        "Logs at info/warn/error levels",
+        "Mutates rate-limit state"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "beta_interest database table",
+          "description": "Always persists lead record"
+        },
+        {
+          "kind": "writes_file",
+          "target": "conversations, customer_emails, messages tables",
+          "description": "Conditionally synthesizes inbound email if betaTenantId is set"
+        },
+        {
+          "kind": "logging",
+          "target": "logger",
+          "description": "Logs submission, errors, and warnings"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "rateLimit Map",
+          "description": "Increments rate-limit counter for IP"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "ingestAsInboundEmail",
+      "description": "Synthesizes a beta-interest submission as an inbound email in a tenant. Creates or finds customer and conversation, inserts message, and updates beta_interest record with message ID.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "IngestArgs",
+          "required": true,
+          "default": "",
+          "description": "Parameters including tenantId, submitter email, business details, and interestId",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Any persistence function throws",
+          "error_type": "Exception",
+          "error_data": {
+            "propagates": "true"
+          }
+        }
+      ],
+      "preconditions": [
+        "args.tenantId is a valid TenantId",
+        "args.submitter is a non-empty string",
+        "args.businessName is a non-empty string",
+        "args.interestId is a valid beta_interest record ID"
+      ],
+      "postconditions": [
+        "Customer record exists for submitter email in tenant",
+        "Conversation exists with externalThreadVendor='beta-interest' and externalThreadId=submitter email",
+        "Inbound email message inserted with formatted subject and body",
+        "beta_interest.ingested_message_id updated if insertion succeeds"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Writes to customer_emails table",
+        "Writes to conversations table",
+        "Writes to messages table",
+        "Updates beta_interest table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "customer_emails table",
+          "description": "Creates customer if not exists"
+        },
+        {
+          "kind": "writes_file",
+          "target": "conversations table",
+          "description": "Creates conversation if not exists"
+        },
+        {
+          "kind": "writes_file",
+          "target": "messages table",
+          "description": "Inserts inbound email message"
+        },
+        {
+          "kind": "writes_file",
+          "target": "beta_interest table",
+          "description": "Updates ingested_message_id field"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readIp",
+      "description": "Extracts client IP address from request headers (x-forwarded-for or x-real-ip). Returns 'unknown' if neither header is present.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns first IP from x-forwarded-for if present",
+        "Otherwise returns x-real-ip if present",
+        "Otherwise returns 'unknown'"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readField",
+      "description": "Extracts a trimmed string field from parsed form data. Returns null if field is missing, not a string, or whitespace-only.",
+      "inputs": [
+        {
+          "name": "form",
+          "type_ref": "Awaited<ReturnType<Context['req']['parseBody']>>",
+          "required": true,
+          "default": "",
+          "description": "Parsed form body",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Field name to extract",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns trimmed string if field is a non-empty string",
+        "Returns null if field is missing, not a string, or whitespace-only"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "isPlausibleEmail",
+      "description": "Validates email format using regex pattern and length check (<= 320 chars).",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email string to validate",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if s matches /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/ and length <= 320",
+        "Returns false otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "redactEmail",
+      "description": "Redacts email address for logging by showing only first character and domain. Returns '<redacted>' if no @ found.",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email address to redact",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns '<redacted>' if @ is not found or is at position 0",
+        "Returns first char + '***@' + domain otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "thanksUrl",
+      "description": "Determines thank-you page URL based on source field. Returns local/staging/prod URL depending on source content.",
+      "inputs": [
+        {
+          "name": "source",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Source field from form submission (referer/page URL)",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns THANKS_URL_LOCAL if source contains 'localhost'",
+        "Returns THANKS_URL_STAGING if source contains 'reeve-www.fly.dev'",
+        "Returns THANKS_URL_PROD otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "errorPage",
+      "description": "Generates minimal HTML error page with escaped message and specified HTTP status.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message to display (will be HTML-escaped)",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "HTTP status code (400, 422, 429, 500)",
+          "validators": []
+        }
+      ],
+      "output_type": "Response",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns HTML response with status code",
+        "Message is HTML-escaped to prevent XSS",
+        "Includes link back to form and contact email"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "hono",
+    "../../domain/types.js",
+    "../../observability/logger.js",
+    "../../persistence/beta-interest.js",
+    "../../persistence/conversations.js",
+    "../../persistence/customer-emails.js",
+    "../../persistence/messages.js"
+  ],
+  "dependency_contracts": {
+    "../../domain/types.js": [
+      "TenantId",
+      "tenantId"
+    ],
+    "../../observability/logger.js": [
+      "logger.info",
+      "logger.warn",
+      "logger.error"
+    ],
+    "../../persistence/beta-interest.js": [
+      "appendBetaInterest",
+      "setIngestedMessage"
+    ],
+    "../../persistence/conversations.js": [
+      "createConversation",
+      "findConversationByExternalThread"
+    ],
+    "../../persistence/customer-emails.js": [
+      "findOrCreateCustomerByEmail"
+    ],
+    "../../persistence/messages.js": [
+      "insertInboundEmail"
+    ],
+    "hono": [
+      "Context",
+      "Hono"
+    ]
+  },
+  "invariants": [
+    "Rate limit: 5 submissions per IP per hour (RATE_LIMIT_MAX_PER_WINDOW = 5, RATE_LIMIT_WINDOW_MS = 3600000)",
+    "Rate limit state is in-memory and resets on process restart",
+    "Notes field max length: 5000 characters",
+    "Email max length: 320 characters",
+    "Email regex pattern: /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/",
+    "Beta interest records are always persisted before optional email ingestion",
+    "Email ingestion failures are logged but do not fail the submission",
+    "External thread vendor is always 'beta-interest' for synthesized emails",
+    "External thread ID equals submitter email address",
+    "Success redirects use 303 status code",
+    "Thank-you URLs: localhost:4321 (dev), reeve-www.fly.dev (staging), reeve.tools (prod)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "customer_emails",
+      "conversations"
+    ],
+    "writes": [
+      "beta_interest",
+      "customer_emails",
+      "conversations",
+      "messages"
+    ],
+    "rationale": "Reads customer and conversation data to check for existing records. Writes beta-interest leads to beta_interest table. Optionally creates/updates customers, conversations, and messages when synthesizing inbound emails.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "lead_capture",
+        "fields": [
+          "email",
+          "business_name",
+          "vertical",
+          "notes",
+          "source",
+          "ip_address",
+          "user_agent"
+        ],
+        "rationale": "Stores beta-interest submissions durably"
+      },
+      {
+        "type": "database_write",
+        "classification": "email_synthesis",
+        "fields": [
+          "conversation_id",
+          "customer_id",
+          "external_id",
+          "subject",
+          "body_text"
+        ],
+        "rationale": "Synthesizes beta-interest submissions as inbound emails for dogfooding"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "interest_id",
+          "redacted_email",
+          "ingested_flag"
+        ],
+        "rationale": "Logs submissions and errors for monitoring"
+      },
+      {
+        "type": "in_memory_state",
+        "classification": "rate_limiting",
+        "fields": [
+          "ip",
+          "window_start",
+          "count"
+        ],
+        "rationale": "Tracks submission rate per IP to prevent spam"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "beta_interest_submissions",
+      "form_validation",
+      "rate_limiting"
+    ],
+    "rationale": "Owns the beta-interest form submission workflow, validation logic, and rate-limiting policy. Source of truth for lead capture."
+  }
+}

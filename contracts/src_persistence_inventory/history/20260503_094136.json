@@ -1,0 +1,513 @@
+{
+  "component_id": "src_persistence_inventory",
+  "name": "Inventory Persistence",
+  "description": "Per-tenant catalog of items the operator has on hand at the warehouse/shop. The Scheduler agent consults this before proposing a Home Depot pickup run; if all required supplies are stocked, no pickup stop is needed. Matching is case-insensitive by item name (e.g., 'P-trap'), not SKU.",
+  "version": 1,
+  "types": [
+    {
+      "name": "InventoryItem",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Owning tenant",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Item name, used for case-insensitive matching",
+          "validators": []
+        },
+        {
+          "name": "sku",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional SKU for operator bookkeeping (not used for matching)",
+          "validators": []
+        },
+        {
+          "name": "onHand",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Current quantity on hand",
+          "validators": []
+        },
+        {
+          "name": "defaultSource",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional default supplier/source",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Optional operator notes",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model of an inventory item with tenant isolation",
+      "owner_component": ""
+    },
+    {
+      "name": "InventoryRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "sku",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "on_hand",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "default_source",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape from inventory_items table (snake_case)",
+      "owner_component": ""
+    },
+    {
+      "name": "UpsertInventoryItemArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Item name (unique per tenant)",
+          "validators": []
+        },
+        {
+          "name": "sku",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Optional SKU",
+          "validators": []
+        },
+        {
+          "name": "onHand",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Quantity on hand (negative rejected by DB CHECK constraint)",
+          "validators": []
+        },
+        {
+          "name": "defaultSource",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Optional default source",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Optional notes",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for upserting an inventory item",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier from domain types",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToItem",
+      "description": "Transforms database row (snake_case) to domain model (camelCase). Performs type cast on tenant_id to TenantId.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "InventoryRow",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "InventoryItem",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns InventoryItem with fields mapped from row",
+        "tenant_id is cast to TenantId"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "upsertInventoryItem",
+      "description": "Upsert by (tenant_id, name). Operator-driven inventory: re-running with a new on_hand count overwrites the previous reading. Negative on_hand is rejected by the CHECK constraint at insert time. Uses COALESCE to preserve existing optional fields when null is passed.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "UpsertInventoryItemArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<InventoryItem>",
+      "error_cases": [
+        {
+          "name": "no_row_returned",
+          "condition": "Database upsert returns no row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "upsert inventory item returned no row"
+          }
+        },
+        {
+          "name": "negative_on_hand",
+          "condition": "args.onHand is negative",
+          "error_type": "DatabaseConstraintError",
+          "error_data": {
+            "constraint": "CHECK constraint on on_hand"
+          }
+        },
+        {
+          "name": "database_error",
+          "condition": "Database connection or query failure",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.onHand must be non-negative (enforced by DB CHECK constraint)"
+      ],
+      "postconditions": [
+        "Returns the inserted or updated InventoryItem",
+        "on_hand is always overwritten with args.onHand",
+        "sku, defaultSource, notes are updated only if non-null (COALESCE preserves existing values)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts or updates row in inventory_items table",
+        "Database write via withTenant context"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "inventory_items table",
+          "description": "INSERT ... ON CONFLICT DO UPDATE"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getInventoryItemByName",
+      "description": "Case-insensitive lookup by name. Returns null when the operator has never told reeve about this item; the Scheduler treats null as 'unknown — assume needs pickup.'",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<InventoryItem | null>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database connection or query failure",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns InventoryItem if a case-insensitive match is found",
+        "Returns null if no match is found",
+        "Only returns one item (LIMIT 1)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Database read via withTenant context"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Database",
+          "description": "SELECT query"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getInventoryItemsByNames",
+      "description": "Bulk lookup. Returns one row per matched name (case-insensitive); names that aren't on file are simply absent from the result. The caller does the diff to find 'needs pickup.'",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "names",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly InventoryItem[]>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database connection or query failure (only if names.length > 0)",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns empty array if names is empty (early return)",
+        "Returns array of InventoryItems matching any of the names (case-insensitive)",
+        "Names without matches are absent from result"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Database read via withTenant context (only if names.length > 0)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Database",
+          "description": "SELECT query with ANY clause (skipped if names is empty)"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listInventoryItems",
+      "description": "List all inventory items for a tenant, ordered by name (case-insensitive ascending).",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly InventoryItem[]>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database connection or query failure",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns all inventory items for the tenant",
+        "Results are ordered by lower(name) ASC"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Database read via withTenant context"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Database",
+          "description": "SELECT query with ORDER BY"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "COLUMNS constant defines query projection: 'id, tenant_id, name, sku, on_hand, default_source, notes'",
+    "All queries use case-insensitive name matching via lower()",
+    "Unique constraint on (tenant_id, name) enforced at database level",
+    "All database operations are scoped by tenant via withTenant wrapper",
+    "on_hand cannot be negative (CHECK constraint at database level)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "inventory_items table"
+    ],
+    "writes": [
+      "inventory_items table"
+    ],
+    "rationale": "Reads inventory items for lookups and listing; writes for upsert operations",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "inventory_data",
+        "fields": [
+          "id",
+          "tenant_id",
+          "name",
+          "sku",
+          "on_hand",
+          "default_source",
+          "notes"
+        ],
+        "rationale": "Upsert operation modifies inventory_items table"
+      },
+      {
+        "type": "database_read",
+        "classification": "inventory_data",
+        "fields": [
+          "id",
+          "tenant_id",
+          "name",
+          "sku",
+          "on_hand",
+          "default_source",
+          "notes"
+        ],
+        "rationale": "Lookup and list operations query inventory_items table"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "inventory_items_table"
+    ],
+    "rationale": "This module owns CRUD operations on the inventory_items table for per-tenant inventory tracking"
+  }
+}

@@ -1,0 +1,252 @@
+{
+  "component_id": "src_persistence_external-calendar-event-customers",
+  "name": "External Calendar Event Customers",
+  "description": "Manages many-to-many links between external calendar events and customers. One event can have multiple customer attendees, and one customer can be linked to many events. Used by the timeline projection to surface calendar items alongside messages on a customer-keyed view. Provides database persistence for the external_calendar_event_customers table.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CalendarEventCustomerLink",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "eventId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "External calendar event identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Represents a link between a calendar event and a customer in a many-to-many relationship",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain type for customer identifiers (imported from ../domain/types.js)",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain type for tenant identifiers (imported from ../domain/types.js)",
+      "owner_component": "src_domain_types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "linkCustomerToCalendarEvent",
+      "description": "Idempotently links a customer to a calendar event. Uses INSERT ... ON CONFLICT DO NOTHING to ensure re-ingestion is safe. Writes to the external_calendar_event_customers table within a tenant context.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for multi-tenant isolation",
+          "validators": []
+        },
+        {
+          "name": "eventId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "External calendar event identifier",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer identifier to link to the event",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "DatabaseConnectionError",
+          "condition": "Database client unavailable or connection fails",
+          "error_type": "runtime_error",
+          "error_data": {}
+        },
+        {
+          "name": "TenantContextError",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "runtime_error",
+          "error_data": {}
+        },
+        {
+          "name": "QueryExecutionError",
+          "condition": "SQL query execution fails (e.g., constraint violations other than the handled conflict)",
+          "error_type": "runtime_error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid and match tenant context",
+        "eventId must not be empty",
+        "customerId must not be empty"
+      ],
+      "postconditions": [
+        "A link exists in external_calendar_event_customers table for (event_id, customer_id, tenant_id)",
+        "If the link already exists, no change occurs (idempotent)",
+        "Transaction committed via withTenant wrapper"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Writes to external_calendar_event_customers database table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "external_calendar_event_customers table",
+          "description": "Inserts new row or does nothing on conflict"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listCustomerIdsForEvent",
+      "description": "Retrieves all customer IDs linked to a specific calendar event. Queries the external_calendar_event_customers table filtered by event_id within a tenant context.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for multi-tenant isolation",
+          "validators": []
+        },
+        {
+          "name": "eventId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "External calendar event identifier to query links for",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly CustomerId[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseConnectionError",
+          "condition": "Database client unavailable or connection fails",
+          "error_type": "runtime_error",
+          "error_data": {}
+        },
+        {
+          "name": "TenantContextError",
+          "condition": "withTenant fails to establish tenant context",
+          "error_type": "runtime_error",
+          "error_data": {}
+        },
+        {
+          "name": "QueryExecutionError",
+          "condition": "SQL query execution fails",
+          "error_type": "runtime_error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid and match tenant context",
+        "eventId must not be empty"
+      ],
+      "postconditions": [
+        "Returns an array of CustomerId values linked to the event",
+        "Returns empty array if no customers are linked to the event",
+        "Array is readonly (immutable)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads from external_calendar_event_customers database table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": "Read-only query, no mutations"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types.js",
+    "./tenant-context.js"
+  ],
+  "dependency_contracts": {
+    "../domain/types.js": [
+      "CustomerId",
+      "TenantId"
+    ],
+    "./tenant-context.js": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All database operations execute within a tenant context via withTenant",
+    "The external_calendar_event_customers table has a unique constraint on (event_id, customer_id)",
+    "Many-to-many relationship: one event can have multiple customers, one customer can attend multiple events",
+    "Tenant isolation is enforced through tenant_id column and withTenant context wrapper"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "external_calendar_event_customers"
+    ],
+    "writes": [
+      "external_calendar_event_customers"
+    ],
+    "rationale": "Persistence layer for calendar event-customer links. Writes new links and reads existing associations for timeline projection queries.",
+    "side_effects": [
+      {
+        "type": "database_write",
+        "classification": "idempotent_insert",
+        "fields": [
+          "event_id",
+          "customer_id",
+          "tenant_id"
+        ],
+        "rationale": "Idempotent insert with ON CONFLICT DO NOTHING ensures safe re-ingestion"
+      },
+      {
+        "type": "database_read",
+        "classification": "query",
+        "fields": [
+          "customer_id"
+        ],
+        "rationale": "Retrieves customer IDs for timeline projection"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "calendar_event_customer_links"
+    ],
+    "rationale": "Owns the persistence and retrieval of calendar event to customer associations"
+  }
+}

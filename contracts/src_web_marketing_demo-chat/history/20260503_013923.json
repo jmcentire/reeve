@@ -1,0 +1,714 @@
+{
+  "component_id": "src_web_marketing_demo-chat",
+  "name": "Demo Chat Marketing Endpoint",
+  "description": "Public POST /demo-chat endpoint for the marketing site. Implements a six-layer cost-control gate (fast-failure heuristics, IP blacklist, session lock, daily cost ceiling, supervisor intent check, message budget + quality check) to let visitors interact with Reeve receptionist agent a limited number of times. Gates engagement with HIPAA + TCPA compliance checks before surfacing replies. Disabled when REEVE_DEMO_CHAT_TENANT_ID is unset.",
+  "version": 1,
+  "types": [
+    {
+      "name": "DemoChatRoutesArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "demoTenantId",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "The tenant the demo runs against. Must have HIPAA + TCPA active. When unset, the surface is disabled entirely.",
+          "validators": []
+        },
+        {
+          "name": "dailyCeilingUsd",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Maximum daily spend in USD for all demo chat sessions",
+          "validators": []
+        },
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "The transport used for the supervisor + receptionist. Tests pass ScriptedTransport; production passes AnthropicTransport.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration arguments for demo chat routes including tenant ID, cost ceiling, and LLM transport",
+      "owner_component": ""
+    },
+    {
+      "name": "DemoChatRequestBody",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "The visitor's message text",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "JSON body structure for POST /demo-chat requests",
+      "owner_component": ""
+    },
+    {
+      "name": "DemoChatResponse",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "{ status: 'disabled', reply: string }",
+        "{ status: 'bad_request', reply: string }",
+        "{ status: 'rejected', reply: string }",
+        "{ status: 'blocked', reply: string }",
+        "{ status: 'locked', reply: string, askForEmail: boolean }",
+        "{ status: 'unavailable', reply: string, askForEmail: boolean }",
+        "{ status: 'soft_rejected', reply: string }",
+        "{ status: 'ok', reply: string, messageCount: number, messageBudget: number }"
+      ],
+      "inner_types": [],
+      "description": "Response variants from demo chat endpoint",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "demoChatRoutes",
+      "description": "Creates and configures a Hono app with POST /demo-chat endpoint implementing six-layer cost control gates. Returns disabled routes if demoTenantId is unset. Applies CORS middleware for cross-origin chat widget requests.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "DemoChatRoutesArgs",
+          "required": true,
+          "default": "",
+          "description": "Configuration including tenant ID, daily cost ceiling, and LLM transport",
+          "validators": []
+        }
+      ],
+      "output_type": "Hono",
+      "error_cases": [],
+      "preconditions": [
+        "If args.demoTenantId is set, it must point to a tenant with HIPAA + TCPA active"
+      ],
+      "postconditions": [
+        "Returns Hono app with CORS middleware applied to /demo-chat routes",
+        "If demoTenantId is unset, OPTIONS returns 204 and POST returns 503 with 'disabled' status",
+        "If demoTenantId is set, POST handler implements all six cost-control layers in order"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Registers HTTP route handlers on Hono app",
+        "Registers CORS middleware"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "Hono app routes",
+          "description": "Registers OPTIONS and POST handlers for /demo-chat"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "handleIntentCheck",
+      "description": "Executes supervisor intent check (Layer 5) on visitor message. Calls checkIntent LLM, logs cost and reasoning, then updates session state based on verdict (approved → run receptionist, soft_rejected → return canned message, locked → lock session).",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "DemoChatRoutesArgs",
+          "required": true,
+          "default": "",
+          "description": "Configuration with transport and tenant ID",
+          "validators": []
+        },
+        {
+          "name": "session",
+          "type_ref": "DemoChatSession",
+          "required": true,
+          "default": "",
+          "description": "Current demo chat session",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Visitor's message text",
+          "validators": []
+        },
+        {
+          "name": "isRetry",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if this is a retry after soft rejection",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Response>",
+      "error_cases": [],
+      "preconditions": [
+        "session.state must be 'pending' or 'soft_rejected'",
+        "message must be non-empty"
+      ],
+      "postconditions": [
+        "Appends cost ledger entry for supervisor_intent call",
+        "Appends demo chat message with supervisor reasoning",
+        "If verdict is 'approved': updates session state to 'approved', messageCount to 1, returns receptionist response",
+        "If verdict is 'soft_rejected': updates session state to 'soft_rejected', appends agent message with SOFT_REJECT_MESSAGE, returns JSON with status 'soft_rejected'",
+        "If verdict is 'locked': updates session state to 'locked' with reason 'soft_rejected_twice', returns JSON with status 'locked' and askForEmail true"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls checkIntent LLM via transport",
+        "Writes to cost ledger table",
+        "Writes to demo chat messages table",
+        "Updates demo chat session state"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "LLM transport (checkIntent)",
+          "description": "Calls supervisor intent check via configured transport"
+        },
+        {
+          "kind": "writes_file",
+          "target": "Database: cost_ledger, demo_chat_messages, demo_chat_sessions",
+          "description": "Appends cost ledger, message log, updates session state"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "handleApprovedTurn",
+      "description": "Handles message from approved session (Layer 6). Enforces message budget with quality check at boundary (budget=3) and hard cap at budget=7. If under budget, increments message count and runs receptionist.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "DemoChatRoutesArgs",
+          "required": true,
+          "default": "",
+          "description": "Configuration with transport and tenant ID",
+          "validators": []
+        },
+        {
+          "name": "session",
+          "type_ref": "DemoChatSession",
+          "required": true,
+          "default": "",
+          "description": "Current demo chat session in 'approved' state",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Visitor's message text",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Response>",
+      "error_cases": [],
+      "preconditions": [
+        "session.state === 'approved'",
+        "message must be non-empty"
+      ],
+      "postconditions": [
+        "If messageCount >= messageBudget and messageBudget === 3: runs checkQuality, logs cost, if verdict 'extend_budget' updates budget to 7 and runs receptionist, else locks session with reason 'quality_check_rejected'",
+        "If messageCount >= messageBudget and messageBudget === 7: locks session with reason 'budget_exhausted'",
+        "If messageCount < messageBudget: increments messageCount and runs receptionist",
+        "Returns JSON response with status 'ok' or 'locked'"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "May call checkQuality LLM at budget boundary",
+        "Writes to cost ledger if quality check runs",
+        "Writes to demo chat messages if quality check runs",
+        "Updates session state (messageBudget, messageCount, or locks session)"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "LLM transport (checkQuality)",
+          "description": "Calls supervisor quality check at budget=3 boundary"
+        },
+        {
+          "kind": "writes_file",
+          "target": "Database: demo_chat_sessions, cost_ledger, demo_chat_messages",
+          "description": "Updates session, logs cost and messages if quality check runs"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runReceptionistAndRespond",
+      "description": "Runs receptionist agent with visitor message, creates/finds customer and conversation records, inserts inbound email, logs approximate cost, scans draft for PHI keywords (HIPAA gate demo), and returns response. If PHI detected, surfaces gate-fired message; otherwise returns receptionist's draft.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "DemoChatRoutesArgs",
+          "required": true,
+          "default": "",
+          "description": "Configuration with transport and tenant ID",
+          "validators": []
+        },
+        {
+          "name": "session",
+          "type_ref": "DemoChatSession",
+          "required": true,
+          "default": "",
+          "description": "Current demo chat session",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Visitor's message text",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<Response>",
+      "error_cases": [],
+      "preconditions": [
+        "args.demoTenantId must be set (already validated in demoChatRoutes)",
+        "session must exist"
+      ],
+      "postconditions": [
+        "Creates or finds customer with email 'demo-{sessionId}@reeve-demo.local'",
+        "Creates or finds conversation for external thread 'demo-chat' / sessionId",
+        "Inserts inbound email record",
+        "Runs receptionist agent and receives draft action",
+        "Appends cost ledger entry for receptionist call (estimated 2000 input, 200 output tokens)",
+        "Scans draft body for PHI keywords",
+        "If PHI detected: appends message with gate-fired warning, returns JSON with HIPAA gate message",
+        "If no draft body: returns JSON with 'flag for human review' message",
+        "Otherwise: appends agent message with draft, returns JSON with status 'ok' and reply text",
+        "Returns messageCount and messageBudget in response"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Finds or creates customer record",
+        "Finds or creates conversation record",
+        "Inserts inbound email record",
+        "Calls runReceptionist via transport",
+        "Writes to cost ledger",
+        "Writes to demo chat messages"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "Database: customers, conversations, messages, cost_ledger, demo_chat_messages",
+          "description": "Creates/finds customer and conversation, inserts email, logs cost and agent message"
+        },
+        {
+          "kind": "network_call",
+          "target": "LLM transport (runReceptionist)",
+          "description": "Calls receptionist agent via configured transport"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "formatConversationContext",
+      "description": "Retrieves all demo chat messages for a session and formats them as a conversation transcript (Visitor: / Reeve: lines) for supervisor quality check.",
+      "inputs": [
+        {
+          "name": "sessionId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Demo chat session ID",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns formatted conversation with visitor and agent messages only (excludes supervisor messages)",
+        "Format is 'Visitor: {body}\\n\\nReeve: {body}' for each turn"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from demo_chat_messages table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "Database: demo_chat_messages",
+          "description": "Lists all messages for session"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readDraftBody",
+      "description": "Extracts body field from receptionist action payload. Returns empty string if payload.body is not a string.",
+      "inputs": [
+        {
+          "name": "result",
+          "type_ref": "Awaited<ReturnType<typeof runReceptionist>>",
+          "required": true,
+          "default": "",
+          "description": "Receptionist agent result with action payload",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns payload.body if it is a string, otherwise empty string"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "fastFailureCheck",
+      "description": "Fast-failure heuristics (Layer 1) to reject spam/abuse without DB or LLM calls. Checks for: message too long (>2000 chars), base64 blobs (100+ contiguous base64 chars), repeated lines (5+ identical consecutive lines), mostly non-printable characters (<50% printable).",
+      "inputs": [
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Visitor's message text",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns 'too_long' if message.length > 2000",
+        "Returns 'base64_blob' if message contains 100+ contiguous base64 characters",
+        "Returns 'repeated_lines' if 5+ consecutive identical lines found",
+        "Returns 'non_printable' if less than 50% of characters are printable ASCII",
+        "Returns null if all heuristics pass"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readIp",
+      "description": "Extracts client IP address from request context. Checks X-Forwarded-For header first (returns first IP in comma-separated list), falls back to X-Real-IP, then 'unknown'.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns first IP from X-Forwarded-For if present",
+        "Otherwise returns X-Real-IP if present",
+        "Otherwise returns 'unknown'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readCookie",
+      "description": "Parses cookie header string and extracts value for given cookie name.",
+      "inputs": [
+        {
+          "name": "header",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Cookie header value",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Cookie name to find",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns cookie value if name is found in header",
+        "Returns null if name is not found"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "setCookie",
+      "description": "Sets Set-Cookie header on response context. Uses SameSite=None;Secure for HTTPS (cross-origin chat widget), SameSite=Lax for HTTP (local dev). Always sets HttpOnly.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Cookie name",
+          "validators": []
+        },
+        {
+          "name": "value",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Cookie value",
+          "validators": []
+        },
+        {
+          "name": "maxAgeSeconds",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Cookie max age in seconds",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Sets Set-Cookie header on context with Path=/, Max-Age=maxAgeSeconds, HttpOnly",
+        "If URL starts with https://: SameSite=None; Secure",
+        "Otherwise: SameSite=Lax (no Secure flag)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates response headers"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "Context headers",
+          "description": "Sets Set-Cookie header on response context"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "applyCorsHeaders",
+      "description": "CORS header mutator for demo chat cross-origin requests. Echoes request Origin if it's in ALLOWED_ORIGINS allowlist, sets Access-Control-Allow-Credentials for cookie sending, and configures allowed methods/headers.",
+      "inputs": [
+        {
+          "name": "c",
+          "type_ref": "Context",
+          "required": true,
+          "default": "",
+          "description": "Hono request context",
+          "validators": []
+        },
+        {
+          "name": "res",
+          "type_ref": "Response",
+          "required": true,
+          "default": "",
+          "description": "Response object to mutate",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If request Origin header is in ALLOWED_ORIGINS: sets Access-Control-Allow-Origin to that origin, Access-Control-Allow-Credentials=true, Access-Control-Allow-Methods='POST, OPTIONS', Access-Control-Allow-Headers='Content-Type', Access-Control-Max-Age='600', Vary='Origin'",
+        "If Origin not in allowlist: no headers set"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates response headers"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "Response headers",
+          "description": "Sets CORS headers on response if origin is allowed"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "hono",
+    "../../agents/receptionist.js",
+    "../../agents/runtime.js",
+    "../../compliance/hipaa.js",
+    "../../domain/types.js",
+    "../../observability/logger.js",
+    "../../persistence/conversations.js",
+    "../../persistence/customer-emails.js",
+    "../../persistence/demo-chat.js",
+    "../../persistence/messages.js",
+    "./demo-chat-supervisor.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "COOKIE_NAME = 'reeve_demo_chat'",
+    "COOKIE_MAX_AGE_S = 86400 (24 hours)",
+    "ALLOWED_ORIGINS = {'https://reeve.tools', 'https://reeve-www.fly.dev', 'http://localhost:4321'}",
+    "REJECTIONS_BEFORE_BLACKLIST = 3",
+    "Session states: 'pending' | 'soft_rejected' | 'approved' | 'locked'",
+    "Intent verdicts: 'approved' | 'soft_rejected' | 'locked'",
+    "Quality verdicts: 'extend_budget' | (rejected, implicit)",
+    "Message budget starts at 3, can extend to 7 after quality check",
+    "Fast-failure thresholds: max length 2000, base64 blob 100+ chars, repeated lines 5+, printable ratio 50%",
+    "Demo customer email format: 'demo-{sessionId}@reeve-demo.local'",
+    "External thread vendor: 'demo-chat'",
+    "Cost estimation for receptionist: ~2000 input tokens, ~200 output tokens",
+    "Six-layer cost control applied in strict order: fast-failure → IP blacklist → session lock → daily ceiling → supervisor intent → message budget + quality"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "demo_chat_sessions",
+      "demo_chat_messages",
+      "cost_ledger",
+      "ip_blacklist",
+      "customers",
+      "conversations",
+      "messages"
+    ],
+    "writes": [
+      "demo_chat_sessions",
+      "demo_chat_messages",
+      "cost_ledger",
+      "ip_blacklist",
+      "customers",
+      "conversations",
+      "messages"
+    ],
+    "rationale": "Marketing demo endpoint with six-layer cost control. Reads session/blacklist/cost data, writes session state, messages, cost ledger. Calls LLM for supervisor + receptionist. Creates customer/conversation/message records via persistence layer.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "LLM API",
+        "fields": [
+          "supervisor intent check",
+          "supervisor quality check",
+          "receptionist agent"
+        ],
+        "rationale": "Calls LLM transport for supervisor gates and receptionist agent"
+      },
+      {
+        "type": "writes_database",
+        "classification": "session state",
+        "fields": [
+          "demo_chat_sessions.state",
+          "demo_chat_sessions.messageCount",
+          "demo_chat_sessions.messageBudget"
+        ],
+        "rationale": "Manages session lifecycle through state transitions and budget updates"
+      },
+      {
+        "type": "sets_cookie",
+        "classification": "session tracking",
+        "fields": [
+          "reeve_demo_chat"
+        ],
+        "rationale": "Sets session cookie for cross-origin chat widget"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "demo-chat sessions",
+      "demo-chat cost ledger"
+    ],
+    "rationale": "Owns lifecycle of demo chat sessions including state transitions, message logging, and cost tracking. Does not own customer/conversation/message entities (delegates to persistence layer)."
+  }
+}

@@ -1,0 +1,485 @@
+{
+  "component_id": "src_persistence_tenant-polling-state",
+  "name": "Tenant Polling State Persistence",
+  "description": "Per-tenant polling cursor and error state persistence layer. Manages last-fetched position tracking for the inbound polling pipeline across (tenant, vendor, channel) triples. Stores cursor positions, timestamps, error messages, and consecutive error counts in the tenant_polling_state table.",
+  "version": 1,
+  "types": [
+    {
+      "name": "PollingState",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Identifier of the tenant owning this polling state",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "External vendor/integration identifier",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Communication channel within the vendor (e.g., email, SMS, chat)",
+          "validators": []
+        },
+        {
+          "name": "cursor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Opaque cursor string marking last successfully fetched position",
+          "validators": []
+        },
+        {
+          "name": "lastPolledAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp of last successful poll",
+          "validators": []
+        },
+        {
+          "name": "lastError",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Most recent error message (truncated to 1000 chars on write)",
+          "validators": []
+        },
+        {
+          "name": "lastErrorAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp of most recent error",
+          "validators": []
+        },
+        {
+          "name": "consecutiveErrors",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Count of consecutive failures since last success",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model representing the polling state for a tenant-vendor-channel combination",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Database tenant identifier column",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor identifier column",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Channel identifier column",
+          "validators": []
+        },
+        {
+          "name": "cursor",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Cursor position column",
+          "validators": []
+        },
+        {
+          "name": "last_polled_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Last poll timestamp column",
+          "validators": []
+        },
+        {
+          "name": "last_error",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Last error message column",
+          "validators": []
+        },
+        {
+          "name": "last_error_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Last error timestamp column",
+          "validators": []
+        },
+        {
+          "name": "consecutive_errors",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Consecutive error count column",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row structure with snake_case column names from tenant_polling_state table",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type for tenant identifiers (imported from domain/types)",
+      "owner_component": "src_domain_types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToState",
+      "description": "Transforms database row (snake_case) to domain model (camelCase). Casts tenant_id string to TenantId branded type.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "Database row from tenant_polling_state table",
+          "validators": []
+        }
+      ],
+      "output_type": "PollingState",
+      "error_cases": [],
+      "preconditions": [
+        "row must have all required fields populated (tenant_id, vendor, channel, consecutive_errors)",
+        "row.tenant_id must be a valid string (will be cast to TenantId)"
+      ],
+      "postconditions": [
+        "Returns PollingState with all fields mapped from row",
+        "tenant_id is cast to TenantId type",
+        "All null fields remain null in output"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "getPollingState",
+      "description": "Retrieves polling state for a specific tenant-vendor-channel triple. Returns null if no state exists. Queries tenant_polling_state table within tenant-scoped database context.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for database context routing",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor identifier to query",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Channel identifier to query",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<PollingState | null>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database query fails (connection error, table missing, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to resolve tenant database context",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid for withTenant context resolution",
+        "vendor and channel are used as-is in SQL WHERE clause (SQL injection protected by parameterization)"
+      ],
+      "postconditions": [
+        "Returns PollingState if matching row exists",
+        "Returns null if no matching row found",
+        "Query filters by vendor=$1 AND channel=$2 (does NOT filter by tenant_id in WHERE — relies on tenant-scoped connection)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "tenant_polling_state table",
+          "description": "SELECT query via withTenant-scoped database client"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordPollingSuccess",
+      "description": "Records successful poll completion. Upserts tenant_polling_state row: sets cursor, last_polled_at=now(), clears error fields, resets consecutive_errors to 0. Uses INSERT...ON CONFLICT to handle both creation and update.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for database context",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor identifier",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Channel identifier",
+          "validators": []
+        },
+        {
+          "name": "cursor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "New cursor position to record",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database write fails (constraint violation, connection error, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to resolve tenant database context",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid for withTenant context",
+        "cursor is stored as-is (no truncation or validation)"
+      ],
+      "postconditions": [
+        "Row exists in tenant_polling_state for (tenantId, vendor, channel)",
+        "cursor = provided cursor value",
+        "last_polled_at = current timestamp (now())",
+        "last_error = NULL",
+        "last_error_at = NULL",
+        "consecutive_errors = 0"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "tenant_polling_state table",
+          "description": "INSERT...ON CONFLICT upsert with success state"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordPollingFailure",
+      "description": "Records polling failure. Upserts tenant_polling_state row: sets last_error (truncated to 1000 chars), last_error_at=now(), increments consecutive_errors. Does NOT update cursor or last_polled_at. Uses INSERT...ON CONFLICT.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for database context",
+          "validators": []
+        },
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor identifier",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Channel identifier",
+          "validators": []
+        },
+        {
+          "name": "error",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message to record (will be truncated to 1000 characters)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database write fails (constraint violation, connection error, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "tenant_context_error",
+          "condition": "withTenant fails to resolve tenant database context",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid for withTenant context",
+        "error string will be truncated to first 1000 characters via error.slice(0, 1000)"
+      ],
+      "postconditions": [
+        "Row exists in tenant_polling_state for (tenantId, vendor, channel)",
+        "last_error = error.slice(0, 1000)",
+        "last_error_at = current timestamp (now())",
+        "consecutive_errors incremented by 1 (or set to 1 if new row)",
+        "cursor and last_polled_at remain unchanged if row existed"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "tenant_polling_state table",
+          "description": "INSERT...ON CONFLICT upsert with error state and counter increment"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "All database operations execute within tenant-scoped context via withTenant",
+    "Primary key constraint on (tenant_id, vendor, channel) enforces uniqueness",
+    "Error messages are truncated to maximum 1000 characters on write",
+    "consecutive_errors is reset to 0 on success, incremented on failure",
+    "Success operations clear all error fields (last_error, last_error_at, consecutive_errors)",
+    "Failure operations do NOT modify cursor or last_polled_at fields"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenant_polling_state"
+    ],
+    "writes": [
+      "tenant_polling_state"
+    ],
+    "rationale": "Persistence layer for inbound polling state; reads current state via getPollingState, writes via recordPollingSuccess/recordPollingFailure",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "tenant-scoped",
+        "fields": [
+          "tenant_id",
+          "vendor",
+          "channel",
+          "cursor",
+          "last_polled_at",
+          "last_error",
+          "last_error_at",
+          "consecutive_errors"
+        ],
+        "rationale": "Queries tenant_polling_state table filtered by vendor and channel within tenant context"
+      },
+      {
+        "type": "database_write",
+        "classification": "tenant-scoped",
+        "fields": [
+          "tenant_id",
+          "vendor",
+          "channel",
+          "cursor",
+          "last_polled_at",
+          "last_error",
+          "last_error_at",
+          "consecutive_errors"
+        ],
+        "rationale": "Upserts tenant_polling_state rows via INSERT...ON CONFLICT for success/failure recording"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "polling_state"
+    ],
+    "rationale": "Owns the polling state persistence contract for the inbound polling pipeline. Authoritative source for cursor positions and error tracking per (tenant, vendor, channel)."
+  }
+}

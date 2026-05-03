@@ -1,0 +1,221 @@
+{
+  "component_id": "src_observability_local-time",
+  "name": "Local Time Utilities",
+  "description": "IANA timezone helpers for converting timestamps to local clock components (date, hour, minute) in a tenant's timezone. Built on Intl.DateTimeFormat to handle DST transitions via the platform's timezone database.",
+  "version": 1,
+  "types": [
+    {
+      "name": "LocalClock",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "localDate",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "YYYY-MM-DD formatted date in the given timezone",
+          "validators": []
+        },
+        {
+          "name": "hour",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Hour component (0-23)",
+          "validators": [
+            {
+              "kind": "range",
+              "expression": "0 <= value <= 23",
+              "error_message": ""
+            }
+          ]
+        },
+        {
+          "name": "minute",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Minute component (0-59)",
+          "validators": [
+            {
+              "kind": "range",
+              "expression": "0 <= value <= 59",
+              "error_message": ""
+            }
+          ]
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Local clock components for a specific timezone",
+      "owner_component": ""
+    },
+    {
+      "name": "Date",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "JavaScript Date object",
+      "owner_component": ""
+    },
+    {
+      "name": "Intl.DateTimeFormatPartTypes",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "year",
+        "month",
+        "day",
+        "hour",
+        "minute",
+        "second",
+        "timeZoneName"
+      ],
+      "inner_types": [],
+      "description": "Valid part types from Intl.DateTimeFormat",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "localClockIn",
+      "description": "Converts a Date to local clock components (date, hour, minute) in the specified IANA timezone. Uses Intl.DateTimeFormat to handle DST transitions. Pass a stable date for deterministic behavior in tests.",
+      "inputs": [
+        {
+          "name": "date",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "The timestamp to convert",
+          "validators": []
+        },
+        {
+          "name": "timeZone",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "IANA timezone identifier (e.g., 'America/New_York')",
+          "validators": []
+        }
+      ],
+      "output_type": "LocalClock",
+      "error_cases": [
+        {
+          "name": "InvalidTimeZone",
+          "condition": "timeZone is not a valid IANA timezone identifier",
+          "error_type": "RangeError",
+          "error_data": {
+            "source": "Intl.DateTimeFormat constructor"
+          }
+        },
+        {
+          "name": "InvalidDate",
+          "condition": "date is an invalid Date object (e.g., new Date('invalid'))",
+          "error_type": "TypeError or invalid output",
+          "error_data": {
+            "source": "formatToParts may produce unexpected results"
+          }
+        }
+      ],
+      "preconditions": [
+        "date must be a valid Date object",
+        "timeZone must be a valid IANA timezone identifier recognized by Intl.DateTimeFormat"
+      ],
+      "postconditions": [
+        "Returns LocalClock with localDate in YYYY-MM-DD format",
+        "hour is normalized to 0-23 range (hour 24 becomes 0)",
+        "minute defaults to 0 if parsing fails",
+        "hour defaults to 0 if parsing fails"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 10,
+        "max_memory_mb": 1,
+        "complexity": "O(1)"
+      }
+    },
+    {
+      "name": "get",
+      "description": "Internal helper function that extracts a specific part type from Intl.DateTimeFormat parts array. Returns empty string if the part type is not found.",
+      "inputs": [
+        {
+          "name": "type",
+          "type_ref": "Intl.DateTimeFormatPartTypes",
+          "required": true,
+          "default": "",
+          "description": "The part type to extract (e.g., 'year', 'month', 'day', 'hour', 'minute')",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "type must be a valid DateTimeFormatPartTypes value",
+        "Must be called within localClockIn scope where 'parts' array is defined"
+      ],
+      "postconditions": [
+        "Returns the value of the matching part if found",
+        "Returns empty string if no matching part is found"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 1,
+        "max_memory_mb": 1,
+        "complexity": "O(n) where n is the number of parts (typically ~5-7)"
+      }
+    }
+  ],
+  "dependencies": [
+    "Intl.DateTimeFormat"
+  ],
+  "dependency_contracts": {
+    "Intl.DateTimeFormat": [
+      "formatToParts(date: Date): Array<{type: string, value: string}>"
+    ]
+  },
+  "invariants": [
+    "Uses 'en-CA' locale for consistent YYYY-MM-DD date formatting",
+    "Always uses 24-hour time format (hour12: false)",
+    "Hour 24 is always normalized to 0 for midnight handling",
+    "Non-finite parsed numbers default to 0",
+    "LocalClock.hour is always in range [0, 23]",
+    "LocalClock.minute is always in range [0, 59]"
+  ],
+  "requires": [],
+  "processing_register": "Transforms Date objects into timezone-aware local clock components using browser/platform timezone database",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Pure computation module with no data tier access",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "timezone_conversion",
+      "local_time_formatting"
+    ],
+    "rationale": "Owns the conversion of UTC/arbitrary timestamps to local clock components for tenant-specific timezone handling"
+  }
+}

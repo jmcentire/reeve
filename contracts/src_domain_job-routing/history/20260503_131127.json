@@ -1,0 +1,602 @@
+{
+  "component_id": "src_domain_job-routing",
+  "name": "Job-Operator Routing Kernel",
+  "description": "Pure skill-job routing kernel that matches operators to jobs based on certifications, categories, geographic proximity, time windows, and capacity. Returns eligibility, 0..1 fit scores, and human-readable reasons for each operator. NULL skill_profile semantics: operators with no profile accept any job (v0 single-operator default).",
+  "version": 1,
+  "types": [
+    {
+      "name": "JobMatchInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "requiredCertifications",
+          "type_ref": "list<string>",
+          "required": false,
+          "default": "",
+          "description": "Skills the job demands. Empty/undefined means no skill constraints.",
+          "validators": []
+        },
+        {
+          "name": "requiredCategories",
+          "type_ref": "list<string>",
+          "required": false,
+          "default": "",
+          "description": "Job categories required. Empty/undefined means no category constraints.",
+          "validators": []
+        },
+        {
+          "name": "locationLat",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Job site latitude. When omitted, distance scoring is skipped.",
+          "validators": []
+        },
+        {
+          "name": "locationLng",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Job site longitude. When omitted, distance scoring is skipped.",
+          "validators": []
+        },
+        {
+          "name": "timeWindowStart",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "Job window start time. When omitted, time-window scoring is skipped.",
+          "validators": []
+        },
+        {
+          "name": "timeWindowEnd",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "Job window end time. When omitted, time-window scoring is skipped.",
+          "validators": []
+        },
+        {
+          "name": "durationHours",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Expected job duration in hours for capacity fit scoring.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Job requirements for matching. Empty/undefined fields mean no constraints in that dimension.",
+      "owner_component": ""
+    },
+    {
+      "name": "OperatorMatchInput",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Unique operator identifier",
+          "validators": []
+        },
+        {
+          "name": "homeLat",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Operator home base latitude for distance-from-site. Tenant address or operator-specific home.",
+          "validators": []
+        },
+        {
+          "name": "homeLng",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Operator home base longitude for distance-from-site.",
+          "validators": []
+        },
+        {
+          "name": "skillProfile",
+          "type_ref": "OperatorSkillProfile | null",
+          "required": true,
+          "default": "",
+          "description": "Operator skill profile. NULL means operator accepts any job, any time, any place (v0 default).",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Operator profile for matching against jobs.",
+      "owner_component": ""
+    },
+    {
+      "name": "MatchResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Operator being evaluated",
+          "validators": []
+        },
+        {
+          "name": "eligible",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether operator passes all hard filters",
+          "validators": []
+        },
+        {
+          "name": "score",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Fit score 0..1 based on soft factors (proximity, time overlap, capacity)",
+          "validators": []
+        },
+        {
+          "name": "reasons",
+          "type_ref": "list<string>",
+          "required": true,
+          "default": "",
+          "description": "Human-readable explanations for eligibility and score components",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of matching one operator to a job.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rankCandidates",
+      "description": "Ranks a set of operators against a job. Eligible candidates come first, sorted by descending score. Ineligible candidates are included so the caller can explain 'why not'.",
+      "inputs": [
+        {
+          "name": "job",
+          "type_ref": "JobMatchInput",
+          "required": true,
+          "default": "",
+          "description": "Job requirements to match against",
+          "validators": []
+        },
+        {
+          "name": "operators",
+          "type_ref": "list<OperatorMatchInput>",
+          "required": true,
+          "default": "",
+          "description": "Set of operators to rank",
+          "validators": []
+        }
+      ],
+      "output_type": "list<MatchResult>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Eligible operators appear before ineligible operators in result",
+        "Eligible operators sorted by descending score",
+        "Result length equals input operators length",
+        "Every input operator has exactly one MatchResult in output"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "evaluateOperator",
+      "description": "Evaluates a single operator against a job using hard filters (certifications, categories, distance) and soft scoring (proximity, time overlap, capacity, category richness). NULL skill profile operators are eligible with score 0.5.",
+      "inputs": [
+        {
+          "name": "job",
+          "type_ref": "JobMatchInput",
+          "required": true,
+          "default": "",
+          "description": "Job requirements",
+          "validators": []
+        },
+        {
+          "name": "op",
+          "type_ref": "OperatorMatchInput",
+          "required": true,
+          "default": "",
+          "description": "Operator to evaluate",
+          "validators": []
+        }
+      ],
+      "output_type": "MatchResult",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If op.skillProfile is null: eligible=true, score=0.5",
+        "If missing required certifications: eligible=false, score=0",
+        "If no category overlap (when required): eligible=false, score=0",
+        "If distance exceeds service radius: eligible=false, score=0",
+        "If eligible and no soft signals: score=0.5",
+        "Score is always in range [0, 1]",
+        "reasons array always has at least one element"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "missingFromSet",
+      "description": "Returns elements from 'required' that are not present in 'held'. Used to check missing certifications.",
+      "inputs": [
+        {
+          "name": "required",
+          "type_ref": "list<string> | undefined",
+          "required": true,
+          "default": "",
+          "description": "Required elements",
+          "validators": []
+        },
+        {
+          "name": "held",
+          "type_ref": "list<string> | undefined",
+          "required": true,
+          "default": "",
+          "description": "Elements actually held",
+          "validators": []
+        }
+      ],
+      "output_type": "list<string>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If required is undefined or empty: returns empty array",
+        "Result contains only elements from required that are not in held",
+        "Result preserves order from required array"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "hasOverlap",
+      "description": "Returns true if arrays a and b have at least one common element.",
+      "inputs": [
+        {
+          "name": "a",
+          "type_ref": "list<string>",
+          "required": true,
+          "default": "",
+          "description": "First array",
+          "validators": []
+        },
+        {
+          "name": "b",
+          "type_ref": "list<string>",
+          "required": true,
+          "default": "",
+          "description": "Second array",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true iff exists x such that x in a and x in b"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "countOverlap",
+      "description": "Counts how many elements from array b are present in array a.",
+      "inputs": [
+        {
+          "name": "a",
+          "type_ref": "list<string>",
+          "required": true,
+          "default": "",
+          "description": "Reference array",
+          "validators": []
+        },
+        {
+          "name": "b",
+          "type_ref": "list<string>",
+          "required": true,
+          "default": "",
+          "description": "Array to check against reference",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Result >= 0",
+        "Result <= b.length",
+        "Result is count of elements in b that also appear in a"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "bestPreferredWindowOverlap",
+      "description": "Calculates the fraction (0..1) of the job's time window that overlaps the operator's best-matching preferred daily window. Compares only HH:MM portions (preferred windows are recurring daily, job window is concrete).",
+      "inputs": [
+        {
+          "name": "jobStart",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Job window start",
+          "validators": []
+        },
+        {
+          "name": "jobEnd",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Job window end",
+          "validators": []
+        },
+        {
+          "name": "preferred",
+          "type_ref": "list<{start: string, end: string}>",
+          "required": true,
+          "default": "",
+          "description": "Operator's preferred daily time windows (HH:MM format)",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Result >= 0",
+        "Result <= 1",
+        "Returns 0 if no preferred windows or no overlap",
+        "Returns best (maximum) overlap fraction across all preferred windows"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "parseHourMin",
+      "description": "Parses HH:MM time string into minutes since midnight. Returns null if format is invalid.",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Time string in HH:MM format",
+          "validators": []
+        }
+      ],
+      "output_type": "number | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if string does not match pattern /^(\\d{1,2}):(\\d{2})$/",
+        "Returns null if parsed hours or minutes are not finite numbers",
+        "Returns hours * 60 + minutes if valid"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "clamp01",
+      "description": "Clamps a number to the range [0, 1].",
+      "inputs": [
+        {
+          "name": "x",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Value to clamp",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Result >= 0",
+        "Result <= 1",
+        "If x < 0: returns 0",
+        "If x > 1: returns 1",
+        "If 0 <= x <= 1: returns x"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "average",
+      "description": "Computes arithmetic mean of an array of numbers. Returns 0 for empty array.",
+      "inputs": [
+        {
+          "name": "xs",
+          "type_ref": "list<number>",
+          "required": true,
+          "default": "",
+          "description": "Numbers to average",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If xs.length == 0: returns 0",
+        "Otherwise returns sum(xs) / xs.length"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "compareResults",
+      "description": "Comparator function for sorting MatchResults. Eligible candidates come first, then by descending score.",
+      "inputs": [
+        {
+          "name": "a",
+          "type_ref": "MatchResult",
+          "required": true,
+          "default": "",
+          "description": "First result",
+          "validators": []
+        },
+        {
+          "name": "b",
+          "type_ref": "MatchResult",
+          "required": true,
+          "default": "",
+          "description": "Second result",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If a.eligible and not b.eligible: returns negative (a comes first)",
+        "If b.eligible and not a.eligible: returns positive (b comes first)",
+        "If both have same eligibility: returns b.score - a.score (descending score)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./geo.js",
+    "./types.js"
+  ],
+  "dependency_contracts": {
+    "./geo.js": [
+      "haversineMiles"
+    ],
+    "./types.js": [
+      "OperatorId",
+      "OperatorSkillProfile"
+    ]
+  },
+  "invariants": [
+    "NULL skill profile operators always receive eligible=true, score=0.5",
+    "All scores are in range [0, 1]",
+    "Ineligible operators always have score=0",
+    "Soft score components are averaged when multiple are present",
+    "Missing soft signals do not penalize score (default to 0.5 when no components)",
+    "Hard filters (certifications, categories, distance) are evaluated before soft scoring",
+    "Distance calculation uses haversineMiles from geo module",
+    "Time window overlap uses UTC hours and minutes only (daily recurring comparison)",
+    "Proximity scoring: 0 miles → 1.0, at service radius → 0.0",
+    "Capacity fit scoring: job fits in daily capacity → 1.0, exceeds capacity → 0.0"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Pure computation module with no I/O",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "job-operator-matching",
+      "skill-based-routing"
+    ],
+    "rationale": "Owns the pure business logic for matching operators to jobs based on skills, location, and availability constraints"
+  }
+}

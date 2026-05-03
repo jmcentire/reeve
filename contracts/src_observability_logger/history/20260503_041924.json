@@ -1,0 +1,142 @@
+{
+  "component_id": "src_observability_logger",
+  "name": "Observability Logger",
+  "description": "Structured logging module using Pino with PII redaction, environment-aware configuration, and correlation ID support. Provides a base logger instance and a factory function to create child loggers with correlation metadata for request tracing.",
+  "version": 1,
+  "types": [
+    {
+      "name": "Logger",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Pino logger instance type alias. Provides structured logging methods (info, error, warn, debug, trace, fatal) with automatic redaction and formatting.",
+      "owner_component": "pino"
+    }
+  ],
+  "functions": [
+    {
+      "name": "withCorrelation",
+      "description": "Creates a child logger instance bound to a specific correlation ID and optional tenant ID. The child logger inherits all base logger configuration and automatically includes correlation metadata in all log entries.",
+      "inputs": [
+        {
+          "name": "correlationId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for request/operation tracing across service boundaries",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Optional tenant identifier for multi-tenant isolation context",
+          "validators": []
+        }
+      ],
+      "output_type": "Logger",
+      "error_cases": [],
+      "preconditions": [
+        "correlationId must be a valid string (non-null)",
+        "baseLogger must be initialized (module-level initialization)"
+      ],
+      "postconditions": [
+        "Returns a child logger instance with correlation_id field set",
+        "If tenantId provided, returned logger includes tenant_id field",
+        "Child logger inherits all redaction rules from baseLogger",
+        "Child logger maintains reference to baseLogger configuration"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Creates new logger instance in memory"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "memory",
+          "description": "Allocates a new Pino child logger instance"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 1,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    }
+  ],
+  "dependencies": [
+    "pino",
+    "src.config.env",
+    "src.observability.pii_fields"
+  ],
+  "dependency_contracts": {
+    "src.config.env": [
+      "loadEnv"
+    ],
+    "src.observability.pii_fields": [
+      "PINO_REDACT_PATHS"
+    ],
+    "pino": [
+      "default",
+      "Logger",
+      "stdTimeFunctions"
+    ]
+  },
+  "invariants": [
+    "baseLogger is initialized once at module load time with environment configuration",
+    "All loggers (base and child) redact paths from PINO_REDACT_PATHS array",
+    "All loggers include service='reeve' and env=NODE_ENV in base context",
+    "PII redaction uses '[REDACTED]' as censor string",
+    "Development mode enables pino-pretty transport with colorized output",
+    "Production mode uses standard JSON logging without pretty printing",
+    "ISO timestamp format is used for all log entries"
+  ],
+  "requires": [
+    "env.LOG_LEVEL must be a valid Pino log level (trace|debug|info|warn|error|fatal)",
+    "env.NODE_ENV must be set (used for base context and transport selection)",
+    "PINO_REDACT_PATHS must be an array of valid JSONPath strings",
+    "pino module must be available at runtime"
+  ],
+  "processing_register": "This module initializes a singleton logger at module load time. The baseLogger is configured once based on environment variables and becomes immutable. Child loggers created via withCorrelation() share the base configuration but add request-scoped context fields.",
+  "data_access": {
+    "reads": [
+      "environment_variables"
+    ],
+    "writes": [
+      "stdout",
+      "stderr"
+    ],
+    "rationale": "Reads LOG_LEVEL and NODE_ENV from environment via loadEnv(). Writes structured logs to stdout/stderr via Pino",
+    "side_effects": [
+      {
+        "type": "environment_read",
+        "classification": "configuration",
+        "fields": [
+          "LOG_LEVEL",
+          "NODE_ENV"
+        ],
+        "rationale": "Required for runtime log level and formatting decisions"
+      },
+      {
+        "type": "stream_write",
+        "classification": "observability",
+        "fields": [
+          "stdout",
+          "stderr"
+        ],
+        "rationale": "Standard logging output streams for application telemetry"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "logging",
+      "observability"
+    ],
+    "rationale": "Owns the standardized logging interface for the entire Reeve service, including PII redaction policies and correlation ID propagation patterns"
+  }
+}

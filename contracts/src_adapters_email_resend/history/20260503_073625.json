@@ -1,0 +1,241 @@
+{
+  "component_id": "src_adapters_email_resend",
+  "name": "Resend Email Adapter",
+  "description": "Email adapter that sends messages via the Resend HTTP API. Used in staging and production environments. Supports configurable default 'from' address with per-message override capability.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ResendEmailSenderConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "apiKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Resend API key for authentication",
+          "validators": []
+        },
+        {
+          "name": "defaultFrom",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Default sender email address, e.g. 'Reeve <hello@reeve.tools>'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for the Resend email sender, containing API credentials and default sender address",
+      "owner_component": ""
+    },
+    {
+      "name": "ResendEmailSender",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "client",
+          "type_ref": "Resend",
+          "required": true,
+          "default": "",
+          "description": "Resend API client instance",
+          "validators": []
+        },
+        {
+          "name": "defaultFrom",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Default from address configured at construction",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Email sender implementation using Resend API. Implements EmailSender interface.",
+      "owner_component": ""
+    },
+    {
+      "name": "EmailMessage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "from",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Optional sender override; falls back to defaultFrom if not provided",
+          "validators": []
+        },
+        {
+          "name": "to",
+          "type_ref": "string | string[]",
+          "required": true,
+          "default": "",
+          "description": "Recipient email address(es)",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email subject line",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plain text email body",
+          "validators": []
+        },
+        {
+          "name": "html",
+          "type_ref": "string | undefined",
+          "required": false,
+          "default": "",
+          "description": "Optional HTML email body",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Email message structure (imported from interface)",
+      "owner_component": "./interface.js"
+    }
+  ],
+  "functions": [
+    {
+      "name": "ResendEmailSender.constructor",
+      "description": "Initializes the Resend email sender with API credentials and default sender address. Creates a Resend client instance.",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "ResendEmailSenderConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration containing apiKey and defaultFrom address",
+          "validators": []
+        }
+      ],
+      "output_type": "ResendEmailSender",
+      "error_cases": [],
+      "preconditions": [
+        "config.apiKey must be a valid string",
+        "config.defaultFrom must be a valid email address string"
+      ],
+      "postconditions": [
+        "this.client is initialized with the provided API key",
+        "this.defaultFrom is set to config.defaultFrom"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Instantiates a Resend client"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this.client",
+          "description": "Creates new Resend API client instance"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "this.defaultFrom",
+          "description": "Stores default from address"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "ResendEmailSender.send",
+      "description": "Sends an email message via the Resend API. Uses msg.from if provided, otherwise falls back to defaultFrom. Includes HTML body only if provided in the message.",
+      "inputs": [
+        {
+          "name": "msg",
+          "type_ref": "EmailMessage",
+          "required": true,
+          "default": "",
+          "description": "Email message to send with recipient, subject, and body content",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "resend_api_error",
+          "condition": "Resend API returns an error response",
+          "error_type": "Error",
+          "error_data": {
+            "message": "resend send failed: ${error.message ?? 'unknown error'}"
+          }
+        }
+      ],
+      "preconditions": [
+        "msg.to must be a valid email address or array of addresses",
+        "msg.subject must be a non-empty string",
+        "msg.text must be provided",
+        "this.client must be initialized with valid API credentials"
+      ],
+      "postconditions": [
+        "Email is queued/sent via Resend API on success",
+        "No return value on success (void promise resolves)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP API call to Resend service",
+        "Sends email to external recipients"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "Resend API (this.client.emails.send)",
+          "description": "HTTP POST to Resend API to send email"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "resend",
+    "./interface.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "defaultFrom is immutable after construction",
+    "client is immutable after construction",
+    "All send operations use either msg.from or defaultFrom (never null/undefined)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Email sending adapter with no direct data tier access; communicates via external HTTP API",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "from",
+          "to",
+          "subject",
+          "text",
+          "html"
+        ],
+        "rationale": "Sends email data to Resend API over HTTPS"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

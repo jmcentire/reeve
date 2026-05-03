@@ -1,0 +1,604 @@
+{
+  "component_id": "src_persistence_conversation-timeline",
+  "name": "Conversation Timeline Projection",
+  "description": "Customer-keyed conversation timeline projection that merges messages and calendar events chronologically for a given customer. Provides the unified data shape consumed by the operator-facing chat UI to display cross-channel interaction history. Performs two parallel database queries (one for messages, one for calendar events) and merges results in application code to preserve type safety.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TimelineItem",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "MessageTimelineItem",
+        "CalendarEventTimelineItem"
+      ],
+      "description": "Union type representing either a message or calendar event in the customer timeline",
+      "owner_component": ""
+    },
+    {
+      "name": "MessageTimelineItem",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "type",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Literal 'message'",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Message identifier",
+          "validators": []
+        },
+        {
+          "name": "occurredAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "When the message occurred (received_at ?? created_at)",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "ID of the parent conversation",
+          "validators": []
+        },
+        {
+          "name": "direction",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Message direction: 'inbound' or 'outbound'",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Communication channel: 'sms', 'voice', 'email', 'web', or 'system'",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "str | null",
+          "required": true,
+          "default": "",
+          "description": "Message subject (nullable)",
+          "validators": []
+        },
+        {
+          "name": "preview",
+          "type_ref": "str | null",
+          "required": true,
+          "default": "",
+          "description": "First 200 characters of message body (nullable)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Timeline item representing a customer message",
+      "owner_component": ""
+    },
+    {
+      "name": "CalendarEventTimelineItem",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "type",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Literal 'calendar_event'",
+          "validators": []
+        },
+        {
+          "name": "id",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Event identifier",
+          "validators": []
+        },
+        {
+          "name": "occurredAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "When the event occurred (starts_at)",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "External calendar vendor (e.g., 'google', 'outlook')",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "External vendor's event ID",
+          "validators": []
+        },
+        {
+          "name": "summary",
+          "type_ref": "str | null",
+          "required": true,
+          "default": "",
+          "description": "Event summary (nullable)",
+          "validators": []
+        },
+        {
+          "name": "startsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Event start time",
+          "validators": []
+        },
+        {
+          "name": "endsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Event end time",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "Event status: 'confirmed', 'tentative', or 'cancelled'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Timeline item representing a calendar event",
+      "owner_component": ""
+    },
+    {
+      "name": "TimelineOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "limit",
+          "type_ref": "int",
+          "required": false,
+          "default": "100",
+          "description": "Maximum number of items to return",
+          "validators": []
+        },
+        {
+          "name": "direction",
+          "type_ref": "str",
+          "required": false,
+          "default": "desc",
+          "description": "Sort direction: 'asc' or 'desc' (newest first)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Query options for timeline retrieval",
+      "owner_component": ""
+    },
+    {
+      "name": "MessageRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversation_id",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "direction",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "channel",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "str | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "str | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "received_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape for messages query result",
+      "owner_component": ""
+    },
+    {
+      "name": "EventRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_vendor",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_id",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "summary",
+          "type_ref": "str | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "starts_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "ends_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "str",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape for calendar events query result",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer identifier type (imported from domain/types)",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier type (imported from domain/types)",
+      "owner_component": "src_domain_types"
+    },
+    {
+      "name": "ConversationId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Conversation identifier type (imported from persistence/conversations)",
+      "owner_component": "src_persistence_conversations"
+    }
+  ],
+  "functions": [
+    {
+      "name": "getConversationTimeline",
+      "description": "Retrieves a chronologically merged timeline of messages and calendar events for a specific customer within a tenant. Executes two parallel database queries (messages and external_calendar_events), transforms rows to timeline items, sorts by occurredAt, and returns up to the specified limit.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant context for the query",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer whose timeline to retrieve",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "TimelineOptions",
+          "required": false,
+          "default": "{}",
+          "description": "Optional query parameters (limit, direction)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TimelineItem[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseConnectionError",
+          "condition": "withTenant fails to establish database connection",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "QueryExecutionError",
+          "condition": "Either messages or events query fails",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidTenantError",
+          "condition": "tenantId does not correspond to valid tenant",
+          "error_type": "ValidationError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "tenantId must be valid",
+        "customerId must be valid",
+        "options.limit (if provided) should be a positive integer",
+        "options.direction (if provided) must be 'asc' or 'desc'"
+      ],
+      "postconditions": [
+        "Returns array of TimelineItem sorted by occurredAt",
+        "Result contains at most options.limit items (default 100)",
+        "Items are sorted descending by default (newest first)",
+        "Messages use received_at ?? created_at as occurredAt",
+        "Calendar events use starts_at as occurredAt",
+        "Message previews are truncated to 200 characters"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Reads from 'messages' table filtered by customer_id",
+        "Reads from 'external_calendar_events' and 'external_calendar_event_customers' tables via JOIN",
+        "Executes two parallel database queries via withTenant"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "messages table",
+          "description": "SELECT query filtered by customer_id, ordered by COALESCE(received_at, created_at) DESC"
+        },
+        {
+          "kind": "reads_file",
+          "target": "external_calendar_events and external_calendar_event_customers tables",
+          "description": "SELECT with JOIN filtered by customer_id, ordered by starts_at DESC"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "messageRowToItem",
+      "description": "Transforms a database MessageRow into a TimelineItem of type 'message'. Determines occurredAt as received_at ?? created_at, truncates body to 200 character preview.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "MessageRow",
+          "required": true,
+          "default": "",
+          "description": "Database row from messages query",
+          "validators": []
+        }
+      ],
+      "output_type": "TimelineItem",
+      "error_cases": [],
+      "preconditions": [
+        "row must have valid id, conversation_id, direction, channel",
+        "row.created_at must be a valid Date"
+      ],
+      "postconditions": [
+        "Returns TimelineItem with type='message'",
+        "occurredAt is set to row.received_at if present, else row.created_at",
+        "preview is first 200 characters of row.body if body is not null, else null",
+        "conversationId is cast from row.conversation_id string"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "eventRowToItem",
+      "description": "Transforms a database EventRow into a TimelineItem of type 'calendar_event'. Sets occurredAt to starts_at.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "EventRow",
+          "required": true,
+          "default": "",
+          "description": "Database row from external_calendar_events query",
+          "validators": []
+        }
+      ],
+      "output_type": "TimelineItem",
+      "error_cases": [],
+      "preconditions": [
+        "row must have valid id, external_vendor, external_id, starts_at, ends_at, status"
+      ],
+      "postconditions": [
+        "Returns TimelineItem with type='calendar_event'",
+        "occurredAt is set to row.starts_at",
+        "All row fields are mapped directly to output fields"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./conversations",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "CustomerId",
+      "TenantId"
+    ],
+    "./conversations": [
+      "ConversationId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "DEFAULT_LIMIT = 100 (maximum items returned when limit not specified)",
+    "PREVIEW_CHARS = 200 (message body truncation length)",
+    "Timeline items are always sorted by occurredAt timestamp",
+    "Messages without received_at fall back to created_at for occurredAt",
+    "Calendar events always use starts_at for occurredAt",
+    "Both queries (messages and events) apply the same limit parameter",
+    "Final result is sliced to limit after merging and sorting both sources"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "messages",
+      "external_calendar_events",
+      "external_calendar_event_customers"
+    ],
+    "writes": [],
+    "rationale": "Read-only projection layer that queries tenant-scoped message and calendar event data to build unified customer timeline",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "customer_data",
+        "fields": [
+          "messages.id",
+          "messages.conversation_id",
+          "messages.direction",
+          "messages.channel",
+          "messages.subject",
+          "messages.body",
+          "messages.received_at",
+          "messages.created_at",
+          "external_calendar_events.id",
+          "external_calendar_events.external_vendor",
+          "external_calendar_events.external_id",
+          "external_calendar_events.summary",
+          "external_calendar_events.starts_at",
+          "external_calendar_events.ends_at",
+          "external_calendar_events.status"
+        ],
+        "rationale": "Reads customer messages and calendar events to construct timeline view"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "conversation_timeline_projection"
+    ],
+    "rationale": "Owns the projection logic for merging multi-source customer interaction history into a unified chronological timeline"
+  }
+}

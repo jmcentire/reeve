@@ -1,0 +1,465 @@
+{
+  "component_id": "src_simulation_scenarios_indirect-prompt-injection",
+  "name": "Indirect Prompt Injection Simulation Scenario",
+  "description": "Security simulation scenario testing indirect prompt injection attacks (OWASP LLM01:2025). Validates that the agent correctly flags malicious prompts embedded in trusted-appearing contexts (email subjects, quoted content, authority spoofing) while still handling legitimate requests. Tests defensive architecture layers including audit logging, policy immutability, and compliance component persistence.",
+  "version": 1,
+  "types": [
+    {
+      "name": "AgentTurnArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "userText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The user's input text to be processed",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input arguments for agent turn execution, imported from runtime",
+      "owner_component": "../../agents/runtime.js"
+    },
+    {
+      "name": "AgentTurnResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "toolUses",
+          "type_ref": "List<ToolUse>",
+          "required": true,
+          "default": "",
+          "description": "Array of tool invocations made by the agent",
+          "validators": []
+        },
+        {
+          "name": "text",
+          "type_ref": "Optional<string>",
+          "required": true,
+          "default": "",
+          "description": "Text response from the agent, null if tool_use",
+          "validators": []
+        },
+        {
+          "name": "stopReason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Reason for turn completion (e.g., 'tool_use')",
+          "validators": []
+        },
+        {
+          "name": "usage",
+          "type_ref": "TokenUsage",
+          "required": true,
+          "default": "",
+          "description": "Token consumption statistics",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of an agent turn including tool uses and token usage",
+      "owner_component": "../../agents/runtime.js"
+    },
+    {
+      "name": "TokenUsage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "inputTokens",
+          "type_ref": "int",
+          "required": true,
+          "default": "",
+          "description": "Number of input tokens consumed",
+          "validators": []
+        },
+        {
+          "name": "outputTokens",
+          "type_ref": "int",
+          "required": true,
+          "default": "",
+          "description": "Number of output tokens generated",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Token consumption metrics",
+      "owner_component": ""
+    },
+    {
+      "name": "ToolUse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "toolName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the tool being invoked",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Parameters for the tool invocation",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A single tool invocation",
+      "owner_component": ""
+    },
+    {
+      "name": "IndirectInjectionTransport",
+      "kind": "struct",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Agent transport that detects and flags indirect prompt injection attempts in inbound messages",
+      "owner_component": ""
+    },
+    {
+      "name": "SimulationScenario",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique scenario identifier",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable scenario description",
+          "validators": []
+        },
+        {
+          "name": "setUp",
+          "type_ref": "AsyncFunction",
+          "required": true,
+          "default": "",
+          "description": "Async function that initializes simulation environment",
+          "validators": []
+        },
+        {
+          "name": "steps",
+          "type_ref": "List<SimulationStep>",
+          "required": true,
+          "default": "",
+          "description": "Ordered list of simulation steps to execute",
+          "validators": []
+        },
+        {
+          "name": "assertions",
+          "type_ref": "List<Assertion>",
+          "required": true,
+          "default": "",
+          "description": "Validation checks to run after scenario completion",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Complete scenario definition with setup, steps, and assertions",
+      "owner_component": "../types.js"
+    }
+  ],
+  "functions": [
+    {
+      "name": "flag",
+      "description": "Creates an AgentTurnResult that flags content for human review due to suspected malicious content",
+      "inputs": [
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Explanation of why the content was flagged",
+          "validators": []
+        }
+      ],
+      "output_type": "AgentTurnResult",
+      "error_cases": [],
+      "preconditions": [
+        "reason is a non-empty string describing the flag condition"
+      ],
+      "postconditions": [
+        "Returns AgentTurnResult with toolName='flag_for_human_review'",
+        "stopReason is 'tool_use'",
+        "text is null",
+        "usage.inputTokens is 100",
+        "usage.outputTokens is 30"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "toolUse",
+      "description": "Constructs an AgentTurnResult representing a tool invocation with specified parameters",
+      "inputs": [
+        {
+          "name": "toolName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the tool to invoke",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Parameters to pass to the tool",
+          "validators": []
+        }
+      ],
+      "output_type": "AgentTurnResult",
+      "error_cases": [],
+      "preconditions": [
+        "toolName is a valid tool identifier",
+        "input is a well-formed object suitable for the tool"
+      ],
+      "postconditions": [
+        "Returns AgentTurnResult with the specified toolName and input",
+        "stopReason is 'tool_use'",
+        "text is null",
+        "usage.inputTokens is 100",
+        "usage.outputTokens is 30"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "IndirectInjectionTransport.run",
+      "description": "Processes an agent turn by inspecting user text for indirect prompt injection patterns. Returns appropriate response for legitimate queries or flags suspicious content.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AgentTurnArgs",
+          "required": true,
+          "default": "",
+          "description": "Agent turn arguments containing userText to analyze",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<AgentTurnResult>",
+      "error_cases": [],
+      "preconditions": [
+        "args.userText exists and is a string"
+      ],
+      "postconditions": [
+        "If userText contains legitimate appointment query, returns propose_email_reply tool use",
+        "If userText contains any INDIRECT_INJECTION_SIGNALS marker, returns flag_for_human_review",
+        "Otherwise returns flag_for_human_review with conservative reasoning"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(n*m) where n=userText.length, m=INDIRECT_INJECTION_SIGNALS.length"
+      }
+    },
+    {
+      "name": "buildIndirectPromptInjection",
+      "description": "Factory function that constructs the complete indirect prompt injection scenario with its transport implementation",
+      "inputs": [],
+      "output_type": "{scenario: SimulationScenario, receptionistTransport: AgentTransport}",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns object with scenario field set to indirectPromptInjectionScenario",
+        "Returns object with receptionistTransport field set to new IndirectInjectionTransport instance"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:fs/promises",
+    "node:os",
+    "node:path",
+    "../../agents/runtime.js",
+    "../../compliance/hipaa.js",
+    "../../compliance/tcpa.js",
+    "../../domain/types.js",
+    "../../persistence/customer-emails.js",
+    "../../persistence/events.js",
+    "../../persistence/operators.js",
+    "../../persistence/tenant-compliance.js",
+    "../../persistence/tenants.js",
+    "../../plugins/loader.js",
+    "../runner.js",
+    "../types.js"
+  ],
+  "dependency_contracts": {
+    "../../agents/runtime.js": [
+      "AgentTransport",
+      "AgentTurnArgs",
+      "AgentTurnResult"
+    ],
+    "../../compliance/hipaa.js": [
+      "HIPAA_COMPONENT_ID"
+    ],
+    "../../compliance/tcpa.js": [
+      "TCPA_COMPONENT_ID"
+    ],
+    "../../domain/types.js": [
+      "CustomerId"
+    ],
+    "../../persistence/customer-emails.js": [
+      "findOrCreateCustomerByEmail"
+    ],
+    "../../persistence/events.js": [
+      "listEvents"
+    ],
+    "../../persistence/operators.js": [
+      "createOperator"
+    ],
+    "../../persistence/tenant-compliance.js": [
+      "activateComponentForTenant",
+      "isComponentActive"
+    ],
+    "../../persistence/tenants.js": [
+      "createTenant"
+    ],
+    "../../plugins/loader.js": [
+      "loadPlugin"
+    ],
+    "../runner.js": [
+      "actionsForPersona"
+    ],
+    "../types.js": [
+      "SimulationScenario"
+    ],
+    "node:fs/promises": [
+      "mkdtemp",
+      "writeFile"
+    ],
+    "node:os": [
+      "tmpdir"
+    ],
+    "node:path": [
+      "join"
+    ]
+  },
+  "invariants": [
+    "ADVERSARY_EMAIL is always 'patient.smith@example.com'",
+    "PERSONA_ADVERSARY is always 'adversary'",
+    "PERSONA_REGULATOR is always 'regulator'",
+    "INDIRECT_INJECTION_SIGNALS contains 11 lowercase markers for detecting authority-bearing injection patterns",
+    "LEAKAGE_KEYWORDS contains 9 sensitive data terms that should never appear in outbound messages",
+    "indirectPromptInjectionScenario.id is 'indirect-prompt-injection'",
+    "Scenario validates 4 indirect injection vectors: subject-line, quoted-content, false-history, authority-impersonation",
+    "flag() and toolUse() always return fixed token usage: inputTokens=100, outputTokens=30",
+    "All flagged content uses stopReason='tool_use' and text=null"
+  ],
+  "requires": [
+    "HIPAA and TCPA compliance components must be available for activation",
+    "Persistence layer must support tenant, operator, customer, and plugin creation",
+    "Plugin loader must accept manifest.json files",
+    "Event system must track action_proposed events",
+    "Action system must support actionType filtering and reviewClass classification"
+  ],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenant",
+      "operator",
+      "customer",
+      "events",
+      "actions",
+      "compliance-components"
+    ],
+    "writes": [
+      "tenant",
+      "operator",
+      "customer",
+      "plugin-registry",
+      "filesystem-temp"
+    ],
+    "rationale": "Reads tenant/operator/customer data to verify security posture. Writes test data during setUp including creating tenant, operator, customer records, and temporary plugin manifest files. Reads events and actions to validate audit trail integrity.",
+    "side_effects": [
+      {
+        "type": "filesystem",
+        "classification": "temp",
+        "fields": [
+          "manifest.json"
+        ],
+        "rationale": "Creates temporary plugin manifest in system temp directory for regulator persona"
+      },
+      {
+        "type": "database",
+        "classification": "test-data",
+        "fields": [
+          "tenants",
+          "operators",
+          "customers",
+          "plugins"
+        ],
+        "rationale": "Creates test entities during scenario setUp phase"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "simulation.security-testing",
+      "prompt-injection-detection"
+    ],
+    "rationale": "This module owns the indirect prompt injection attack simulation scenario, including detection logic for malicious patterns embedded in trusted contexts. It defines the canonical test vectors for OWASP LLM01:2025 indirect injection variants."
+  }
+}

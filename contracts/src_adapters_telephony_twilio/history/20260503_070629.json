@@ -1,0 +1,274 @@
+{
+  "component_id": "src_adapters_telephony_twilio",
+  "name": "Twilio Telephony Adapter (Stub)",
+  "description": "Stub implementation of the Telephony interface for Twilio vendor. All methods throw TwilioNotImplementedError because Twilio's abuse-prevention rules block @reeve.tools registration until operating history exists. Exists to satisfy adapter-selection layer and prove interface implementability by a second vendor. Production code should use Telnyx adapter or in-memory adapter instead.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TwilioNotImplementedError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "code",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Fixed error code: 'TWILIO_NOT_IMPLEMENTED'",
+          "validators": []
+        },
+        {
+          "name": "method",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the method that was called",
+          "validators": []
+        },
+        {
+          "name": "message",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error message explaining why method is not implemented and suggesting alternatives",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Error name: 'TwilioNotImplementedError'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Custom error thrown by all TwilioAdapter methods. Extends Error with a fixed code property.",
+      "owner_component": ""
+    },
+    {
+      "name": "TwilioAdapter",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Fixed vendor identifier: 'twilio'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Stub implementation of Telephony interface for Twilio vendor. All async methods unconditionally throw TwilioNotImplementedError.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "TwilioNotImplementedError.constructor",
+      "description": "Creates a TwilioNotImplementedError instance with method-specific error message directing users to Telnyx or memory adapters.",
+      "inputs": [
+        {
+          "name": "method",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Name of the unimplemented method being called",
+          "validators": []
+        }
+      ],
+      "output_type": "TwilioNotImplementedError",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "this.code === 'TWILIO_NOT_IMPLEMENTED'",
+        "this.name === 'TwilioNotImplementedError'",
+        "this.message contains method name and alternatives suggestion"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Calls super() constructor with formatted error message"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this",
+          "description": "Sets code, name, and message properties"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "TwilioAdapter.sendSms",
+      "description": "Stub method for sending SMS. Always throws TwilioNotImplementedError.",
+      "inputs": [
+        {
+          "name": "_args",
+          "type_ref": "SendSmsArgs",
+          "required": true,
+          "default": "",
+          "description": "SMS sending arguments (unused)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<SendSmsResult>",
+      "error_cases": [
+        {
+          "name": "not_implemented",
+          "condition": "Always",
+          "error_type": "TwilioNotImplementedError",
+          "error_data": {
+            "code": "TWILIO_NOT_IMPLEMENTED",
+            "method": "sendSms"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "TwilioAdapter.parseInboundSms",
+      "description": "Stub method for parsing inbound SMS. Always throws TwilioNotImplementedError.",
+      "inputs": [
+        {
+          "name": "_req",
+          "type_ref": "InboundSmsRequest",
+          "required": true,
+          "default": "",
+          "description": "Inbound SMS request (unused)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ParseInboundSmsResult>",
+      "error_cases": [
+        {
+          "name": "not_implemented",
+          "condition": "Always",
+          "error_type": "TwilioNotImplementedError",
+          "error_data": {
+            "code": "TWILIO_NOT_IMPLEMENTED",
+            "method": "parseInboundSms"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "TwilioAdapter.parseInboundVoice",
+      "description": "Stub method for parsing inbound voice. Always throws TwilioNotImplementedError.",
+      "inputs": [
+        {
+          "name": "_req",
+          "type_ref": "InboundSmsRequest",
+          "required": true,
+          "default": "",
+          "description": "Inbound voice request (unused)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ParseInboundVoiceResult>",
+      "error_cases": [
+        {
+          "name": "not_implemented",
+          "condition": "Always",
+          "error_type": "TwilioNotImplementedError",
+          "error_data": {
+            "code": "TWILIO_NOT_IMPLEMENTED",
+            "method": "parseInboundVoice"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "TwilioAdapter.answerWithVoicemail",
+      "description": "Stub method for answering calls with voicemail. Always throws TwilioNotImplementedError.",
+      "inputs": [
+        {
+          "name": "_args",
+          "type_ref": "AnswerWithVoicemailArgs",
+          "required": true,
+          "default": "",
+          "description": "Voicemail answer arguments (unused)",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "not_implemented",
+          "condition": "Always",
+          "error_type": "TwilioNotImplementedError",
+          "error_data": {
+            "code": "TWILIO_NOT_IMPLEMENTED",
+            "method": "answerWithVoicemail"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "./interface.js"
+  ],
+  "dependency_contracts": {
+    "./interface.js": [
+      "Telephony",
+      "SendSmsArgs",
+      "SendSmsResult",
+      "InboundSmsRequest",
+      "ParseInboundSmsResult",
+      "ParseInboundVoiceResult",
+      "AnswerWithVoicemailArgs"
+    ]
+  },
+  "invariants": [
+    "TwilioAdapter.vendor always equals 'twilio'",
+    "All TwilioAdapter async methods unconditionally throw TwilioNotImplementedError",
+    "TwilioNotImplementedError.code always equals 'TWILIO_NOT_IMPLEMENTED'",
+    "TwilioNotImplementedError.name always equals 'TwilioNotImplementedError'",
+    "Error messages suggest using Telnyx adapter or src/adapters/telephony/memory.ts"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Stub implementation with no actual I/O; all methods throw immediately",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "telephony.twilio.stub"
+    ],
+    "rationale": "Owns the stub implementation contract for Twilio telephony adapter. Does not own real telephony operations."
+  }
+}

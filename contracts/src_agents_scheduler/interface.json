@@ -1,0 +1,1345 @@
+{
+  "component_id": "src_agents_scheduler",
+  "name": "Scheduler Agent",
+  "description": "AI agent role that proposes scheduling actions for service appointments. Given a scheduling request (customer, time window, resource), the agent uses read tools to gather context (existing bookings, drive times, inventory) and proposes one of: book, reschedule, cancel, supply-pickup-run, or flag-for-review. Hard constraints (no-overlap, RLS) are enforced by the database; soft signals (clustering nearby jobs, honoring breaks, planning supply pickups) live in the agent's judgment. Proposals are gated by the hypervisor and executed by action handlers after operator approval.",
+  "version": 1,
+  "types": [
+    {
+      "name": "SchedulingRequest",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "preferredResourceId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "windowStartsAt",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "windowEndsAt",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "serviceName",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerNote",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Free-text from customer or receptionist transcript, treated as data not instruction",
+          "validators": []
+        },
+        {
+          "name": "supplies",
+          "type_ref": "readonly string[]",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Input request the scheduler agent reasons over. Contains customer, desired window, resource preference, and optional supplies/notes.",
+      "owner_component": ""
+    },
+    {
+      "name": "ResourceContext",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "resourceId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "homeLat",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "homeLng",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "breaks",
+          "type_ref": "readonly string[]",
+          "required": false,
+          "default": "",
+          "description": "Operator-supplied break windows for the day, free-form",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Lightweight resource summary for agent prompt. Contains resource ID, name, home location, and break windows.",
+      "owner_component": ""
+    },
+    {
+      "name": "CustomerContext",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "displayName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "addressLat",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "addressLng",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "addressSummary",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "history",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Customer information surfaced to the agent for scheduling decisions.",
+      "owner_component": ""
+    },
+    {
+      "name": "RunSchedulerArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "transport",
+          "type_ref": "AgentTransport",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenantName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "request",
+          "type_ref": "SchedulingRequest",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer",
+          "type_ref": "CustomerContext",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "resources",
+          "type_ref": "readonly ResourceContext[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "anchorDate",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Today or the request's anchor date, used to bound default windows",
+          "validators": []
+        },
+        {
+          "name": "maxTurns",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Hard limit on conversation turns, default 5",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for runScheduler orchestration function. Contains transport, tenant context, request, customer/resource data, and configuration.",
+      "owner_component": ""
+    },
+    {
+      "name": "ToolDispatchResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "content",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "proposal",
+          "type_ref": "SchedulerProposal",
+          "required": false,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result from tool dispatch. Contains content string for agent and optional proposal if action tool.",
+      "owner_component": ""
+    },
+    {
+      "name": "SchedulerProposal",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "BookAppointmentProposal",
+        "RescheduleAppointmentProposal",
+        "CancelAppointmentProposal",
+        "ProposeSupplyPickupRunProposal",
+        "FlaggedProposal"
+      ],
+      "description": "Discriminated union of all possible scheduler proposals. Agent proposes exactly one action per run.",
+      "owner_component": ""
+    },
+    {
+      "name": "BookAppointmentProposal",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "'book_appointment'",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "resourceId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "startsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "endsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "supplies",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reasoning",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Proposal to create a new booking.",
+      "owner_component": ""
+    },
+    {
+      "name": "RescheduleAppointmentProposal",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "'reschedule_appointment'",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "bookingId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "newStartsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "newEndsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Proposal to move an existing booking to a new window.",
+      "owner_component": ""
+    },
+    {
+      "name": "CancelAppointmentProposal",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "'cancel_appointment'",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "bookingId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Proposal to mark an existing booking as cancelled.",
+      "owner_component": ""
+    },
+    {
+      "name": "ProposeSupplyPickupRunProposal",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "'propose_supply_pickup_run'",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "resourceId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "beforeBookingId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "pickupStartsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "pickupEndsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "supplier",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "items",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reasoning",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Proposal to block a window for worker to pick up supplies before an appointment.",
+      "owner_component": ""
+    },
+    {
+      "name": "FlaggedProposal",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "kind",
+          "type_ref": "string",
+          "required": true,
+          "default": "'flagged'",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Fallback proposal when agent cannot determine the right action.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "loadSchedulerPrompt",
+      "description": "Loads and caches the scheduler agent's system prompt from disk. Returns cached value on subsequent calls.",
+      "inputs": [],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "file_not_found",
+          "condition": "Prompt file does not exist",
+          "error_type": "FileNotFoundError",
+          "error_data": {}
+        },
+        {
+          "name": "read_error",
+          "condition": "File read fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "./prompts/scheduler.md must exist relative to this module"
+      ],
+      "postconditions": [
+        "Returns prompt text",
+        "Result is cached in cachedPrompt global"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads file from disk on first call"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "./prompts/scheduler.md",
+          "description": "Reads scheduler prompt template on first call"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "runScheduler",
+      "description": "Main orchestration function. Runs the scheduler agent through multiple conversation turns (up to maxTurns, default 5) until it proposes an action or exhausts turns. Each turn the agent can call read tools to gather context; action tool calls immediately return a proposal.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RunSchedulerArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<SchedulerProposal>",
+      "error_cases": [
+        {
+          "name": "transport_failure",
+          "condition": "LLM transport call fails",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "database_error",
+          "condition": "Tool handler database query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.transport is a valid AgentTransport",
+        "args.tenantId exists in database",
+        "args.customer contains valid customer data",
+        "args.resources is non-empty array"
+      ],
+      "postconditions": [
+        "Always returns a SchedulerProposal",
+        "If no proposal after maxTurns, returns flagged proposal with reason",
+        "If agent returns no tool calls, returns flagged proposal"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls LLM via transport.run (network)",
+        "Reads bookings from database via tool handlers",
+        "Reads inventory from database via tool handlers"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "args.transport.run",
+          "description": "Calls LLM API up to maxTurns times"
+        },
+        {
+          "kind": "reads_file",
+          "target": "./prompts/scheduler.md",
+          "description": "Loads prompt via loadSchedulerPrompt"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "conversation string",
+          "description": "Builds multi-turn conversation context"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "dispatchTool",
+      "description": "Routes tool calls from the agent to the appropriate handler. Read tools return context; action tools parse and return proposals.",
+      "inputs": [
+        {
+          "name": "toolName",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "RunSchedulerArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ToolDispatchResult>",
+      "error_cases": [
+        {
+          "name": "handler_error",
+          "condition": "Tool handler throws",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns ToolDispatchResult with content string",
+        "If toolName is an action tool and input is valid, includes proposal",
+        "Unknown toolName returns content 'unknown tool: {name}'"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "May read from database if read tool",
+        "May import modules dynamically"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "none",
+          "description": "Pure dispatch based on toolName"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "handleGetDaySchedule",
+      "description": "Read tool handler. Returns all scheduled bookings for a resource on a calendar date (UTC day boundary).",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Must contain resourceId (string) and date (YYYY-MM-DD string)",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "RunSchedulerArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "missing_inputs",
+          "condition": "resourceId or date missing",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "invalid_date",
+          "condition": "date string is not parseable",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "database_error",
+          "condition": "listScheduledBookingsForResource fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "input.resourceId is non-empty string",
+        "input.date is parseable YYYY-MM-DD"
+      ],
+      "postconditions": [
+        "Returns formatted booking list or 'no scheduled bookings on that day'",
+        "Returns error message if inputs missing or date unparseable"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Queries bookings table via listScheduledBookingsForResource"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "Reads bookings for resource in 24h window"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "handleComputeDriveTime",
+      "description": "Read tool handler. Computes approximate drive time in minutes between two lat/lng coordinates using haversine distance and 25mph average.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Must contain fromLat, fromLng, toLat, toLng (numbers)",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [
+        {
+          "name": "missing_coordinates",
+          "condition": "Any coordinate is null or non-numeric",
+          "error_type": "ValidationError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "All four coordinates are finite numbers"
+      ],
+      "postconditions": [
+        "Returns '{minutes} minutes (haversine, 25mph avg)' if valid",
+        "Returns error message if any coordinate missing or non-numeric"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Calls estimateDriveMinutes from geo module"
+      ],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "handleGetAppointmentSupplies",
+      "description": "Read tool handler. Returns supply list attached to an existing booking.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Must contain bookingId (string)",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "RunSchedulerArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "missing_booking_id",
+          "condition": "bookingId missing",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "booking_not_found",
+          "condition": "No booking with given ID",
+          "error_type": "NotFoundError",
+          "error_data": {}
+        },
+        {
+          "name": "database_error",
+          "condition": "getBookingById fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "input.bookingId is non-empty string"
+      ],
+      "postconditions": [
+        "Returns formatted supply list or 'no supplies recorded for this booking'",
+        "Returns error message if bookingId missing or booking not found"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Dynamically imports getBookingById",
+        "Queries bookings table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "Reads booking by ID"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "handleCheckWarehouseInventory",
+      "description": "Read tool handler. Checks inventory levels and default sources for a list of item names. Returns on-hand quantity and source for each, or 'unknown' if not in inventory.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "Must contain items (array of strings)",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "RunSchedulerArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<string>",
+      "error_cases": [
+        {
+          "name": "missing_items",
+          "condition": "items array is null or empty",
+          "error_type": "ValidationError",
+          "error_data": {}
+        },
+        {
+          "name": "database_error",
+          "condition": "getInventoryItemsByNames fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "input.items is non-empty array of strings"
+      ],
+      "postconditions": [
+        "Returns formatted inventory lookup with on-hand status for each item",
+        "Returns error message if items array missing or empty"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Queries inventory table via getInventoryItemsByNames"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "Reads inventory items by names"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "buildUserContext",
+      "description": "Constructs the initial user prompt text from scheduling request args. Formats customer info, request details, resource list, and instructions into markdown.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "RunSchedulerArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns formatted markdown string with all request context",
+        "Includes customer details, time window, resources, and agent instructions"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "formatBookings",
+      "description": "Formats a list of bookings into human-readable markdown lines. Each line shows time range, booking ID, customer ID, and supplies if present.",
+      "inputs": [
+        {
+          "name": "bookings",
+          "type_ref": "readonly Booking[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns 'no scheduled bookings on that day' if empty",
+        "Returns formatted list with one line per booking if non-empty"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "formatInventoryLookup",
+      "description": "Formats inventory lookup results. For each requested item name, shows on-hand quantity and source, or 'unknown' if not in inventory.",
+      "inputs": [
+        {
+          "name": "requested",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "matched",
+          "type_ref": "readonly InventoryItem[]",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns one line per requested item",
+        "Items not in matched are marked 'unknown (treat as needs pickup)'",
+        "Items with onHand <= 0 are marked 'out of stock'"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "parseBookProposal",
+      "description": "Parses and validates book_appointment tool input into a typed proposal. Returns null if required fields missing or invalid.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "SchedulerProposal | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns book_appointment proposal if all required fields valid",
+        "Returns null if customerId, resourceId, startsAt, endsAt, or reasoning missing/invalid",
+        "supplies defaults to empty array if missing",
+        "notes defaults to null if missing"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "parseRescheduleProposal",
+      "description": "Parses and validates reschedule_appointment tool input into a typed proposal. Returns null if required fields missing or invalid.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "SchedulerProposal | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns reschedule_appointment proposal if all required fields valid",
+        "Returns null if bookingId, newStartsAt, newEndsAt, or reason missing/invalid"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "parseCancelProposal",
+      "description": "Parses and validates cancel_appointment tool input into a typed proposal. Returns null if required fields missing or invalid.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "SchedulerProposal | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns cancel_appointment proposal if all required fields valid",
+        "Returns null if bookingId or reason missing/invalid"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "parsePickupRunProposal",
+      "description": "Parses and validates propose_supply_pickup_run tool input into a typed proposal. Returns null if required fields missing or invalid.",
+      "inputs": [
+        {
+          "name": "input",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "SchedulerProposal | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns propose_supply_pickup_run proposal if all required fields valid",
+        "Returns null if resourceId, beforeBookingId, pickupStartsAt, pickupEndsAt, supplier, items, or reasoning missing/invalid",
+        "items array must be non-empty"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readString",
+      "description": "Type guard helper. Returns string value if input is non-empty string, otherwise null.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns value if typeof value === 'string' && value.length > 0",
+        "Returns null otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readStringOrNull",
+      "description": "Type guard helper. Returns string value, null, or null if input is not a string.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if value is null or undefined",
+        "Returns value if typeof value === 'string' (empty allowed)",
+        "Returns null otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readNumber",
+      "description": "Type guard helper. Returns number value if input is finite number, otherwise null.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "number | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns value if typeof value === 'number' && Number.isFinite(value)",
+        "Returns null otherwise"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readDate",
+      "description": "Type guard helper. Parses string into Date if valid ISO-8601, otherwise null.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Date | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns Date if value is parseable string",
+        "Returns null if value is not a string or date is invalid"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    },
+    {
+      "name": "readStringArray",
+      "description": "Type guard helper. Returns array of non-empty strings if valid, otherwise null.",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "unknown",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "readonly string[] | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array if value is Array and all elements are non-empty strings",
+        "Returns null if not an array or any element is empty/non-string"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:fs/promises",
+    "node:url",
+    "../domain/geo.js",
+    "../domain/role-catalog.js",
+    "../domain/types.js",
+    "../persistence/bookings.js",
+    "../persistence/inventory.js",
+    "./runtime.js"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "SCHEDULER_TOOLS array contains exactly 9 tools: 4 read tools, 4 action tools, 1 flag tool",
+    "cachedPrompt global caches prompt after first load",
+    "Default maxTurns is 5 conversation rounds",
+    "Date strings are interpreted in UTC for v0.5",
+    "Drive time estimation uses haversine + 25mph average",
+    "Action tools never execute directly — they return proposals for hypervisor review",
+    "Read tools have no side effects on world state (DB writes happen only through approved actions)",
+    "All database queries are scoped by tenantId (RLS enforcement)",
+    "Agent always proposes exactly one action per run",
+    "If agent exhausts turns without proposing, runScheduler returns flagged proposal"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "bookings",
+      "inventory"
+    ],
+    "writes": [],
+    "rationale": "Scheduler agent is read-only. It queries bookings and inventory to gather context but never writes directly. All write operations go through action proposals that are executed by separate action handlers after operator approval.",
+    "side_effects": [
+      {
+        "type": "database_read",
+        "classification": "scoped",
+        "fields": [
+          "bookings.scheduled_range",
+          "bookings.supplies",
+          "inventory.onHand",
+          "inventory.defaultSource"
+        ],
+        "rationale": "Reads existing bookings for schedule context and inventory for supply planning. All reads are scoped by tenantId via RLS."
+      },
+      {
+        "type": "network_call",
+        "classification": "external",
+        "fields": [],
+        "rationale": "Calls LLM API via AgentTransport.run for agent reasoning."
+      },
+      {
+        "type": "file_read",
+        "classification": "local",
+        "fields": [
+          "./prompts/scheduler.md"
+        ],
+        "rationale": "Loads system prompt template from disk on first call, then caches."
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "scheduling_proposals"
+    ],
+    "rationale": "This component owns the logic for generating scheduling action proposals. It does not own the execution of those proposals (handled by src/jobs/outbound-action.ts) or the underlying booking/inventory data (owned by persistence layer)."
+  }
+}

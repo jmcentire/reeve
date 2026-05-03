@@ -1,0 +1,413 @@
+{
+  "component_id": "src_adapters_telephony_memory",
+  "name": "Memory Telephony Adapter",
+  "description": "In-memory telephony adapter for tests. Captures every send so a test can inspect what would have hit the wire. parseInboundSms and parseInboundVoice are thin passthroughs with no signature verification for tests that exercise downstream consumers without re-testing the production verification path.",
+  "version": 1,
+  "types": [
+    {
+      "name": "RecordedSend",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant that sent the message",
+          "validators": []
+        },
+        {
+          "name": "to",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Recipient phone number",
+          "validators": []
+        },
+        {
+          "name": "body",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "SMS message body",
+          "validators": []
+        },
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Generated external ID in format 'mem-{counter}'",
+          "validators": []
+        },
+        {
+          "name": "fromNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Sender phone number",
+          "validators": []
+        },
+        {
+          "name": "sentAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when message was recorded",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Immutable record of a sent SMS message for test inspection",
+      "owner_component": ""
+    },
+    {
+      "name": "MemoryTelephony",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Always 'memory'",
+          "validators": []
+        },
+        {
+          "name": "sends",
+          "type_ref": "RecordedSend[]",
+          "required": true,
+          "default": "",
+          "description": "Array of all sent SMS messages for test inspection",
+          "validators": []
+        },
+        {
+          "name": "answerCalls",
+          "type_ref": "AnswerWithVoicemailArgs[]",
+          "required": true,
+          "default": "",
+          "description": "Array of all voicemail answer calls for test inspection",
+          "validators": []
+        },
+        {
+          "name": "fromNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Configured sender phone number, defaults to '+15550000000'",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "In-memory implementation of Telephony interface for testing. Implements Telephony interface with vendor='memory'.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "MemoryTelephony.constructor",
+      "description": "Initializes the in-memory telephony adapter with an optional from number",
+      "inputs": [
+        {
+          "name": "fromNumber",
+          "type_ref": "string",
+          "required": false,
+          "default": "+15550000000",
+          "description": "The phone number to use as sender for outbound messages",
+          "validators": []
+        }
+      ],
+      "output_type": "MemoryTelephony",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "vendor is set to 'memory'",
+        "sends array is initialized empty",
+        "answerCalls array is initialized empty",
+        "nextId is initialized to 1",
+        "fromNumber is set to the provided value or default '+15550000000'"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Creates new instance with mutable state arrays"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "instance fields (vendor, sends, answerCalls, nextId, fromNumber)",
+          "description": "Initializes instance state"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryTelephony.sendSms",
+      "description": "Records an SMS send and returns a generated external ID. Appends the send to the sends array for test inspection.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "SendSmsArgs",
+          "required": true,
+          "default": "",
+          "description": "SMS send arguments containing tenantId, to, and body",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<SendSmsResult>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "A new RecordedSend is appended to sends array",
+        "nextId is incremented by 1",
+        "externalId is in format 'mem-{counter}' where counter is the pre-increment nextId value",
+        "sentAt is set to current Date at time of call",
+        "Returns SendSmsResult with externalId and fromNumber"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Appends to sends array",
+        "Increments nextId counter",
+        "Creates new Date object"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "sends array",
+          "description": "Appends RecordedSend to the sends array"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "nextId counter",
+          "description": "Increments the internal message counter"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryTelephony.parseInboundSms",
+      "description": "Parses an inbound SMS request body as JSON. No signature verification. Returns malformed if JSON is invalid or required fields (externalId, fromNumber, toNumber) are missing.",
+      "inputs": [
+        {
+          "name": "req",
+          "type_ref": "InboundSmsRequest",
+          "required": true,
+          "default": "",
+          "description": "Inbound SMS request with body field containing JSON",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ParseInboundSmsResult>",
+      "error_cases": [
+        {
+          "name": "json_parse_error",
+          "condition": "req.body is not valid JSON",
+          "error_type": "ParseInboundSmsResult with kind='malformed'",
+          "error_data": {}
+        },
+        {
+          "name": "invalid_structure",
+          "condition": "parsed JSON is not an object",
+          "error_type": "ParseInboundSmsResult with kind='malformed'",
+          "error_data": {}
+        },
+        {
+          "name": "missing_required_fields",
+          "condition": "externalId, fromNumber, or toNumber are missing",
+          "error_type": "ParseInboundSmsResult with kind='malformed'",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns {kind: 'malformed'} if JSON parsing fails",
+        "Returns {kind: 'malformed'} if parsed value is not an object",
+        "Returns {kind: 'malformed'} if externalId, fromNumber, or toNumber are missing",
+        "Returns {kind: 'message', message: InboundSmsMessage} if all required fields present",
+        "message.body defaults to empty string if not provided",
+        "message.receivedAt is parsed from received_at field or defaults to new Date()",
+        "message.raw defaults to empty object if not provided"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryTelephony.parseInboundVoice",
+      "description": "Parses an inbound voice event request body as JSON. No signature verification. Returns malformed if JSON is invalid or kind field is not one of 'call_initiated', 'recording_saved', or 'transcription_saved'.",
+      "inputs": [
+        {
+          "name": "req",
+          "type_ref": "InboundSmsRequest",
+          "required": true,
+          "default": "",
+          "description": "Inbound voice request with body field containing JSON",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ParseInboundVoiceResult>",
+      "error_cases": [
+        {
+          "name": "json_parse_error",
+          "condition": "req.body is not valid JSON",
+          "error_type": "ParseInboundVoiceResult with kind='malformed'",
+          "error_data": {}
+        },
+        {
+          "name": "invalid_structure",
+          "condition": "parsed JSON is not an object",
+          "error_type": "ParseInboundVoiceResult with kind='malformed'",
+          "error_data": {}
+        },
+        {
+          "name": "invalid_kind",
+          "condition": "obj.kind is not 'call_initiated', 'recording_saved', or 'transcription_saved'",
+          "error_type": "ParseInboundVoiceResult with kind='malformed'",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns {kind: 'malformed'} if JSON parsing fails",
+        "Returns {kind: 'malformed'} if parsed value is not an object",
+        "Returns {kind: 'malformed'} if obj.kind is not 'call_initiated', 'recording_saved', or 'transcription_saved'",
+        "Returns {kind: 'event', event: InboundVoiceEvent} if kind matches one of the three valid types"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryTelephony.answerWithVoicemail",
+      "description": "Records a voicemail answer call by appending args to answerCalls array. Does not perform any actual telephony operations.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "AnswerWithVoicemailArgs",
+          "required": true,
+          "default": "",
+          "description": "Voicemail answer arguments to record",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "args is appended to answerCalls array"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Appends to answerCalls array"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "answerCalls array",
+          "description": "Appends AnswerWithVoicemailArgs to the answerCalls array"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "MemoryTelephony.reset",
+      "description": "Clears all recorded sends and answer calls, resets the message counter to 1. Used between tests.",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "sends array length is 0",
+        "answerCalls array length is 0",
+        "nextId is reset to 1"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Clears sends array",
+        "Clears answerCalls array",
+        "Resets nextId counter"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "sends array",
+          "description": "Empties the sends array"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "answerCalls array",
+          "description": "Empties the answerCalls array"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "nextId counter",
+          "description": "Resets the message counter to 1"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../domain/types.js",
+    "./interface.js"
+  ],
+  "dependency_contracts": {
+    "../../domain/types.js": [
+      "TenantId"
+    ],
+    "./interface.js": [
+      "AnswerWithVoicemailArgs",
+      "InboundSmsMessage",
+      "InboundSmsRequest",
+      "InboundVoiceEvent",
+      "ParseInboundSmsResult",
+      "ParseInboundVoiceResult",
+      "SendSmsArgs",
+      "SendSmsResult",
+      "Telephony"
+    ]
+  },
+  "invariants": [
+    "vendor field always equals 'memory'",
+    "externalId format is always 'mem-{counter}' where counter is a positive integer",
+    "nextId is always >= 1",
+    "sends array only grows (except during reset)",
+    "answerCalls array only grows (except during reset)",
+    "fromNumber is immutable after construction"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "In-memory test adapter with no persistent storage or external I/O",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [],
+    "rationale": "Test utility adapter, owns no domain data"
+  }
+}

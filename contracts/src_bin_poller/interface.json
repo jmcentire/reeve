@@ -1,0 +1,187 @@
+{
+  "component_id": "src_bin_poller",
+  "name": "Poller Entry Point",
+  "description": "Standalone poller process entry point that runs independently from the web server. Boots the pg-boss-driven scheduler, registers SIGINT/SIGTERM handlers for graceful shutdown, and exits on startup failure.",
+  "version": 1,
+  "types": [
+    {
+      "name": "void",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "No return value (TypeScript void/undefined)",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "main",
+      "description": "Asynchronous entry point that starts the scheduler, logs startup, and registers signal handlers for graceful shutdown on SIGINT and SIGTERM",
+      "inputs": [],
+      "output_type": "Promise<void>",
+      "error_cases": [
+        {
+          "name": "startup_failure",
+          "condition": "startScheduler() throws an error or any other error occurs during main()",
+          "error_type": "Error",
+          "error_data": {
+            "logged_via": "logger.error with err object",
+            "exit_code": "1"
+          }
+        }
+      ],
+      "preconditions": [
+        "startScheduler is available and can be called",
+        "logger.info is available for logging",
+        "process signal handlers can be registered"
+      ],
+      "postconditions": [
+        "Scheduler has been started via startScheduler()",
+        "Startup message 'poller running' has been logged",
+        "SIGINT handler is registered to call shutdown('SIGINT')",
+        "SIGTERM handler is registered to call shutdown('SIGTERM')",
+        "Function does not return (runs until process terminates)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls startScheduler() which initializes pg-boss scheduler",
+        "Logs 'poller running' via logger.info",
+        "Registers process.on('SIGINT') handler",
+        "Registers process.on('SIGTERM') handler"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "scheduler",
+          "description": "Starts the pg-boss scheduler via startScheduler()"
+        },
+        {
+          "kind": "logging",
+          "target": "logger.info",
+          "description": "Logs 'poller running' message"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "process signal handlers",
+          "description": "Registers SIGINT and SIGTERM signal handlers"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "shutdown",
+      "description": "Signal handler that logs the received signal, stops the scheduler gracefully, and exits the process with code 0",
+      "inputs": [
+        {
+          "name": "signal",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The signal name that triggered shutdown (e.g., 'SIGINT', 'SIGTERM')",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<void>",
+      "error_cases": [],
+      "preconditions": [
+        "stopScheduler is available and can be called",
+        "logger.info is available for logging"
+      ],
+      "postconditions": [
+        "Shutdown signal and signal name have been logged",
+        "stopScheduler() has been called to gracefully stop the scheduler",
+        "Process exits with code 0"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Logs shutdown signal via logger.info with signal context",
+        "Calls stopScheduler() to stop the scheduler",
+        "Calls process.exit(0) to terminate the process"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "logging",
+          "target": "logger.info",
+          "description": "Logs shutdown signal with signal name context"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "scheduler",
+          "description": "Stops the pg-boss scheduler via stopScheduler()"
+        },
+        {
+          "kind": "mutates_state",
+          "target": "process",
+          "description": "Exits the process with code 0"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../jobs/scheduler",
+    "../observability/logger"
+  ],
+  "dependency_contracts": {
+    "../jobs/scheduler": [
+      "startScheduler",
+      "stopScheduler"
+    ],
+    "../observability/logger": [
+      "logger"
+    ]
+  },
+  "invariants": [
+    "Process will exit on startup failure with code 1",
+    "Process will exit on graceful shutdown with code 0",
+    "SIGINT and SIGTERM signals trigger graceful shutdown",
+    "Scheduler is started before signal handlers are registered"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "This is a process entry point that orchestrates scheduler lifecycle; no direct data tier access observed in this module",
+    "side_effects": [
+      {
+        "type": "process_lifecycle",
+        "classification": "startup",
+        "fields": [
+          "scheduler",
+          "signal_handlers"
+        ],
+        "rationale": "Starts pg-boss scheduler and registers signal handlers"
+      },
+      {
+        "type": "process_lifecycle",
+        "classification": "shutdown",
+        "fields": [
+          "scheduler",
+          "exit_code"
+        ],
+        "rationale": "Stops scheduler and exits process on SIGINT/SIGTERM or startup failure"
+      },
+      {
+        "type": "logging",
+        "classification": "observability",
+        "fields": [
+          "startup_message",
+          "shutdown_signal",
+          "error"
+        ],
+        "rationale": "Logs startup, shutdown signals, and errors"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "process_lifecycle"
+    ],
+    "rationale": "Owns the lifecycle of the standalone poller process including startup, signal handling, and graceful shutdown"
+  }
+}

@@ -1,0 +1,778 @@
+{
+  "component_id": "src_persistence_voice-calls",
+  "name": "Voice Call Lifecycle Persistence",
+  "description": "Manages persistence for voice call lifecycle events from Telnyx webhooks. Handles three-stage asynchronous state assembly: (1) call.initiated creates the row with customer/conversation linkage, (2) call.recording.saved attaches recording metadata, (3) call.transcription links the message_id. Provides idempotent operations for webhook retry safety.",
+  "version": 1,
+  "types": [
+    {
+      "name": "VoiceCall",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Owning tenant",
+          "validators": []
+        },
+        {
+          "name": "externalCallId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Telnyx call identifier",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor providing the call (e.g., 'telnyx')",
+          "validators": []
+        },
+        {
+          "name": "callControlId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Telnyx call control ID",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "Customer who initiated or received the call",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "Conversation this call belongs to",
+          "validators": []
+        },
+        {
+          "name": "fromNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Calling phone number",
+          "validators": []
+        },
+        {
+          "name": "toNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Destination phone number",
+          "validators": []
+        },
+        {
+          "name": "answeredAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when call was answered",
+          "validators": []
+        },
+        {
+          "name": "recordingSavedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when recording was saved",
+          "validators": []
+        },
+        {
+          "name": "transcribedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when transcription completed",
+          "validators": []
+        },
+        {
+          "name": "recordingObjectKey",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Object storage key for recording",
+          "validators": []
+        },
+        {
+          "name": "recordingFormat",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Recording format (e.g., 'mp3', 'wav')",
+          "validators": []
+        },
+        {
+          "name": "recordingDurationSeconds",
+          "type_ref": "number | null",
+          "required": true,
+          "default": "",
+          "description": "Recording duration in seconds",
+          "validators": []
+        },
+        {
+          "name": "messageId",
+          "type_ref": "MessageId | null",
+          "required": true,
+          "default": "",
+          "description": "Linked message ID after transcription",
+          "validators": []
+        },
+        {
+          "name": "initiatedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when call was initiated",
+          "validators": []
+        },
+        {
+          "name": "updatedAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Last update timestamp",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Domain model representing a voice call across its full lifecycle",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_call_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "external_vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "call_control_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customer_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversation_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "from_number",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "to_number",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "answered_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recording_saved_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "transcribed_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recording_object_key",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recording_format",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recording_duration_seconds",
+          "type_ref": "number | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "message_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "initiated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row structure for voice_calls table with snake_case column names",
+      "owner_component": ""
+    },
+    {
+      "name": "RecordCallInitiatedArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalCallId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalVendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "callControlId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "customerId",
+          "type_ref": "CustomerId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "conversationId",
+          "type_ref": "ConversationId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "fromNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "toNumber",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for recording a newly initiated call",
+      "owner_component": ""
+    },
+    {
+      "name": "AttachRecordingArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalCallId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recordingObjectKey",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recordingFormat",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "recordingDurationSeconds",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for attaching recording metadata to a call",
+      "owner_component": ""
+    },
+    {
+      "name": "RecordCallInitiatedResult",
+      "kind": "union",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [
+        "{ kind: 'created'; row: VoiceCall }",
+        "{ kind: 'duplicate'; row: VoiceCall }"
+      ],
+      "description": "Result of recordCallInitiated: either created new row or found duplicate",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToVoiceCall",
+      "description": "Transforms a database Row (snake_case) into a VoiceCall domain object (camelCase). Performs type casting and conditional null handling for messageId.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "VoiceCall",
+      "error_cases": [],
+      "preconditions": [
+        "row must be a valid Row with all required fields"
+      ],
+      "postconditions": [
+        "Returns VoiceCall with tenantId cast from string to TenantId",
+        "customerId is transformed via toCustomerId converter",
+        "conversationId is cast from string to ConversationId",
+        "messageId is null if row.message_id is falsy, otherwise cast to MessageId",
+        "All other fields are direct copies with camelCase naming"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "findVoiceCall",
+      "description": "Retrieves a voice call by external call ID. Used by webhook handlers for idempotency checking. Returns null if not found.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalCallId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<VoiceCall | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns VoiceCall if a row exists with matching external_call_id",
+        "Returns null if no matching row found",
+        "Result is scoped to the given tenantId via withTenant"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Executes SELECT query against voice_calls table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "voice_calls database table",
+          "description": "SELECT query by external_call_id"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordCallInitiated",
+      "description": "Records a newly initiated call. Idempotent: on conflict (duplicate external_call_id) does nothing and returns the existing row with kind='duplicate'. Sets answered_at=now() on insert because orchestrator answers immediately.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "RecordCallInitiatedArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<{ kind: 'created'; row: VoiceCall } | { kind: 'duplicate'; row: VoiceCall }>",
+      "error_cases": [
+        {
+          "name": "MissingRowAfterConflict",
+          "condition": "ON CONFLICT triggered but subsequent SELECT returns no row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "recordCallInitiated: no row after ON CONFLICT"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database operation fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If insert succeeds, returns { kind: 'created', row: VoiceCall } with answered_at set to current timestamp",
+        "If conflict on (tenant_id, external_call_id), returns { kind: 'duplicate', row: VoiceCall } with existing row",
+        "Database row is created or already exists with composite key (tenant_id, external_call_id)"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "INSERT INTO voice_calls with ON CONFLICT DO NOTHING",
+        "If conflict, executes SELECT to retrieve existing row"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "voice_calls database table",
+          "description": "INSERT new call record with answered_at=now()"
+        },
+        {
+          "kind": "reads_file",
+          "target": "voice_calls database table",
+          "description": "SELECT existing row on conflict"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "attachRecording",
+      "description": "Attaches recording metadata to an existing call. Idempotent: uses COALESCE to set recording_saved_at only if not already set. Returns null if call not found.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "AttachRecordingArgs",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<VoiceCall | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database update fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If matching call exists, sets recording_object_key, recording_format, recording_duration_seconds",
+        "recording_saved_at is set to now() only if previously null (via COALESCE)",
+        "Returns updated VoiceCall if row found, null otherwise"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "UPDATE voice_calls row matching external_call_id"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "voice_calls database table",
+          "description": "UPDATE recording metadata and recording_saved_at timestamp"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "attachTranscriptionMessage",
+      "description": "Links a message ID to a voice call after transcription is complete. Idempotent: uses COALESCE to set transcribed_at only if not already set. Returns null if call not found.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "externalCallId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "messageId",
+          "type_ref": "MessageId",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<VoiceCall | null>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database update fails",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "If matching call exists, sets message_id and transcribed_at (if previously null)",
+        "transcribed_at is set to now() only if previously null (via COALESCE)",
+        "Returns updated VoiceCall if row found, null otherwise"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "UPDATE voice_calls row matching external_call_id"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "voice_calls database table",
+          "description": "UPDATE message_id and transcribed_at timestamp"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./conversations",
+    "./messages",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "CustomerId",
+      "TenantId",
+      "customerId"
+    ],
+    "./conversations": [
+      "ConversationId"
+    ],
+    "./messages": [
+      "MessageId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "SELECT_COLS constant defines the canonical column list for all queries",
+    "All database operations are scoped to a tenant via withTenant context",
+    "Unique constraint enforced on (tenant_id, external_call_id)",
+    "Timestamp fields (answered_at, recording_saved_at, transcribed_at) use COALESCE pattern to preserve existing values on retry",
+    "rowToVoiceCall performs consistent type casting: TenantId, ConversationId, MessageId from strings, CustomerId via toCustomerId converter"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "voice_calls table"
+    ],
+    "writes": [
+      "voice_calls table"
+    ],
+    "rationale": "Persistence layer for voice call lifecycle state across three async webhook events from Telnyx",
+    "side_effects": [
+      {
+        "type": "database_query",
+        "classification": "read",
+        "fields": [
+          "external_call_id"
+        ],
+        "rationale": "findVoiceCall performs SELECT by external_call_id"
+      },
+      {
+        "type": "database_insert",
+        "classification": "write",
+        "fields": [
+          "tenant_id",
+          "external_call_id",
+          "external_vendor",
+          "call_control_id",
+          "customer_id",
+          "conversation_id",
+          "from_number",
+          "to_number",
+          "answered_at"
+        ],
+        "rationale": "recordCallInitiated inserts new voice call with ON CONFLICT idempotency"
+      },
+      {
+        "type": "database_update",
+        "classification": "write",
+        "fields": [
+          "recording_object_key",
+          "recording_format",
+          "recording_duration_seconds",
+          "recording_saved_at"
+        ],
+        "rationale": "attachRecording updates recording metadata"
+      },
+      {
+        "type": "database_update",
+        "classification": "write",
+        "fields": [
+          "message_id",
+          "transcribed_at"
+        ],
+        "rationale": "attachTranscriptionMessage links message after transcription"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "voice_calls"
+    ],
+    "rationale": "Owns the voice_calls persistence domain; authoritative source for call lifecycle state assembly from Telnyx webhooks"
+  }
+}

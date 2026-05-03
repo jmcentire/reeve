@@ -1,0 +1,488 @@
+{
+  "component_id": "src_persistence_operator-chat",
+  "name": "Operator Chat Persistence",
+  "description": "Append-only persistence for operator chat turns (role, content, payload, optional action_id). Tenant-scoped via RLS. Each chat thread is per (tenant, operator) partition. Supports appending new turns and listing historical turns with configurable ordering.",
+  "version": 1,
+  "types": [
+    {
+      "name": "ChatTurnId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Branded string type for chat turn identifiers. Nominal typing via unique symbol brand.",
+      "owner_component": ""
+    },
+    {
+      "name": "ChatRole",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "operator",
+        "agent",
+        "system"
+      ],
+      "inner_types": [],
+      "description": "The role of a chat turn participant",
+      "owner_component": ""
+    },
+    {
+      "name": "ChatTurn",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "ChatTurnId",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for this turn",
+          "validators": []
+        },
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant that owns this chat thread",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Operator participating in this thread",
+          "validators": []
+        },
+        {
+          "name": "role",
+          "type_ref": "ChatRole",
+          "required": true,
+          "default": "",
+          "description": "Role of the message sender",
+          "validators": []
+        },
+        {
+          "name": "content",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The message content",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Arbitrary structured metadata for this turn",
+          "validators": []
+        },
+        {
+          "name": "actionId",
+          "type_ref": "ActionId | null",
+          "required": true,
+          "default": "",
+          "description": "Optional reference to an action that triggered or resulted from this turn",
+          "validators": []
+        },
+        {
+          "name": "createdAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when the turn was created",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A single chat turn in the operator conversation log",
+      "owner_component": ""
+    },
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "operator_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "role",
+          "type_ref": "ChatRole",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "content",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "action_id",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Database row shape for operator_chat_turns table",
+      "owner_component": ""
+    },
+    {
+      "name": "AppendTurnArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "The operator for this chat thread",
+          "validators": []
+        },
+        {
+          "name": "role",
+          "type_ref": "ChatRole",
+          "required": true,
+          "default": "",
+          "description": "The role of the message sender",
+          "validators": []
+        },
+        {
+          "name": "content",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The message content",
+          "validators": []
+        },
+        {
+          "name": "payload",
+          "type_ref": "Record<string, unknown>",
+          "required": false,
+          "default": "{}",
+          "description": "Optional structured metadata",
+          "validators": []
+        },
+        {
+          "name": "actionId",
+          "type_ref": "ActionId | null",
+          "required": false,
+          "default": "null",
+          "description": "Optional action reference",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for appending a new chat turn",
+      "owner_component": ""
+    },
+    {
+      "name": "ListChatTurnsOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": false,
+          "default": "50",
+          "description": "Maximum number of turns to return",
+          "validators": []
+        },
+        {
+          "name": "direction",
+          "type_ref": "'asc' | 'desc'",
+          "required": false,
+          "default": "'asc'",
+          "description": "Sort order: 'asc' = oldest first (chat-natural), 'desc' = newest first",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Options for listing chat turns",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "chatTurnId",
+      "description": "Brands a plain string as a ChatTurnId. Type-safe constructor for nominal ChatTurnId type.",
+      "inputs": [
+        {
+          "name": "s",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The raw string identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "ChatTurnId",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns input string cast to ChatTurnId branded type"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "rowToTurn",
+      "description": "Maps a database Row to a ChatTurn domain object. Converts snake_case DB fields to camelCase, applies type branding, and handles nullable action_id.",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "Database row from operator_chat_turns table",
+          "validators": []
+        }
+      ],
+      "output_type": "ChatTurn",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns ChatTurn with all fields mapped from row",
+        "actionId is null if row.action_id is null or falsy, otherwise branded as ActionId"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "appendChatTurn",
+      "description": "Appends a new chat turn to the operator_chat_turns table. Inserts a row with tenant_id, operator_id, role, content, payload, and optional action_id. Returns the created ChatTurn with generated id and created_at.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant scope for RLS",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "AppendTurnArgs",
+          "required": true,
+          "default": "",
+          "description": "Turn data to append",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<ChatTurn>",
+      "error_cases": [
+        {
+          "name": "NoRowReturned",
+          "condition": "Database INSERT does not return a row",
+          "error_type": "Error",
+          "error_data": {
+            "message": "appendChatTurn returned no row"
+          }
+        },
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (connection, constraint violation, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "A new row is inserted into operator_chat_turns",
+        "Returns ChatTurn with server-generated id and created_at",
+        "payload defaults to {} if not provided",
+        "actionId defaults to null if not provided"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Inserts row into operator_chat_turns table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "operator_chat_turns",
+          "description": "Inserts a new chat turn row"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listChatTurns",
+      "description": "Lists chat turns for a given tenant and operator. Supports configurable limit (default 50) and direction (default 'asc'). 'asc' returns oldest-first within the most recent N turns via subquery; 'desc' returns newest-first directly.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant scope for RLS",
+          "validators": []
+        },
+        {
+          "name": "operatorId",
+          "type_ref": "OperatorId",
+          "required": true,
+          "default": "",
+          "description": "Operator whose chat thread to retrieve",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "ListChatTurnsOptions",
+          "required": false,
+          "default": "{}",
+          "description": "Pagination and sort options",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<readonly ChatTurn[]>",
+      "error_cases": [
+        {
+          "name": "DatabaseError",
+          "condition": "Database query fails (connection, RLS violation, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of ChatTurn objects ordered by created_at",
+        "If direction='asc': oldest-first within the most recent limit turns",
+        "If direction='desc': newest-first, up to limit turns",
+        "Empty array if no turns exist for the operator"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads from operator_chat_turns table"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "operator_chat_turns",
+          "description": "Queries chat turns filtered by operator_id"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./actions",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "TenantId",
+      "OperatorId"
+    ],
+    "./actions": [
+      "ActionId"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "Chat turns are append-only; no updates or deletes exposed",
+    "Each chat thread is partitioned by (tenant_id, operator_id)",
+    "Row-level security (RLS) enforces tenant isolation",
+    "created_at is server-generated and immutable",
+    "payload defaults to empty object if not provided",
+    "actionId defaults to null if not provided",
+    "Default list limit is 50 turns",
+    "Default list direction is 'asc' (oldest-first within recent window)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "operator_chat_turns"
+    ],
+    "writes": [
+      "operator_chat_turns"
+    ],
+    "rationale": "Persistence layer for operator chat: appendChatTurn writes new turns, listChatTurns reads historical turns. RLS enforces tenant scoping.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "operator_chat"
+    ],
+    "rationale": "Owns the schema and access patterns for operator chat turns within the persistence layer"
+  }
+}

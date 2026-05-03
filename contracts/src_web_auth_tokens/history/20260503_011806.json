@@ -1,0 +1,172 @@
+{
+  "component_id": "src_web_auth_tokens",
+  "name": "Auth Token Generation and Hashing",
+  "description": "Token generation and hashing primitives for magic links and sessions. Generates 256-bit cryptographic random tokens, computes SHA-256 hashes for storage, and performs constant-time token comparison to prevent timing attacks.",
+  "version": 1,
+  "types": [
+    {
+      "name": "string",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "JavaScript/TypeScript string type",
+      "owner_component": ""
+    },
+    {
+      "name": "Buffer",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Node.js Buffer type for binary data (byte arrays)",
+      "owner_component": ""
+    },
+    {
+      "name": "boolean",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "JavaScript/TypeScript boolean type",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "generateToken",
+      "description": "Generate a 256-bit random token encoded as base64url for safe URL/cookie use. 32 bytes of cryptographic randomness produces a 43-character base64url string with no padding.",
+      "inputs": [],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a 43-character base64url-encoded string",
+        "Output contains 256 bits (32 bytes) of cryptographic randomness",
+        "Output is safe for use in URLs and cookies (no padding, URL-safe characters)"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Reads from system entropy source via randomBytes"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "reads_file",
+          "target": "/dev/urandom or system entropy source",
+          "description": "Cryptographic random number generation"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "hashToken",
+      "description": "Compute SHA-256 hash of a token. Returns 32 bytes raw, suitable for storing as BYTEA in database.",
+      "inputs": [
+        {
+          "name": "token",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Token string to hash (typically base64url-encoded)",
+          "validators": []
+        }
+      ],
+      "output_type": "Buffer",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a 32-byte Buffer containing SHA-256 digest",
+        "Same input always produces same output (deterministic)",
+        "Output is suitable for database storage as BYTEA"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "tokensMatch",
+      "description": "Constant-time equality comparison between a presented token and an expected stored hash. Uses timingSafeEqual to prevent timing attacks. Hashes the presented token and compares with expectedHash.",
+      "inputs": [
+        {
+          "name": "presented",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The plaintext token being presented for validation",
+          "validators": []
+        },
+        {
+          "name": "expectedHash",
+          "type_ref": "Buffer",
+          "required": true,
+          "default": "",
+          "description": "The stored SHA-256 hash to compare against (32 bytes)",
+          "validators": []
+        }
+      ],
+      "output_type": "boolean",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns true if SHA-256(presented) === expectedHash in constant time",
+        "Returns false if lengths differ or hashes do not match",
+        "Comparison is timing-attack resistant"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "node:crypto"
+  ],
+  "dependency_contracts": {},
+  "invariants": [
+    "All tokens are exactly 256 bits (32 bytes) of randomness",
+    "All token hashes are exactly 32 bytes (SHA-256 output size)",
+    "Tokens use base64url encoding (URL-safe, no padding)",
+    "Token comparison uses constant-time equality to prevent timing attacks",
+    "Only token hashes are stored; plaintext tokens are ephemeral"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Token primitives for authentication; hashes stored in database, plaintext tokens delivered via email/cookies",
+    "side_effects": [
+      {
+        "type": "system_entropy_read",
+        "classification": "security-critical",
+        "fields": [],
+        "rationale": "generateToken reads from system cryptographic entropy source"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "authentication_tokens"
+    ],
+    "rationale": "Owns token generation and validation primitives for magic links and session tokens"
+  }
+}

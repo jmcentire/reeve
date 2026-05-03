@@ -1,0 +1,370 @@
+{
+  "component_id": "src_adapters_calendar_inbound-interface",
+  "name": "Calendar Inbound Interface",
+  "description": "Tenant-scoped inbound calendar interface for reading calendar events from external vendors (Google Calendar, etc.) using credentials from the Signet vault. Implements a cursor-based pagination model where cursors are opaque to callers and track vendor-specific 'updated since' semantics.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CalendarEvent",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "vendor's event id",
+          "validators": []
+        },
+        {
+          "name": "externalCalendarId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "'primary' or vendor-specific calendar id",
+          "validators": []
+        },
+        {
+          "name": "summary",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Event summary/title",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Event description/notes",
+          "validators": []
+        },
+        {
+          "name": "location",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Event location",
+          "validators": []
+        },
+        {
+          "name": "startsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Event start timestamp",
+          "validators": []
+        },
+        {
+          "name": "endsAt",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Event end timestamp",
+          "validators": []
+        },
+        {
+          "name": "isAllDay",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "Whether this is an all-day event",
+          "validators": []
+        },
+        {
+          "name": "organizerEmail",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Email of the event organizer",
+          "validators": []
+        },
+        {
+          "name": "attendeeEmails",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "bare emails (citext-comparable)",
+          "validators": []
+        },
+        {
+          "name": "status",
+          "type_ref": "EventStatus",
+          "required": true,
+          "default": "",
+          "description": "Event confirmation status",
+          "validators": []
+        },
+        {
+          "name": "vendorUpdatedAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "The vendor's update timestamp. Used to advance the cursor; also useful for newest-wins conflict resolution if we ever upsert from multiple sources.",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Vendor-specific payload for round-tripping (recurrence rules, hangout link, etc.). Trimmed to a JSON-safe subset.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A calendar event fetched from an external calendar vendor",
+      "owner_component": ""
+    },
+    {
+      "name": "EventStatus",
+      "kind": "enum",
+      "fields": [],
+      "item_type": "",
+      "variants": [
+        "confirmed",
+        "tentative",
+        "cancelled"
+      ],
+      "inner_types": [],
+      "description": "Calendar event status",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchCalendarArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "Tenant identifier for credential lookup",
+          "validators": []
+        },
+        {
+          "name": "cursor",
+          "type_ref": "string | null",
+          "required": false,
+          "default": "",
+          "description": "Opaque cursor from the previous fetch. null/undefined on first call.",
+          "validators": []
+        },
+        {
+          "name": "bootstrapSince",
+          "type_ref": "Date",
+          "required": false,
+          "default": "",
+          "description": "Backstop for first-time polls: don't ingest events updated before this.",
+          "validators": []
+        },
+        {
+          "name": "limit",
+          "type_ref": "number",
+          "required": false,
+          "default": "",
+          "description": "Soft cap on number of events returned in one fetch.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for fetching calendar events with cursor-based pagination",
+      "owner_component": ""
+    },
+    {
+      "name": "FetchCalendarResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "events",
+          "type_ref": "readonly CalendarEvent[]",
+          "required": true,
+          "default": "",
+          "description": "List of calendar events returned in this fetch",
+          "validators": []
+        },
+        {
+          "name": "nextCursor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Opaque cursor to pass on the next fetch.",
+          "validators": []
+        },
+        {
+          "name": "hasMore",
+          "type_ref": "boolean",
+          "required": true,
+          "default": "",
+          "description": "True if there are more events beyond the limit.",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of fetching calendar events with pagination metadata",
+      "owner_component": ""
+    },
+    {
+      "name": "CalendarFetcher",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Vendor identifier (e.g., 'google', 'microsoft')",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface for vendor-specific calendar fetcher implementations",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Tenant identifier type imported from domain types",
+      "owner_component": "src_domain_types"
+    }
+  ],
+  "functions": [
+    {
+      "name": "fetch",
+      "description": "Fetches calendar events for a tenant using vendor-specific API and credentials from Signet vault. Implements cursor-based pagination with vendor 'updated since' semantics. Returns events with pagination metadata.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "FetchCalendarArgs",
+          "required": true,
+          "default": "",
+          "description": "Fetch parameters including tenantId, optional cursor, bootstrap timestamp, and limit",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<FetchCalendarResult>",
+      "error_cases": [
+        {
+          "name": "AuthenticationError",
+          "condition": "Tenant credentials not found in Signet vault or are invalid",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "NetworkError",
+          "condition": "Network failure when calling vendor API",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "VendorAPIError",
+          "condition": "Vendor API returns an error response (rate limit, quota exceeded, etc.)",
+          "error_type": "Error",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidCursorError",
+          "condition": "Provided cursor is malformed or expired",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "If args.cursor is provided, it must be a valid opaque cursor from a previous fetch",
+        "If args.limit is provided, it should be a positive integer",
+        "Credentials for the tenant must exist in the Signet vault"
+      ],
+      "postconditions": [
+        "Returns a FetchCalendarResult with events, nextCursor, and hasMore flag",
+        "nextCursor can be used for the next fetch to continue pagination",
+        "If args.bootstrapSince is provided, only events updated after that timestamp are included",
+        "If args.limit is provided, returns at most that many events",
+        "hasMore is true if more events exist beyond the returned set"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Reads credentials from Signet vault",
+        "Makes network calls to external calendar vendor API"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "External calendar vendor API (Google Calendar, etc.)",
+          "description": "Fetches calendar events using vendor API with tenant credentials"
+        },
+        {
+          "kind": "reads_file",
+          "target": "Signet vault",
+          "description": "Reads tenant credentials for calendar API authentication"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../domain/types.js"
+  ],
+  "dependency_contracts": {
+    "src_domain_types": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "Cursors are opaque to callers and must not be parsed or modified",
+    "Cursor format is vendor-specific and encodes 'updated since' semantics",
+    "Cursors must be round-tripped unchanged on the next poll",
+    "All email addresses in attendeeEmails are bare emails (citext-comparable)",
+    "startsAt must be before or equal to endsAt for valid events",
+    "raw field contains only JSON-safe subset of vendor data"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "signet_vault_credentials",
+      "external_calendar_api"
+    ],
+    "writes": [],
+    "rationale": "Reads tenant credentials from Signet vault and calendar events from external vendor APIs",
+    "side_effects": [
+      {
+        "type": "network_read",
+        "classification": "external_api",
+        "fields": [
+          "calendar_events",
+          "event_metadata"
+        ],
+        "rationale": "Fetches calendar events from external vendor APIs (Google Calendar, Microsoft, etc.)"
+      },
+      {
+        "type": "credential_read",
+        "classification": "secret_access",
+        "fields": [
+          "tenant_credentials"
+        ],
+        "rationale": "Reads OAuth/API credentials from Signet vault for authenticating with calendar vendors"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "calendar_events"
+    ],
+    "rationale": "This interface defines the contract for reading calendar events from external vendors, establishing the canonical shape of ingested calendar data for the Reeve system."
+  }
+}

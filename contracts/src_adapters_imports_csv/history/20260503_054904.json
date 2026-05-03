@@ -1,0 +1,586 @@
+{
+  "component_id": "src_adapters_imports_csv",
+  "name": "CSV Import Adapter",
+  "description": "Manual CSV import adapter for customer data. Parses CSV files from various sources (Excel, Squarespace, Google Sheets) with a hand-rolled, dependency-free parser. Handles common CSV formats including CRLF/LF line endings, quoted fields, embedded commas, doubled-quote escapes, and UTF-8 BOM. Maps parsed data to customer records with email deduplication, external IDs, and optional display name/notes fields. Not fully RFC-4180 compliant but covers small-business reality.",
+  "version": 1,
+  "types": [
+    {
+      "name": "CsvRow",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "cells",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "Cells in column order, with surrounding whitespace preserved as-is (operators sometimes have leading-space addresses)",
+          "validators": []
+        },
+        {
+          "name": "fields",
+          "type_ref": "ReadonlyMap<string, string>",
+          "required": true,
+          "default": "",
+          "description": "Header to cell mapping. Empty when the parse was given hasHeader=false",
+          "validators": []
+        },
+        {
+          "name": "lineNumber",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "1-indexed source line number; useful for 'row 47 had no email' error messages",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A single row from a parsed CSV file",
+      "owner_component": ""
+    },
+    {
+      "name": "CsvParseResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "headers",
+          "type_ref": "readonly string[]",
+          "required": true,
+          "default": "",
+          "description": "Empty array when hasHeader=false",
+          "validators": []
+        },
+        {
+          "name": "rows",
+          "type_ref": "readonly CsvRow[]",
+          "required": true,
+          "default": "",
+          "description": "Parsed data rows",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of parsing a CSV file",
+      "owner_component": ""
+    },
+    {
+      "name": "CsvParseOptions",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "hasHeader",
+          "type_ref": "boolean",
+          "required": false,
+          "default": "",
+          "description": "Whether the CSV has a header row (default: true)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Options for CSV parsing",
+      "owner_component": ""
+    },
+    {
+      "name": "InternalRecord",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "cells",
+          "type_ref": "string[]",
+          "required": true,
+          "default": "",
+          "description": "Cell values for the record",
+          "validators": []
+        },
+        {
+          "name": "lineNumber",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Line number where the record starts",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal representation of a CSV record during parsing",
+      "owner_component": ""
+    },
+    {
+      "name": "CsvCustomerMapping",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "emailColumn",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Column name containing customer email (primary dedup key)",
+          "validators": []
+        },
+        {
+          "name": "externalIdColumn",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Column name for external_id. If absent or empty, synthetic id '<importLabel>:line<lineNumber>' is used",
+          "validators": []
+        },
+        {
+          "name": "displayNameColumn",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Column name for customer display name",
+          "validators": []
+        },
+        {
+          "name": "notesColumn",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Column name for customer notes",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Column mapping configuration for customer import. Specifies which CSV columns map to customer fields",
+      "owner_component": ""
+    },
+    {
+      "name": "CsvParsedCustomer",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "External identifier (from column or synthetic)",
+          "validators": []
+        },
+        {
+          "name": "email",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Normalized and lowercased email address",
+          "validators": []
+        },
+        {
+          "name": "displayName",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer display name if available",
+          "validators": []
+        },
+        {
+          "name": "notes",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "Customer notes if available",
+          "validators": []
+        },
+        {
+          "name": "lineNumber",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Source line number from CSV",
+          "validators": []
+        },
+        {
+          "name": "raw",
+          "type_ref": "Readonly<Record<string, string>>",
+          "required": true,
+          "default": "",
+          "description": "Raw field data from the CSV row",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "A customer record extracted from CSV data",
+      "owner_component": ""
+    },
+    {
+      "name": "CsvCustomerMappingError",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "lineNumber",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Line number where the error occurred (0 for header-level errors)",
+          "validators": []
+        },
+        {
+          "name": "reason",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Human-readable error reason",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "An error encountered during customer mapping",
+      "owner_component": ""
+    },
+    {
+      "name": "ApplyCustomerMappingResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "customers",
+          "type_ref": "readonly CsvParsedCustomer[]",
+          "required": true,
+          "default": "",
+          "description": "Successfully mapped customer records",
+          "validators": []
+        },
+        {
+          "name": "errors",
+          "type_ref": "readonly CsvCustomerMappingError[]",
+          "required": true,
+          "default": "",
+          "description": "Errors encountered during mapping",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of applying customer mapping to parsed CSV data",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "parseCsv",
+      "description": "Parses CSV content into structured rows with optional header handling. Strips UTF-8 BOM if present. Skips entirely empty rows. Trims header values. Preserves whitespace in cell values.",
+      "inputs": [
+        {
+          "name": "content",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Raw CSV file content",
+          "validators": []
+        },
+        {
+          "name": "options",
+          "type_ref": "CsvParseOptions",
+          "required": false,
+          "default": "{}",
+          "description": "Parsing options (hasHeader defaults to true)",
+          "validators": []
+        }
+      ],
+      "output_type": "CsvParseResult",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns empty headers and rows when input has no records",
+        "Headers are trimmed when hasHeader=true",
+        "First record becomes headers when hasHeader=true",
+        "Entirely empty rows are skipped",
+        "UTF-8 BOM (\\ufeff) is stripped from beginning of content if present",
+        "When hasHeader=true, each row's fields map contains header->cell mappings",
+        "When hasHeader=false, row.fields is empty Map",
+        "Line numbers are 1-indexed"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "splitIntoRecords",
+      "description": "Splits CSV string into records using a state machine parser. Handles quoted fields containing newlines, commas, and escaped quotes (\"\"). Supports CRLF and LF line endings. Processes trailing records without newlines.",
+      "inputs": [
+        {
+          "name": "content",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "CSV content to split",
+          "validators": []
+        }
+      ],
+      "output_type": "InternalRecord[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of records with cells and line numbers",
+        "Quoted fields can contain newlines without splitting the record",
+        "Doubled quotes (\"\") inside quoted fields become single quotes",
+        "CRLF (\\r\\n) is treated as single line ending",
+        "Trailing record without newline is included",
+        "Line numbers track newlines including those inside quoted fields"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "applyCustomerMapping",
+      "description": "Maps parsed CSV data to customer records using column mapping configuration. Validates that email column exists in headers. Normalizes email addresses. Generates synthetic external IDs when needed. Accumulates errors for rows with invalid/missing emails.",
+      "inputs": [
+        {
+          "name": "parsed",
+          "type_ref": "CsvParseResult",
+          "required": true,
+          "default": "",
+          "description": "Parsed CSV data with headers and rows",
+          "validators": []
+        },
+        {
+          "name": "mapping",
+          "type_ref": "CsvCustomerMapping",
+          "required": true,
+          "default": "",
+          "description": "Column mapping configuration",
+          "validators": []
+        },
+        {
+          "name": "importLabel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Import label used for synthetic external IDs",
+          "validators": []
+        }
+      ],
+      "output_type": "ApplyCustomerMappingResult",
+      "error_cases": [
+        {
+          "name": "no_header_row",
+          "condition": "parsed.headers.length === 0",
+          "error_type": "ValidationError",
+          "error_data": {
+            "lineNumber": "0",
+            "reason": "CSV has no header row"
+          }
+        },
+        {
+          "name": "email_column_not_found",
+          "condition": "mapping.emailColumn not in parsed.headers",
+          "error_type": "ValidationError",
+          "error_data": {
+            "lineNumber": "0",
+            "reason": "email column \"<emailColumn>\" not present in CSV headers"
+          }
+        },
+        {
+          "name": "row_missing_email",
+          "condition": "normalizeEmail returns null for row email",
+          "error_type": "ValidationError",
+          "error_data": {
+            "lineNumber": "<row.lineNumber>",
+            "reason": "no email in row"
+          }
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns customers array and errors array",
+        "Email addresses are normalized (trimmed, lowercased, validated)",
+        "Rows with missing/invalid email are added to errors, not customers",
+        "External IDs default to '<importLabel>:line<lineNumber>' when externalIdColumn missing or empty",
+        "displayName and notes are null when column missing or cell empty",
+        "raw field contains all field mappings from the row"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readExternalId",
+      "description": "Reads external ID from CSV row, falling back to synthetic ID based on import label and line number if column is missing or empty",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "CsvRow",
+          "required": true,
+          "default": "",
+          "description": "CSV row to read from",
+          "validators": []
+        },
+        {
+          "name": "mapping",
+          "type_ref": "CsvCustomerMapping",
+          "required": true,
+          "default": "",
+          "description": "Column mapping configuration",
+          "validators": []
+        },
+        {
+          "name": "importLabel",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Label for synthetic ID generation",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns trimmed cell value if externalIdColumn is set and cell is non-empty",
+        "Returns '<importLabel>:line<lineNumber>' if externalIdColumn missing or cell empty"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "readNullable",
+      "description": "Reads optional string value from CSV row, returning null if column is undefined or cell is empty after trimming",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "CsvRow",
+          "required": true,
+          "default": "",
+          "description": "CSV row to read from",
+          "validators": []
+        },
+        {
+          "name": "column",
+          "type_ref": "string | undefined",
+          "required": true,
+          "default": "",
+          "description": "Column name to read (optional)",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null if column is undefined",
+        "Returns null if cell is empty after trimming",
+        "Returns trimmed cell value otherwise"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "normalizeEmail",
+      "description": "Normalizes and validates email addresses. Trims whitespace, converts to lowercase, and validates against conservative regex pattern requiring local@domain.tld format with at least one dot in domain",
+      "inputs": [
+        {
+          "name": "raw",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Raw email string from CSV",
+          "validators": []
+        }
+      ],
+      "output_type": "string | null",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns null for empty or whitespace-only input",
+        "Returns null for invalid email shapes (missing @, multiple @, no domain dot, etc.)",
+        "Returns trimmed and lowercased email for valid input",
+        "Validation pattern: /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "EMAIL_SHAPE constant regex pattern: /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/",
+    "UTF-8 BOM character: \\ufeff",
+    "Synthetic external ID format: '<importLabel>:line<lineNumber>'",
+    "Line numbers are always 1-indexed",
+    "Empty rows (all cells empty) are skipped during parsing",
+    "Header values are always trimmed",
+    "Cell values preserve whitespace (operators sometimes have leading-space addresses)",
+    "Doubled quotes (\"\") inside quoted fields represent escaped quotes",
+    "CRLF (\\r\\n) treated as single line ending",
+    "Email normalization always trims and lowercases",
+    "Fields map is empty when hasHeader=false"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

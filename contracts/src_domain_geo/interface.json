@@ -1,0 +1,159 @@
+{
+  "component_id": "src_domain_geo",
+  "name": "Geo Distance and Drive Time Calculator",
+  "description": "Pure geo helpers providing haversine great-circle distance calculation and crude drive-time estimation. Shared by routing kernel (distance-from-site scoring) and Scheduler agent (drive time between back-to-back appointments). Uses haversine + constant 25 mph average speed for Phase 1; no Distance Matrix API integration yet.",
+  "version": 1,
+  "types": [],
+  "functions": [
+    {
+      "name": "haversineMiles",
+      "description": "Calculates great-circle distance in statute miles between two lat/lng points using the haversine formula. Decimal degrees format: latitude in [-90, 90], longitude in [-180, 180].",
+      "inputs": [
+        {
+          "name": "lat1",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Latitude of first point in decimal degrees",
+          "validators": []
+        },
+        {
+          "name": "lng1",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Longitude of first point in decimal degrees",
+          "validators": []
+        },
+        {
+          "name": "lat2",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Latitude of second point in decimal degrees",
+          "validators": []
+        },
+        {
+          "name": "lng2",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Longitude of second point in decimal degrees",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [
+        "lat1 and lat2 should be in range [-90, 90]",
+        "lng1 and lng2 should be in range [-180, 180]",
+        "All inputs should be valid numbers"
+      ],
+      "postconditions": [
+        "Returns non-negative distance in statute miles",
+        "Distance between identical points is 0",
+        "Result is based on Earth radius of 3958.7613 miles"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    },
+    {
+      "name": "estimateDriveMinutes",
+      "description": "Returns drive time in minutes between two lat/lng points. Crude approximation using haversine distance + constant 25 mph average speed. Rounded to whole minutes. Useful for 'is this two-stop route plausible?' judgments. Agent prompt explicitly notes this is approximate.",
+      "inputs": [
+        {
+          "name": "lat1",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Latitude of starting point in decimal degrees",
+          "validators": []
+        },
+        {
+          "name": "lng1",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Longitude of starting point in decimal degrees",
+          "validators": []
+        },
+        {
+          "name": "lat2",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Latitude of ending point in decimal degrees",
+          "validators": []
+        },
+        {
+          "name": "lng2",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "Longitude of ending point in decimal degrees",
+          "validators": []
+        }
+      ],
+      "output_type": "number",
+      "error_cases": [],
+      "preconditions": [
+        "lat1 and lat2 should be in range [-90, 90]",
+        "lng1 and lng2 should be in range [-180, 180]",
+        "All inputs should be valid numbers"
+      ],
+      "postconditions": [
+        "Returns whole number of minutes (rounded)",
+        "Drive time >= 0",
+        "Result assumes urban-average speed of 25 mph",
+        "Sub-minute precision is intentionally discarded"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": null,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "EARTH_MILES = 3958.7613 (Earth radius in statute miles)",
+    "AVG_DRIVE_MPH = 25 (conservative urban-average drive speed)",
+    "toRad conversion factor = Math.PI / 180",
+    "Distance calculations are pure functions with no state",
+    "All calculations use statute miles as distance unit",
+    "Drive time estimation trades accuracy for simplicity in Phase 1"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "Pure mathematical functions with no data persistence or external reads",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "geo_distance",
+      "drive_time_estimation"
+    ],
+    "rationale": "Authoritative source for distance and drive-time calculations in routing kernel and Scheduler agent"
+  }
+}

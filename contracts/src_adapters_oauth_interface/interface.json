@@ -1,0 +1,330 @@
+{
+  "component_id": "src_adapters_oauth_interface",
+  "name": "OAuth Provider Interface",
+  "description": "Defines the interface contract for OAuth provider implementations. Each vendor (Google, Intuit, etc.) implements this interface. Domain code never imports vendor-specific OAuth logic—only the adapter does. Provides type definitions for token sets, authentication URL building, code exchange, and token refresh operations.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TokenSet",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "accessToken",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The OAuth access token",
+          "validators": []
+        },
+        {
+          "name": "refreshToken",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "The refresh token, if provided by the OAuth provider",
+          "validators": []
+        },
+        {
+          "name": "expiresAt",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Expiration timestamp for the access token",
+          "validators": []
+        },
+        {
+          "name": "scope",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth scopes granted",
+          "validators": []
+        },
+        {
+          "name": "tokenType",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Token type, typically 'Bearer'",
+          "validators": []
+        },
+        {
+          "name": "idToken",
+          "type_ref": "string | null",
+          "required": true,
+          "default": "",
+          "description": "OpenID Connect ID token, if applicable",
+          "validators": []
+        },
+        {
+          "name": "extra",
+          "type_ref": "Record<string, string>",
+          "required": true,
+          "default": "",
+          "description": "Vendor-specific extras (e.g., Intuit realmId)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Represents an OAuth token set returned by a provider, including access token, refresh token, expiration, and vendor-specific extras.",
+      "owner_component": ""
+    },
+    {
+      "name": "BuildAuthUrlArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "state",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "CSRF protection state parameter",
+          "validators": []
+        },
+        {
+          "name": "redirectUri",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth callback redirect URI",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for building an OAuth authorization URL.",
+      "owner_component": ""
+    },
+    {
+      "name": "ExchangeCodeArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "code",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Authorization code from OAuth callback",
+          "validators": []
+        },
+        {
+          "name": "redirectUri",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Redirect URI used in the authorization request",
+          "validators": []
+        },
+        {
+          "name": "callbackParams",
+          "type_ref": "Record<string, string>",
+          "required": false,
+          "default": "",
+          "description": "Additional callback query params (e.g., realmId for Intuit)",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for exchanging an authorization code for tokens.",
+      "owner_component": ""
+    },
+    {
+      "name": "OauthProvider",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "OAuth vendor identifier (e.g., 'google', 'intuit')",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Interface contract for OAuth provider implementations. Each vendor implements this interface to provide OAuth flows.",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "buildAuthUrl",
+      "description": "Constructs the OAuth authorization URL for initiating the OAuth flow. The URL directs the user to the provider's authorization page.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "BuildAuthUrlArgs",
+          "required": true,
+          "default": "",
+          "description": "Arguments containing state and redirect URI",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "args.state must be a non-empty string for CSRF protection",
+        "args.redirectUri must be a valid URI matching the registered OAuth redirect URI"
+      ],
+      "postconditions": [
+        "Returns a valid OAuth authorization URL as a string",
+        "URL contains state and redirect_uri parameters"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "exchangeCodeForTokens",
+      "description": "Exchanges an authorization code for OAuth tokens. Makes a network call to the OAuth provider's token endpoint.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "ExchangeCodeArgs",
+          "required": true,
+          "default": "",
+          "description": "Arguments containing authorization code, redirect URI, and optional callback parameters",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TokenSet>",
+      "error_cases": [
+        {
+          "name": "InvalidCode",
+          "condition": "Authorization code is invalid or expired",
+          "error_type": "OAuthError",
+          "error_data": {}
+        },
+        {
+          "name": "NetworkError",
+          "condition": "Network request to OAuth provider fails",
+          "error_type": "NetworkError",
+          "error_data": {}
+        },
+        {
+          "name": "InvalidGrant",
+          "condition": "OAuth provider rejects the authorization grant",
+          "error_type": "OAuthError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.code must be a valid authorization code from the OAuth callback",
+        "args.redirectUri must match the URI used in the authorization request",
+        "Authorization code must not be expired"
+      ],
+      "postconditions": [
+        "Returns a TokenSet containing access token and optional refresh token",
+        "TokenSet.accessToken is non-empty",
+        "TokenSet.scope reflects the granted permissions"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP POST request to OAuth provider's token endpoint"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "OAuth provider token endpoint",
+          "description": "Exchanges authorization code for tokens"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "refreshAccessToken",
+      "description": "Refreshes an expired access token using a refresh token. Makes a network call to the OAuth provider's token endpoint.",
+      "inputs": [
+        {
+          "name": "refreshToken",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The refresh token obtained from a previous token exchange",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TokenSet>",
+      "error_cases": [
+        {
+          "name": "InvalidRefreshToken",
+          "condition": "Refresh token is invalid or expired",
+          "error_type": "OAuthError",
+          "error_data": {}
+        },
+        {
+          "name": "NetworkError",
+          "condition": "Network request to OAuth provider fails",
+          "error_type": "NetworkError",
+          "error_data": {}
+        },
+        {
+          "name": "TokenRevoked",
+          "condition": "Refresh token has been revoked by the provider or user",
+          "error_type": "OAuthError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "refreshToken must be a valid, non-expired refresh token",
+        "OAuth provider must support refresh token flow"
+      ],
+      "postconditions": [
+        "Returns a new TokenSet with a fresh access token",
+        "TokenSet.accessToken is non-empty",
+        "May return a new refresh token (depending on provider)"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Makes HTTP POST request to OAuth provider's token endpoint"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "OAuth provider token endpoint",
+          "description": "Refreshes access token using refresh token"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [],
+  "dependency_contracts": {},
+  "invariants": [
+    "All TokenSet instances must have a non-empty accessToken",
+    "BuildAuthUrlArgs.state must be cryptographically random for security",
+    "ExchangeCodeArgs.redirectUri must match the URI used in buildAuthUrl",
+    "OauthProvider.vendor identifies the specific OAuth provider implementation"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [],
+    "writes": [],
+    "rationale": "This is a pure interface definition with no data persistence. Implementations may read/write OAuth tokens, but the interface itself has no data access.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "oauth_provider_abstraction"
+    ],
+    "rationale": "This interface owns the contract definition for OAuth provider implementations, ensuring vendor-specific logic is isolated from domain code"
+  }
+}

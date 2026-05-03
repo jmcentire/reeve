@@ -1,0 +1,468 @@
+{
+  "component_id": "src_adapters_email_gmail-outbound",
+  "name": "Gmail Outbound Email Sender",
+  "description": "Gmail outbound sender adapter that authenticates as the operator's Gmail account using stored OAuth tokens. Sends emails via Gmail API where the message appears as sent by the authenticated operator. Omits the From header—Gmail fills it in with the authenticated user's primary address.",
+  "version": 1,
+  "types": [
+    {
+      "name": "GmailOutboundConfig",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "signet",
+          "type_ref": "SignetClient",
+          "required": true,
+          "default": "",
+          "description": "Client for token management and signing",
+          "validators": []
+        },
+        {
+          "name": "googleOauthProvider",
+          "type_ref": "OauthProvider",
+          "required": true,
+          "default": "",
+          "description": "Google OAuth provider for authentication",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": false,
+          "default": "",
+          "description": "Optional fetch implementation for testing",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Configuration for Gmail outbound sender with OAuth provider and token client",
+      "owner_component": ""
+    },
+    {
+      "name": "SendResponse",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Gmail message ID",
+          "validators": []
+        },
+        {
+          "name": "threadId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Gmail thread ID",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Response from Gmail API messages.send endpoint",
+      "owner_component": ""
+    },
+    {
+      "name": "GmailTenantSender",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "vendor",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Fixed value 'google' identifying the vendor",
+          "validators": []
+        },
+        {
+          "name": "config",
+          "type_ref": "GmailOutboundConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration containing OAuth and signet clients",
+          "validators": []
+        },
+        {
+          "name": "fetchImpl",
+          "type_ref": "typeof fetch",
+          "required": true,
+          "default": "",
+          "description": "Fetch implementation resolved from config or global",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Gmail implementation of TenantEmailSender that sends emails via Gmail API",
+      "owner_component": ""
+    },
+    {
+      "name": "TenantOutboundEmail",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "to",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Recipient email address",
+          "validators": []
+        },
+        {
+          "name": "subject",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Email subject line",
+          "validators": []
+        },
+        {
+          "name": "bodyText",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Plain text email body",
+          "validators": []
+        },
+        {
+          "name": "cc",
+          "type_ref": "string[]",
+          "required": false,
+          "default": "",
+          "description": "CC recipients",
+          "validators": []
+        },
+        {
+          "name": "inReplyToMessageId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Message ID being replied to",
+          "validators": []
+        },
+        {
+          "name": "externalThreadId",
+          "type_ref": "string",
+          "required": false,
+          "default": "",
+          "description": "Gmail thread ID to append to",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Email message to send (imported type)",
+      "owner_component": "tenant-sender-interface"
+    },
+    {
+      "name": "TenantOutboundResult",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "externalId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Gmail message ID",
+          "validators": []
+        },
+        {
+          "name": "externalThreadId",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Gmail thread ID",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Result of sending an email (imported type)",
+      "owner_component": "tenant-sender-interface"
+    }
+  ],
+  "functions": [
+    {
+      "name": "buildRfc5322",
+      "description": "Builds an RFC 5322 email message from a TenantOutboundEmail. Creates a text-only message with minimal headers (To, Subject, optional CC and In-Reply-To). Omits From header—Gmail fills it in with the authenticated account.",
+      "inputs": [
+        {
+          "name": "msg",
+          "type_ref": "TenantOutboundEmail",
+          "required": true,
+          "default": "",
+          "description": "Email message with to, subject, bodyText and optional cc, inReplyToMessageId",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [
+        "msg.to must be present",
+        "msg.subject must be present",
+        "msg.bodyText must be present"
+      ],
+      "postconditions": [
+        "Returns valid RFC 5322 formatted message string",
+        "Lines are joined with CRLF (\\r\\n)",
+        "Subject header is encoded if non-ASCII",
+        "Message ID is wrapped in angle brackets if inReplyToMessageId is present",
+        "CC header is included only if msg.cc has length > 0",
+        "In-Reply-To and References headers added if inReplyToMessageId is present"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "wrapMessageId",
+      "description": "Wraps a message ID with angle brackets if it isn't already wrapped. Returns the ID unchanged if it already starts with '<' and ends with '>'.",
+      "inputs": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Message ID to wrap",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a string that starts with '<' and ends with '>'",
+        "If input already has angle brackets, returns input unchanged",
+        "Otherwise wraps input with <>"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "encodeHeader",
+      "description": "Encodes a Subject header in MIME base64 form (RFC 2047) if it contains non-ASCII characters. Returns value unchanged if it contains only ASCII printable characters (space through tilde).",
+      "inputs": [
+        {
+          "name": "value",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Header value to encode",
+          "validators": []
+        }
+      ],
+      "output_type": "string",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns input unchanged if value matches /^[ -~]*$/ (ASCII printable)",
+        "Returns =?utf-8?B?<base64>?= encoded form if value contains non-ASCII",
+        "Base64 encoding uses UTF-8 source encoding"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "GmailTenantSender.constructor",
+      "description": "Constructs a GmailTenantSender with the provided configuration. Sets vendor to 'google' and resolves fetchImpl from config or global fetch.",
+      "inputs": [
+        {
+          "name": "config",
+          "type_ref": "GmailOutboundConfig",
+          "required": true,
+          "default": "",
+          "description": "Configuration with signet, OAuth provider, and optional fetch implementation",
+          "validators": []
+        }
+      ],
+      "output_type": "GmailTenantSender",
+      "error_cases": [],
+      "preconditions": [
+        "config.signet must be present",
+        "config.googleOauthProvider must be present"
+      ],
+      "postconditions": [
+        "this.vendor is set to 'google'",
+        "this.fetchImpl is set to config.fetchImpl or global fetch",
+        "this.config is stored"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "this",
+          "description": "Initializes instance fields vendor, config, fetchImpl"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "GmailTenantSender.send",
+      "description": "Sends an email via Gmail API using OAuth-authenticated tenant credentials. Retrieves a fresh access token, builds RFC 5322 message, encodes as base64url, and POSTs to Gmail messages.send endpoint. Returns Gmail message ID and thread ID.",
+      "inputs": [
+        {
+          "name": "args",
+          "type_ref": "{ tenantId: TenantId; message: TenantOutboundEmail }",
+          "required": true,
+          "default": "",
+          "description": "Tenant ID and outbound email message",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantOutboundResult>",
+      "error_cases": [
+        {
+          "name": "GmailApiError",
+          "condition": "Gmail API returns non-OK status",
+          "error_type": "Error",
+          "error_data": {
+            "message": "gmail messages.send failed: <status> <response text>"
+          }
+        },
+        {
+          "name": "TokenRefreshError",
+          "condition": "ensureFreshAccessToken fails to get valid token",
+          "error_type": "Error",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "args.tenantId must be valid",
+        "args.message must have to, subject, bodyText",
+        "Tenant must have valid OAuth tokens in signet"
+      ],
+      "postconditions": [
+        "Returns { externalId: <gmail message id>, externalThreadId: <gmail thread id> }",
+        "Email is sent via Gmail API",
+        "If message.externalThreadId is present, email is added to that thread"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Calls ensureFreshAccessToken to refresh OAuth token if needed",
+        "Makes HTTP POST to https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        "Sends email from authenticated user's Gmail account"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "ensureFreshAccessToken",
+          "description": "Retrieves/refreshes OAuth access token"
+        },
+        {
+          "kind": "network_call",
+          "target": "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+          "description": "Sends email via Gmail API"
+        }
+      ],
+      "performance_budget": {
+        "p95_latency_ms": 5000,
+        "max_memory_mb": null,
+        "complexity": "O(1)"
+      }
+    }
+  ],
+  "dependencies": [
+    "../../domain/types",
+    "../../signet/interface",
+    "../../signet/token-refresh",
+    "../oauth/interface",
+    "./tenant-sender-interface",
+    "Buffer",
+    "fetch"
+  ],
+  "dependency_contracts": {
+    "../../signet/token-refresh": [
+      "ensureFreshAccessToken"
+    ],
+    "../../domain/types": [
+      "TenantId"
+    ],
+    "../../signet/interface": [
+      "SignetClient"
+    ],
+    "../oauth/interface": [
+      "OauthProvider"
+    ],
+    "./tenant-sender-interface": [
+      "TenantEmailSender",
+      "TenantOutboundEmail",
+      "TenantOutboundResult"
+    ]
+  },
+  "invariants": [
+    "GMAIL_API constant is 'https://gmail.googleapis.com/gmail/v1'",
+    "vendor field is always 'google'",
+    "From header is never included in RFC 5322 messages—Gmail fills it in",
+    "Content-Type is always 'text/plain; charset=utf-8' (text-only, no HTML)",
+    "MIME-Version is always '1.0'",
+    "Content-Transfer-Encoding is always '7bit'",
+    "Messages are base64url encoded before sending to Gmail API"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "OAuth tokens via signet"
+    ],
+    "writes": [],
+    "rationale": "Reads OAuth access tokens from signet to authenticate Gmail API requests. Does not write to any data tier—email sending is via external API.",
+    "side_effects": [
+      {
+        "type": "network_call",
+        "classification": "external_api",
+        "fields": [
+          "Gmail API"
+        ],
+        "rationale": "Sends emails via Gmail API using OAuth-authenticated requests"
+      },
+      {
+        "type": "token_refresh",
+        "classification": "credential_management",
+        "fields": [
+          "access_token"
+        ],
+        "rationale": "May refresh OAuth tokens via ensureFreshAccessToken before sending"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [],
+    "rationale": null
+  }
+}

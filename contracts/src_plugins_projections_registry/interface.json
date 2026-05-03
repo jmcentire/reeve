@@ -1,0 +1,248 @@
+{
+  "component_id": "src_plugins_projections_registry",
+  "name": "Projection Registry",
+  "description": "Registry for managing named projections - pure read functions that provide plugins with read-only, tenant-scoped views of Reeve's state. Enforces PII-tier access controls (T0/T1/T2) and prevents cross-tenant reads. Projections are registered by name and consumed through manifest-checked runtime access.",
+  "version": 1,
+  "types": [
+    {
+      "name": "TenantId",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Unique identifier for a tenant (imported from domain/types)",
+      "owner_component": ""
+    },
+    {
+      "name": "ProjectionFn",
+      "kind": "primitive",
+      "fields": [],
+      "item_type": "(tenantId: TenantId, args: Readonly<Record<string, unknown>>) => Promise<unknown>",
+      "variants": [],
+      "inner_types": [],
+      "description": "Function signature for projection implementations. Takes tenant context and args; returns a Promise of unknown shape. Must be pure read function that respects RLS.",
+      "owner_component": ""
+    },
+    {
+      "name": "ProjectionDefinition",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Dot-separated name following convention: <area>.<view> or <plugin-id>.<area>.<view>",
+          "validators": []
+        },
+        {
+          "name": "description",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Operator-readable description shown in install UI to explain what data plugin requests access to",
+          "validators": []
+        },
+        {
+          "name": "minimumTier",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Minimum tier required to consume projection: T0 (metadata), T1 (PII/message bodies), T2 (financial/health)",
+          "validators": [
+            {
+              "kind": "custom",
+              "expression": "value in ['T0', 'T1', 'T2']",
+              "error_message": "minimumTier must be one of: T0, T1, T2"
+            }
+          ]
+        },
+        {
+          "name": "fn",
+          "type_ref": "ProjectionFn",
+          "required": true,
+          "default": "",
+          "description": "The actual projection implementation function",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Complete definition of a projection including name, description, minimum tier, and implementation function",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "registerProjection",
+      "description": "Registers a new projection in the global registry. Throws error if a projection with the same name already exists.",
+      "inputs": [
+        {
+          "name": "def",
+          "type_ref": "ProjectionDefinition",
+          "required": true,
+          "default": "",
+          "description": "Complete projection definition to register",
+          "validators": []
+        }
+      ],
+      "output_type": "void",
+      "error_cases": [
+        {
+          "name": "DuplicateProjection",
+          "condition": "projections.has(def.name) === true",
+          "error_type": "Error",
+          "error_data": {
+            "message": "projection-registry: '{def.name}' already registered"
+          }
+        }
+      ],
+      "preconditions": [
+        "def.name must not already be registered in the projections map"
+      ],
+      "postconditions": [
+        "projections map contains def under key def.name",
+        "Future calls to getProjection(def.name) will return def"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [
+        "Mutates global projections Map by adding new entry"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "projections Map",
+          "description": "Adds new projection definition to global registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "__test_clearProjectionRegistry",
+      "description": "Clears all registered projections from the registry. Exported for test isolation only.",
+      "inputs": [],
+      "output_type": "void",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "projections map is empty",
+        "projections.size === 0"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [
+        "Clears global projections Map"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "projections Map",
+          "description": "Removes all entries from the registry"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getProjection",
+      "description": "Retrieves a projection definition by name. Returns undefined if not found.",
+      "inputs": [
+        {
+          "name": "name",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "The projection name to look up",
+          "validators": []
+        }
+      ],
+      "output_type": "ProjectionDefinition | undefined",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "If name exists in registry, returns corresponding ProjectionDefinition",
+        "If name does not exist, returns undefined",
+        "Does not modify registry state"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "listProjections",
+      "description": "Returns all registered projections sorted alphabetically by name.",
+      "inputs": [],
+      "output_type": "readonly ProjectionDefinition[]",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns array of all ProjectionDefinition objects in registry",
+        "Array is sorted by name using localeCompare",
+        "Array is a new copy (does not expose internal Map)"
+      ],
+      "idempotent": true,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../../domain/types"
+  ],
+  "dependency_contracts": {
+    "../../domain/types": [
+      "TenantId"
+    ]
+  },
+  "invariants": [
+    "projections Map keys always match the 'name' field of their corresponding ProjectionDefinition values",
+    "No two ProjectionDefinition objects in the registry share the same name",
+    "All registered projections have minimumTier values of exactly 'T0', 'T1', or 'T2'",
+    "Registry state persists across function calls (module-level singleton)",
+    "Projections are pure read functions - they never mutate state (enforced by convention, not by code)"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "projections Map (in-memory)"
+    ],
+    "writes": [
+      "projections Map (in-memory)"
+    ],
+    "rationale": "Registry module manages a singleton in-memory Map of projection definitions. Read operations query this Map; write operations (registerProjection, __test_clearProjectionRegistry) mutate it.",
+    "side_effects": [
+      {
+        "type": "state_mutation",
+        "classification": "in-memory",
+        "fields": [
+          "projections"
+        ],
+        "rationale": "The projections Map is mutated by registerProjection and __test_clearProjectionRegistry"
+      }
+    ]
+  },
+  "authority": {
+    "domains": [
+      "projection_registry"
+    ],
+    "rationale": "Owns the global registry of projection definitions and controls which projections are available for plugin consumption"
+  }
+}

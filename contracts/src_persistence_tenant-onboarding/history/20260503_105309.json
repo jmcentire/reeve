@@ -1,0 +1,350 @@
+{
+  "component_id": "src_persistence_tenant-onboarding",
+  "name": "Tenant Onboarding State Persistence",
+  "description": "Tracks progression through the eight-step v0.5 self-serve onboarding flow. Manages tenant onboarding state including current step, completed steps, step data, and completion timestamps. Written by the onboarder agent and Hono onboarding routes; read by resume-where-you-left-off functionality.",
+  "version": 1,
+  "types": [
+    {
+      "name": "Row",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Unique identifier for the onboarding state record",
+          "validators": []
+        },
+        {
+          "name": "tenant_id",
+          "type_ref": "string",
+          "required": true,
+          "default": "",
+          "description": "Foreign key to tenant",
+          "validators": []
+        },
+        {
+          "name": "current_step",
+          "type_ref": "number",
+          "required": true,
+          "default": "",
+          "description": "The current step number (1-8) in the onboarding flow",
+          "validators": []
+        },
+        {
+          "name": "step_data",
+          "type_ref": "Record<string, unknown>",
+          "required": true,
+          "default": "",
+          "description": "Structured data collected from completed steps, keyed by step number",
+          "validators": []
+        },
+        {
+          "name": "completed_steps",
+          "type_ref": "readonly number[]",
+          "required": true,
+          "default": "",
+          "description": "Array of step numbers that have been completed",
+          "validators": []
+        },
+        {
+          "name": "completed_at",
+          "type_ref": "Date | null",
+          "required": true,
+          "default": "",
+          "description": "Timestamp when step 8 (final step) was completed, null if not yet complete",
+          "validators": []
+        },
+        {
+          "name": "created_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp of record creation",
+          "validators": []
+        },
+        {
+          "name": "updated_at",
+          "type_ref": "Date",
+          "required": true,
+          "default": "",
+          "description": "Timestamp of last update",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Internal database row representation of tenant onboarding state",
+      "owner_component": ""
+    },
+    {
+      "name": "RecordStepCompletionArgs",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "step",
+          "type_ref": "OnboardingStep",
+          "required": true,
+          "default": "",
+          "description": "The step number (1-8) that was just completed",
+          "validators": []
+        },
+        {
+          "name": "stepData",
+          "type_ref": "Readonly<Record<string, unknown>>",
+          "required": true,
+          "default": "",
+          "description": "The step's structured output data, merged into step_data under the string key matching the step number",
+          "validators": []
+        },
+        {
+          "name": "nextStep",
+          "type_ref": "OnboardingStep",
+          "required": true,
+          "default": "",
+          "description": "The step the operator should see next; for step 8 (final), pass 8 which triggers completed_at timestamp",
+          "validators": []
+        }
+      ],
+      "item_type": "",
+      "variants": [],
+      "inner_types": [],
+      "description": "Arguments for recording completion of an onboarding step",
+      "owner_component": ""
+    }
+  ],
+  "functions": [
+    {
+      "name": "rowToState",
+      "description": "Transforms a database Row into a TenantOnboardingState domain object by mapping snake_case fields to camelCase and casting types",
+      "inputs": [
+        {
+          "name": "row",
+          "type_ref": "Row",
+          "required": true,
+          "default": "",
+          "description": "Database row representation",
+          "validators": []
+        }
+      ],
+      "output_type": "TenantOnboardingState",
+      "error_cases": [],
+      "preconditions": [],
+      "postconditions": [
+        "Returns a TenantOnboardingState with all fields mapped from the input row",
+        "tenant_id is cast to TenantId type",
+        "current_step is cast to OnboardingStep type",
+        "completed_steps array elements are cast to OnboardingStep type"
+      ],
+      "idempotent": false,
+      "is_async": false,
+      "side_effects": [],
+      "structured_side_effects": [
+        {
+          "kind": "none",
+          "target": "",
+          "description": ""
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "getOnboardingState",
+      "description": "Returns the tenant's onboarding state row, or null if onboarding hasn't started yet. Used on every onboarding-route GET to decide which step to render.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant identifier to look up",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantOnboardingState | null>",
+      "error_cases": [
+        {
+          "name": "database_error",
+          "condition": "Database query fails or connection error occurs",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "Returns TenantOnboardingState if a row exists for the tenant",
+        "Returns null if no onboarding state exists for the tenant"
+      ],
+      "idempotent": false,
+      "is_async": true,
+      "side_effects": [
+        "Queries tenant_onboarding_state table via database client"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "network_call",
+          "target": "database",
+          "description": "SELECT query on tenant_onboarding_state table"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "ensureOnboardingState",
+      "description": "Idempotent operation: inserts a new onboarding state at currentStep=1 with empty stepData if missing, otherwise returns the existing row unchanged. Allows onboarding entry route to be safely re-hit without duplicating state.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant identifier",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantOnboardingState>",
+      "error_cases": [
+        {
+          "name": "no_row_returned",
+          "condition": "Upsert query returns no row (should never happen)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "upsert onboarding state returned no row"
+          }
+        },
+        {
+          "name": "database_error",
+          "condition": "Database query fails or connection error occurs",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [],
+      "postconditions": [
+        "A tenant_onboarding_state row exists for the given tenantId",
+        "If row was newly created, currentStep is initialized to 1 and stepData is empty",
+        "If row already existed, it is returned unchanged",
+        "Returns a valid TenantOnboardingState object"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Inserts row into tenant_onboarding_state table if not exists",
+        "Uses ON CONFLICT to make operation idempotent"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "writes_file",
+          "target": "database",
+          "description": "INSERT with ON CONFLICT on tenant_onboarding_state table"
+        }
+      ],
+      "performance_budget": null
+    },
+    {
+      "name": "recordStepCompletion",
+      "description": "Records one step finishing. Appends to completed_steps (unique-by-content), merges step_data, advances current_step to nextStep, and stamps completed_at when step 8 finishes. Idempotent: re-recording the same step is a no-op for completed_steps but still merges any newer stepData.",
+      "inputs": [
+        {
+          "name": "tenantId",
+          "type_ref": "TenantId",
+          "required": true,
+          "default": "",
+          "description": "The tenant identifier",
+          "validators": []
+        },
+        {
+          "name": "args",
+          "type_ref": "RecordStepCompletionArgs",
+          "required": true,
+          "default": "",
+          "description": "Step completion details including step number, step data, and next step",
+          "validators": []
+        }
+      ],
+      "output_type": "Promise<TenantOnboardingState>",
+      "error_cases": [
+        {
+          "name": "no_row_matched",
+          "condition": "UPDATE query returns no rows (tenant_id not found)",
+          "error_type": "Error",
+          "error_data": {
+            "message": "record step completion: no row matched"
+          }
+        },
+        {
+          "name": "database_error",
+          "condition": "Database query fails or connection error occurs",
+          "error_type": "DatabaseError",
+          "error_data": {}
+        }
+      ],
+      "preconditions": [
+        "A tenant_onboarding_state row must exist for the given tenantId"
+      ],
+      "postconditions": [
+        "The completed step is added to completed_steps array (deduplicated)",
+        "stepData for the completed step is merged into step_data under the step number key",
+        "current_step is updated to args.nextStep",
+        "If args.step === 8 and completed_at is null, completed_at is set to current timestamp",
+        "If args.step === 8 and completed_at is already set, it remains unchanged",
+        "Returns updated TenantOnboardingState"
+      ],
+      "idempotent": true,
+      "is_async": true,
+      "side_effects": [
+        "Updates tenant_onboarding_state row: step_data, completed_steps, current_step, and potentially completed_at"
+      ],
+      "structured_side_effects": [
+        {
+          "kind": "mutates_state",
+          "target": "database",
+          "description": "UPDATE on tenant_onboarding_state table modifying step progression and completion data"
+        }
+      ],
+      "performance_budget": null
+    }
+  ],
+  "dependencies": [
+    "../domain/types",
+    "./tenant-context"
+  ],
+  "dependency_contracts": {
+    "../domain/types": [
+      "OnboardingStep",
+      "TenantId",
+      "TenantOnboardingState"
+    ],
+    "./tenant-context": [
+      "withTenant"
+    ]
+  },
+  "invariants": [
+    "COLUMNS constant defines the exact column list for all SELECT and RETURNING clauses",
+    "OnboardingStep range is 1-8 (eight-step flow)",
+    "Step 8 is the terminal/final step that triggers completed_at timestamp",
+    "completed_steps array is always sorted and deduplicated",
+    "step_data keys are string representations of step numbers",
+    "completed_at can only transition from null to a timestamp, never back to null"
+  ],
+  "requires": [],
+  "processing_register": "",
+  "data_access": {
+    "reads": [
+      "tenant_onboarding_state table"
+    ],
+    "writes": [
+      "tenant_onboarding_state table"
+    ],
+    "rationale": "Persistence layer for tenant onboarding state. Reads current state to inform UI routing, writes to track step progression and completion.",
+    "side_effects": []
+  },
+  "authority": {
+    "domains": [
+      "tenant onboarding state"
+    ],
+    "rationale": "Authoritative source for tracking tenant progression through the v0.5 self-serve onboarding flow. Owns the lifecycle of onboarding state from initialization to completion."
+  }
+}
