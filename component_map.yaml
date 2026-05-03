@@ -46,6 +46,28 @@ persistence_layer:
     governance: ["pact", "ledger", "tessera"]
     note: "RLS-scoped per business table. Auth pool is privileged and bypasses RLS for auth flows only."
 
+bin_layer:
+  bin:
+    module: "reeve.bin"
+    purpose: "CLI entry points. simulate (runs simulation scenarios), poller (dev-time poller for QBO/Stripe imports), other operator-facing scripts."
+    dependencies: ["domain", "persistence", "agents", "simulation"]
+    governance: ["pact"]
+
+compliance_layer:
+  compliance:
+    module: "reeve.compliance"
+    purpose: "First-party compliance components: HIPAA, TCPA (via SMS keyword handlers), the registry that wires compliance components into the hypervisor's ship-time gate. Each component is a typed plugin that evaluates an action against tenant-component state."
+    dependencies: ["domain", "persistence"]
+    governance: ["pact", "ledger", "tessera"]
+    note: "First-party plugins by convention. Third-party compliance plugins go through the same interface but live in plugins/."
+
+storage_layer:
+  storage:
+    module: "reeve.storage"
+    purpose: "Cloudflare R2 adapter for voicemail recordings and import-source artifacts. Sibling of adapters/ but distinct because it does not implement a tenant-facing channel."
+    dependencies: ["domain"]
+    governance: ["agent_safe", "ledger"]
+
 agents_layer:
   agents_runtime:
     module: "reeve.agents.runtime"

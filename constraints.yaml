@@ -40,6 +40,9 @@ system_constraints:
     tenant_isolation: "row_level_security_plus_with_tenant_wrapper"
     multi_tenant: true
     self_hostable_path: "v2_same_codebase"
+    interface_implementation_pattern: "interface_plus_n_implementations_side_by_side_default_noop_in_dev"
+    memory_implementation_pattern: "every_external_adapter_exposes_a_memory_implementation_used_by_integration_tests"
+    simulation_runs_production_paths: "simulation_harness_calls_real_runReceptionist_decideAction_shipOutboundActions_no_mocks"
 
   agent_class_boundaries:
     receptionist:

@@ -50,8 +50,27 @@ typescript_models:
       variants: ["sms", "email", "voice"]
       classification: "INTERNAL"
     EventType:
-      variants: ["action_proposed", "action_decided", "action_shipped", "action_failed", "consent_granted", "consent_revoked", "phase_progressed", "phase_regressed", "compliance_activated", "compliance_deactivated"]
+      variants:
+        - "action_proposed"
+        - "action_decided"
+        - "action_shipped"
+        - "action_failed"
+        - "consent_granted"
+        - "consent_revoked"
+        - "consent_changed"
+        - "phase_progressed"
+        - "phase_regressed"
+        - "compliance_activated"
+        - "compliance_deactivated"
+        - "customer_dedup"
+        - "voicemail_received"
+        - "import_completed"
+        - "ticket_created"
+        - "ticket_assigned"
+        - "ticket_completed"
+        - "ticket_cancelled"
       classification: "INTERNAL"
+      note: "List harmonized with pact-adopt extraction (2026-05-03) plus v0.6 ticket events."
 
   core_models:
     Action:
