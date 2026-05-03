@@ -7,11 +7,11 @@ export {
   __test_setApprenticeClient,
   type ApprenticeClient,
   getApprenticeClient,
-} from './client.ts';
+} from './client.js';
 
-export { MemoryApprenticeClient } from './memory.ts';
+export { MemoryApprenticeClient } from './memory.js';
 
-export { emitDecisionFeedback } from './feedback.ts';
+export { emitDecisionFeedback } from './feedback.js';
 
 export {
   type ApprenticePhase,
@@ -27,4 +27,4 @@ export {
   type SkillStatus,
   type StatusReport,
   skillNameFor,
-} from './types.ts';
+} from './types.js';

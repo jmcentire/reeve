@@ -21,7 +21,7 @@
 // constructs the singleton from env. Tests inject a `MemoryClient`
 // (not in this file — see `memory.ts`).
 
-import { logger } from '../observability/logger.ts';
+import { logger } from '../observability/logger.js';
 import {
   ApprenticeError,
   type FeedbackRecord,
@@ -31,7 +31,7 @@ import {
   type SkillName,
   type SkillStatus,
   type StatusReport,
-} from './types.ts';
+} from './types.js';
 
 export interface ApprenticeClient {
   run(input: RunInput): Promise<RunResult>;

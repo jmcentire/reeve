@@ -14,7 +14,7 @@
 
 import type {
   ApprenticeClient,
-} from './client.ts';
+} from './client.js';
 import {
   type ApprenticePhase,
   type FeedbackRecord,
@@ -24,7 +24,7 @@ import {
   type SkillName,
   type SkillStatus,
   type StatusReport,
-} from './types.ts';
+} from './types.js';
 
 interface SkillState {
   phase: ApprenticePhase;
