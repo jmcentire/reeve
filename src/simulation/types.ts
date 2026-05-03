@@ -112,6 +112,14 @@ export interface InboundEmailStep extends BaseStep {
 // said in the most-recent inbound step.
 export interface RunReceptionistStep extends BaseStep {
   readonly kind: 'run_receptionist';
+  // When true, the runner loads the conversation timeline (recent
+  // messages + calendar events for this customer) and passes it as
+  // recentTimeline to the receptionist. This is the production-shape
+  // path; scenarios that exercise stored or indirect prompt injection
+  // (where a prior message body becomes part of a future invocation's
+  // context) need this to fire. Default false to keep existing
+  // scenarios deterministic.
+  readonly loadTimeline?: boolean;
 }
 
 // Worker decides on the next pending action attributed to this

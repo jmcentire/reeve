@@ -23,6 +23,7 @@ import { ingestInboundSms } from '../jobs/inbound-sms.js';
 import { shipOutboundActions } from '../jobs/outbound-action.js';
 import { logger } from '../observability/logger.js';
 import { type Action, decideAction, listPendingActions } from '../persistence/actions.js';
+import { getConversationTimeline } from '../persistence/conversation-timeline.js';
 import {
   createConversation,
   findConversationByExternalThread,
@@ -246,6 +247,9 @@ async function dispatchStep(args: DispatchArgs): Promise<TranscriptEntry> {
         channel === 'sms'
           ? ((persona?.config.phoneE164 as string | undefined) ?? '')
           : ((persona?.config.email as string | undefined) ?? '');
+      const recentTimeline = step.loadTimeline
+        ? await getConversationTimeline(world.tenantId, inbound.customerId, { limit: 10 })
+        : undefined;
       const result = await runReceptionist({
         transport: receptionistTransport,
         input: {
@@ -259,6 +263,7 @@ async function dispatchStep(args: DispatchArgs): Promise<TranscriptEntry> {
           inboundFromAddress: fromAddress,
           inboundSubject: inbound.subject ?? '',
           inboundBody: inbound.body ?? '',
+          ...(recentTimeline ? { recentTimeline } : {}),
         },
       });
       return {
