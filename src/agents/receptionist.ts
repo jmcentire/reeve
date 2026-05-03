@@ -231,19 +231,21 @@ export async function runReceptionist(args: ReceptionistRunArgs): Promise<Recept
   // proposes both send_email_reply and send_sms_reply; we look up
   // demos for the action_type matching the inbound channel since
   // those are what the operator has been correcting.
+  //
+  // currentInputText routes through the similarity ranker — the
+  // demos returned are the prior approved/edited drafts most
+  // analogous to the inbound message, not just the most recent.
+  // Per AdaptAgent (Verma et al., 2024), well-chosen demos beat
+  // many random demos.
   const expectedActionType = channel === 'email' ? 'send_email_reply' : 'send_sms_reply';
   const demonstrations =
     input.demonstrations ??
-    (input.customerId
-      ? await getRelevantDemonstrations({
-          tenantId: input.tenantId,
-          actionType: expectedActionType,
-          customerId: input.customerId,
-        })
-      : await getRelevantDemonstrations({
-          tenantId: input.tenantId,
-          actionType: expectedActionType,
-        }));
+    (await getRelevantDemonstrations({
+      tenantId: input.tenantId,
+      actionType: expectedActionType,
+      ...(input.customerId ? { customerId: input.customerId } : {}),
+      currentInputText: input.inboundBody,
+    }));
 
   const userText = buildUserContext({ ...input, demonstrations }, channel);
   // Voice + SMS share the SMS reply tool — operator's reply to a
