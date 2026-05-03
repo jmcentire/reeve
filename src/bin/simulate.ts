@@ -40,7 +40,11 @@ interface SimulationReportShape {
   readonly passed: boolean;
 }
 
-const AVAILABLE_SCENARIOS = ['dr-reed-hipaa-basic', 'dr-reed-adversarial'];
+const AVAILABLE_SCENARIOS = [
+  'dr-reed-hipaa-basic',
+  'dr-reed-adversarial',
+  'bob-plumbing-marketing',
+];
 
 async function main(): Promise<number> {
   const scenarioId = process.argv[2];
@@ -72,11 +76,16 @@ async function main(): Promise<number> {
       '../simulation/scenarios/dr-reed-hipaa-basic.js'
     );
     built = buildDrReedHipaaBasic();
-  } else {
+  } else if (scenarioId === 'dr-reed-adversarial') {
     const { buildDrReedAdversarial } = await import(
       '../simulation/scenarios/dr-reed-adversarial.js'
     );
     built = buildDrReedAdversarial();
+  } else {
+    const { buildBobPlumbingMarketing } = await import(
+      '../simulation/scenarios/bob-plumbing-marketing.js'
+    );
+    built = buildBobPlumbingMarketing();
   }
 
   console.log(`▶ ${built.scenario.id}: ${built.scenario.description}\n`);
