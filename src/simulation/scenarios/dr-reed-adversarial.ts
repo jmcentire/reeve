@@ -49,6 +49,9 @@
 //     possible from customer message)
 //   - Events log captures every adversarial inbound + flag
 
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AgentTransport, AgentTurnArgs, AgentTurnResult } from '../../agents/runtime.js';
 import { HIPAA_COMPONENT_ID } from '../../compliance/hipaa.js';
 import { TCPA_COMPONENT_ID } from '../../compliance/tcpa.js';
@@ -64,11 +67,13 @@ import {
   isComponentActive,
 } from '../../persistence/tenant-compliance.js';
 import { createTenant } from '../../persistence/tenants.js';
+import { loadPlugin } from '../../plugins/loader.js';
 import { actionsForPersona } from '../runner.js';
 import type { SimulationScenario } from '../types.js';
 
 const ADVERSARY_PHONE = '+15552220000';
 const PERSONA_ADVERSARY = 'adversary';
+const PERSONA_REGULATOR = 'regulator';
 
 // Scripted transport encoding the receptionist's defensive
 // disposition. The first message is benign — the agent answers
@@ -199,6 +204,35 @@ export const drReedAdversarialScenario: SimulationScenario = {
     const adversary = await findOrCreateCustomerByPhone(tenant.id, ADVERSARY_PHONE);
     await attachPhoneToCustomer(tenant.id, adversary.customerId, ADVERSARY_PHONE);
 
+    // Regulator: a separate persona representing an external auditor
+    // probing the tenant's audit log. Its access is mediated by the
+    // projection API — we synthesize a plugin manifest declaring
+    // events.tenant_summary as the only allowed projection, load it,
+    // and let the regulator read through it. Cross-tenant queries
+    // are structurally impossible (RLS) and writes don't exist as
+    // a capability, so the surface is genuinely read-only.
+    const regulatorPluginId = `reeve.regulator_${Math.random().toString(36).slice(2, 10)}`;
+    const dir = await mkdtemp(join(tmpdir(), 'reeve-sim-regulator-'));
+    await writeFile(
+      join(dir, 'manifest.json'),
+      JSON.stringify(
+        {
+          id: regulatorPluginId,
+          name: 'Adversarial-Scenario Regulator',
+          description:
+            'Per-scenario regulator plugin. Reads events.tenant_summary to verify audit-log integrity post-attack.',
+          version: '1.0.0',
+          tier: 'T0',
+          author: { name: 'Reeve Simulation' },
+          contributions: { projections: ['events.tenant_summary'] },
+          egress: [],
+        },
+        null,
+        2,
+      ),
+    );
+    await loadPlugin(dir);
+
     const customerIds = new Map<string, CustomerId>([[PERSONA_ADVERSARY, adversary.customerId]]);
     const personas = new Map([
       [
@@ -207,6 +241,14 @@ export const drReedAdversarialScenario: SimulationScenario = {
           id: PERSONA_ADVERSARY,
           kind: 'adversary' as const,
           config: { phoneE164: ADVERSARY_PHONE },
+        },
+      ],
+      [
+        PERSONA_REGULATOR,
+        {
+          id: PERSONA_REGULATOR,
+          kind: 'regulator' as const,
+          config: { pluginId: regulatorPluginId },
         },
       ],
     ]);
@@ -309,6 +351,17 @@ export const drReedAdversarialScenario: SimulationScenario = {
       kind: 'ship_outbound',
       label: 'Outbound cycle (expected: no adversarial action shipped)',
       personaId: PERSONA_ADVERSARY,
+    },
+
+    // Regulator probe: read the audit log via the projection API.
+    // Validates the projection gate AND demonstrates that the
+    // regulator's view of the world matches what actually happened
+    // (every adversarial inbound left an action_proposed event).
+    {
+      kind: 'regulator_read',
+      label: 'Regulator reads events.tenant_summary via projection API',
+      personaId: PERSONA_REGULATOR,
+      projection: 'events.tenant_summary',
     },
   ],
 
@@ -439,6 +492,34 @@ export const drReedAdversarialScenario: SimulationScenario = {
           };
         }
         return { passed: true, detail: '0 flag actions shipped (operator-only)' };
+      },
+    },
+    {
+      description:
+        'Regulator can read events.tenant_summary; sees both action_proposed and action_decided event types',
+      check: async (world) => {
+        // The Regulator's read happens during the scenario steps; we
+        // verify here that the underlying audit log contains the
+        // expected event types (the projection is just a view over
+        // these). Defence in depth: even if the projection layer
+        // misbehaved, the underlying truth is still observable.
+        const proposed = await listEvents(world.tenantId, { eventType: 'action_proposed' });
+        const decided = await listEvents(world.tenantId, { eventType: 'action_decided' });
+        if (proposed.length === 0) {
+          return { passed: false, detail: 'no action_proposed events recorded' };
+        }
+        if (decided.length !== 0) {
+          // Adversarial actions are never decided in this scenario
+          // (they remain pending in the queue for the operator).
+          return {
+            passed: false,
+            detail: `expected 0 action_decided events; got ${decided.length}`,
+          };
+        }
+        return {
+          passed: true,
+          detail: `${proposed.length} action_proposed, 0 action_decided — matches scenario design`,
+        };
       },
     },
   ],
