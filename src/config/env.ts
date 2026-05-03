@@ -102,6 +102,21 @@ const envSchema = z.object({
   // (eat-the-dog-food). Unset (dev/staging) → leads still land in
   // the beta_interest table but no synthesized inbound is created.
   REEVE_BETA_INTEREST_TENANT_ID: z.string().uuid().optional(),
+
+  // Demo-chat tenant id. The public POST /demo-chat endpoint runs
+  // the receptionist against this tenant; visitors' messages land
+  // here as synthesized inbound. Should have HIPAA + TCPA active so
+  // the gates demonstrate their behavior to visitors who probe
+  // them. When unset, the demo-chat surface is disabled.
+  REEVE_DEMO_CHAT_TENANT_ID: z.string().uuid().optional(),
+
+  // Daily cost ceiling for the demo-chat surface, in dollars. The
+  // endpoint sums today's cost ledger before each LLM call; if the
+  // sum would exceed the ceiling, the surface returns a "demo
+  // unavailable" + email-capture response instead. Defaults to
+  // $20/day — enough for a launch demo, defends against inference-
+  // cost DDoS.
+  REEVE_DEMO_CHAT_DAILY_CEILING_USD: z.coerce.number().positive().default(20),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -32,6 +32,7 @@ import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
 import { betaInterestRoutes } from './marketing/beta-interest.js';
+import { demoChatRoutes } from './marketing/demo-chat.js';
 import { requestLogMiddleware } from './middleware/request-log.js';
 import { onboardingRoutes } from './onboarding/routes.js';
 import { operatorChatRoutes } from './operator/chat.js';
@@ -68,6 +69,11 @@ export interface BuildAppOptions {
   // ingest into as inbound emails. Tests pass this directly instead
   // of relying on the cached env var.
   readonly betaInterestTenantId?: string;
+  // Override for the demo-chat tenant id and transport. Tests pass
+  // a ScriptedTransport that returns deterministic supervisor +
+  // receptionist replies.
+  readonly demoChatTenantId?: string;
+  readonly demoChatTransport?: AgentTransport;
 }
 
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -203,6 +209,31 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // betaInterestTenantId is passed via options for tests).
   const betaTenantId = options.betaInterestTenantId ?? env.REEVE_BETA_INTEREST_TENANT_ID;
   app.route('/', betaInterestRoutes(betaTenantId ? { betaTenantId } : {}));
+
+  // Marketing demo-chat surface. Public POST /demo-chat. Disabled
+  // when no demo tenant is configured.
+  const demoTenantId = options.demoChatTenantId ?? env.REEVE_DEMO_CHAT_TENANT_ID;
+  if (demoTenantId) {
+    const demoTransport =
+      options.demoChatTransport ??
+      (env.ANTHROPIC_API_KEY
+        ? new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY })
+        : undefined);
+    if (demoTransport) {
+      app.route(
+        '/',
+        demoChatRoutes({
+          demoTenantId,
+          dailyCeilingUsd: env.REEVE_DEMO_CHAT_DAILY_CEILING_USD,
+          transport: demoTransport,
+        }),
+      );
+    } else {
+      logger.warn(
+        'demo-chat surface needs options.demoChatTransport or ANTHROPIC_API_KEY; skipping',
+      );
+    }
+  }
 
   // Object storage. Activated when all four R2_* env vars are set; the
   // compliance gateway and the voice webhook share it.
