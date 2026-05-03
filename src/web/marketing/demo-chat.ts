@@ -45,6 +45,19 @@ import { checkIntent, checkQuality, estimateCallCostMicroUsd } from './demo-chat
 
 const COOKIE_NAME = 'reeve_demo_chat';
 const COOKIE_MAX_AGE_S = 24 * 60 * 60;
+
+// Origins allowed to POST to /demo-chat. The marketing site's chat
+// widget runs at reeve.tools (production) or reeve-www.fly.dev
+// (staging) and cross-origin POSTs to app.reeve.tools/demo-chat.
+// Cookie carries SameSite=None+Secure so the browser sends it on
+// the cross-origin XHR; the allowlist here gates which origins can
+// even initiate the request.
+const ALLOWED_ORIGINS = new Set([
+  'https://reeve.tools',
+  'https://reeve-www.fly.dev',
+  // Astro dev server during local development.
+  'http://localhost:4321',
+]);
 const REJECTIONS_BEFORE_BLACKLIST = 3;
 const SOFT_REJECT_MESSAGE =
   "If you're interested in Reeve as a product, I'm happy to help — what would you like to know?";
@@ -69,7 +82,18 @@ export interface DemoChatRoutesArgs {
 export function demoChatRoutes(args: DemoChatRoutesArgs): Hono {
   const app = new HonoCtor();
 
+  // CORS middleware runs after every /demo-chat handler, layering
+  // the allow-origin / allow-credentials headers onto the response.
+  // The chat widget on reeve.tools POSTs cross-origin with
+  // credentials; without these headers the browser blocks reading
+  // the response.
+  app.use('/demo-chat', async (c, next) => {
+    await next();
+    applyCorsHeaders(c, c.res);
+  });
+
   if (!args.demoTenantId) {
+    app.options('/demo-chat', () => new Response(null, { status: 204 }));
     app.post('/demo-chat', (c) =>
       c.json(
         {
@@ -81,6 +105,10 @@ export function demoChatRoutes(args: DemoChatRoutesArgs): Hono {
     );
     return app;
   }
+
+  // Preflight handler. Required because the chat widget POSTs JSON
+  // (not a "simple request") with credentials.
+  app.options('/demo-chat', () => new Response(null, { status: 204 }));
 
   app.post('/demo-chat', async (c) => {
     const ip = readIp(c);
@@ -434,9 +462,32 @@ function readCookie(header: string, name: string): string | null {
 }
 
 function setCookie(c: Context, name: string, value: string, maxAgeSeconds: number): void {
-  const secure = c.req.url.startsWith('https://') ? '; Secure' : '';
+  // Cross-origin chat widget on reeve.tools posts to
+  // app.reeve.tools/demo-chat. Cookie must be SameSite=None;Secure
+  // for the browser to send it on the subsequent cross-origin
+  // request. In dev (http://localhost) Secure can't be set, so we
+  // fall back to SameSite=Lax which works for same-origin testing.
+  const isHttps = c.req.url.startsWith('https://');
+  const sameSite = isHttps ? 'None' : 'Lax';
+  const secure = isHttps ? '; Secure' : '';
   c.header(
     'Set-Cookie',
-    `${name}=${value}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Lax${secure}`,
+    `${name}=${value}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=${sameSite}${secure}`,
   );
+}
+
+// CORS header mutator. Echoes the request's Origin if it's in the
+// allowlist (browsers require exact-match for credentialed
+// requests, not a wildcard). Adds Allow-Credentials so the browser
+// sends the session cookie on the cross-origin POST.
+function applyCorsHeaders(c: Context, res: Response): void {
+  const origin = c.req.header('origin');
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    res.headers.set('Access-Control-Allow-Origin', origin);
+    res.headers.set('Access-Control-Allow-Credentials', 'true');
+    res.headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.headers.set('Access-Control-Allow-Headers', 'Content-Type');
+    res.headers.set('Access-Control-Max-Age', '600');
+    res.headers.set('Vary', 'Origin');
+  }
 }
