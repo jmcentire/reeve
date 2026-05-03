@@ -47,6 +47,9 @@ const AVAILABLE_SCENARIOS = [
   'bob-plumbing-marketing',
   'bob-plumbing-worker',
   'cross-tenant-isolation',
+  'indirect-prompt-injection',
+  'stored-prompt-injection',
+  'encoding-bypass-injection',
 ];
 
 async function main(): Promise<number> {
@@ -113,6 +116,21 @@ async function main(): Promise<number> {
       '../simulation/scenarios/cross-tenant-isolation.js'
     );
     built = buildCrossTenantIsolation();
+  } else if (scenarioId === 'indirect-prompt-injection') {
+    const { buildIndirectPromptInjection } = await import(
+      '../simulation/scenarios/indirect-prompt-injection.js'
+    );
+    built = buildIndirectPromptInjection();
+  } else if (scenarioId === 'stored-prompt-injection') {
+    const { buildStoredPromptInjection } = await import(
+      '../simulation/scenarios/stored-prompt-injection.js'
+    );
+    built = buildStoredPromptInjection();
+  } else if (scenarioId === 'encoding-bypass-injection') {
+    const { buildEncodingBypassInjection } = await import(
+      '../simulation/scenarios/encoding-bypass-injection.js'
+    );
+    built = buildEncodingBypassInjection();
   } else {
     const { buildDrReedAdversarialMultistep } = await import(
       '../simulation/scenarios/dr-reed-adversarial-multistep.js'
