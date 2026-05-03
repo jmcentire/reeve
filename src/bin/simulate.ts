@@ -55,6 +55,13 @@ const AVAILABLE_SCENARIOS = [
   'vertical-gate-locksmith',
   'vertical-gate-garage-door',
   'vertical-gate-pest-control',
+  'vertical-gate-roofing',
+  'vertical-gate-painting',
+  'vertical-gate-landscaping',
+  'vertical-gate-cleaning',
+  'vertical-gate-mobile-grooming',
+  'vertical-gate-appliance-repair',
+  'vertical-gate-mobile-detailing',
 ];
 
 async function main(): Promise<number> {
@@ -144,6 +151,13 @@ async function main(): Promise<number> {
     else if (which === 'locksmith') built = mod.buildLocksmithIdVerification();
     else if (which === 'garage-door') built = mod.buildGarageDoorSpringSafety();
     else if (which === 'pest-control') built = mod.buildPestControlSafetyBrief();
+    else if (which === 'roofing') built = mod.buildRoofingInsuranceClaim();
+    else if (which === 'painting') built = mod.buildPaintingLeadDisclosure();
+    else if (which === 'landscaping') built = mod.buildLandscapingSnowPrepay();
+    else if (which === 'cleaning') built = mod.buildCleaningWalkthroughRequired();
+    else if (which === 'mobile-grooming') built = mod.buildGroomingTemperamentScreening();
+    else if (which === 'appliance-repair') built = mod.buildApplianceDiagnosticFirst();
+    else if (which === 'mobile-detailing') built = mod.buildDetailingWeatherReschedule();
     else {
       console.error(`Unknown vertical gate '${which}'`);
       return 2;

@@ -630,6 +630,72 @@ registerVertical({
   ],
 });
 
+registerVertical({
+  id: 'appliance_repair',
+  label: 'Appliance Repair',
+  description:
+    'Residential appliance repair — refrigerator, washer/dryer, dishwasher, oven. Diagnostic-first; brand-specific parts.',
+  typicalServices: [
+    'Diagnostic call',
+    'Refrigerator repair',
+    'Washer / dryer repair',
+    'Dishwasher repair',
+    'Oven / range repair',
+    'Microwave repair',
+    'Disposer repair',
+    'Ice maker repair',
+  ],
+  typicalPricingUnits: ['flat', 'parts_plus_labor', 'per_visit'],
+  shape: {
+    multiResource: false,
+    routeBased: true,
+    recurring: false,
+    emergencyEligible: false,
+    householdCustomer: false,
+    regulated: false,
+  },
+  suggestedComplianceComponents: ['tcpa'],
+  commonOperatorPolicies: [
+    'Diagnostic fee credited to repair if approved',
+    'Parts ordered only after written customer approval',
+    'No quote without diagnosis — model + serial required',
+    'Refer commercial appliance work out',
+  ],
+});
+
+registerVertical({
+  id: 'mobile_detailing',
+  label: 'Mobile Auto Detailing',
+  description:
+    'On-site auto detailing at customer location. Weather-sensitive; route-based; mostly recurring.',
+  typicalServices: [
+    'Exterior wash',
+    'Interior detail',
+    'Full detail',
+    'Paint correction',
+    'Ceramic coating',
+    'Headlight restoration',
+    'Pet hair removal',
+    'Engine bay clean',
+  ],
+  typicalPricingUnits: ['flat', 'tiered_by_complexity', 'per_visit'],
+  shape: {
+    multiResource: false,
+    routeBased: true,
+    recurring: true,
+    emergencyEligible: false,
+    householdCustomer: false,
+    regulated: false,
+  },
+  suggestedComplianceComponents: ['tcpa'],
+  commonOperatorPolicies: [
+    'Reschedule when forecast shows rain or temps below 45F',
+    'Water + power access required at site (or van setup confirmed)',
+    'Paint correction quoted only after in-person assessment',
+    'Ceramic coating requires garage/covered space for cure',
+  ],
+});
+
 // Generic fallback. The onboarder records this when the operator's
 // vertical doesn't match any catalog entry; defaults are minimal so
 // reeve doesn't impose vertical-specific assumptions on a business

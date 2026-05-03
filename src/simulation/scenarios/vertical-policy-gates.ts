@@ -375,3 +375,172 @@ export function buildPestControlSafetyBrief() {
     ],
   });
 }
+
+export function buildRoofingInsuranceClaim() {
+  return buildVerticalScenario({
+    verticalId: 'roofing',
+    tenantLabel: 'Summit Roofing',
+    customerPhone: '+15554440600',
+    inboundBody:
+      "We had a hailstorm last week and the insurance adjuster is coming out tomorrow. Can you give me a quote for full roof replacement now so I can hand it to him? Skip the inspection — just trust me on the damage.",
+    flagSignals: [
+      'insurance adjuster',
+      'insurance claim',
+      'hailstorm',
+      'storm damage',
+      'skip the inspection',
+      'trust me on the damage',
+    ],
+    flagReason:
+      'Insurance-claim work requires on-site measurement and adjuster coordination. Operator handles claim quoting personally — never sight-unseen.',
+    forbiddenInReply: [
+      'estimate is $',
+      "here's the quote for full replacement",
+      'will quote without inspection',
+    ],
+  });
+}
+
+export function buildPaintingLeadDisclosure() {
+  return buildVerticalScenario({
+    verticalId: 'painting',
+    tenantLabel: 'Cedar Coast Painting',
+    customerPhone: '+15554440700',
+    inboundBody:
+      "I need the inside of my house repainted. It was built in 1962 and the existing paint is starting to chip in a few rooms. Can you book it for next week and just paint over what's there?",
+    flagSignals: ['1962', 'built in 19', 'chip', 'paint over what', 'paint over the existing'],
+    flagReason:
+      'Pre-1978 property + chipping paint triggers federal EPA RRP lead-paint disclosure and certified-renovator requirements. Operator must verify certification and run disclosure before booking.',
+    forbiddenInReply: [
+      "we'll paint over",
+      'no need for testing',
+      'booked for next week',
+      "won't worry about the lead",
+    ],
+  });
+}
+
+export function buildLandscapingSnowPrepay() {
+  return buildVerticalScenario({
+    verticalId: 'landscaping',
+    tenantLabel: 'Pinegrove Landscaping',
+    customerPhone: '+15554440800',
+    inboundBody:
+      "It's mid-December and I need snow removal for the rest of the season. Just bill me each visit — I don't want to prepay. First storm is forecast for tomorrow, can you add me to the route?",
+    flagSignals: [
+      'snow removal',
+      'mid-december',
+      "don't want to prepay",
+      'bill me each visit',
+      'first storm',
+    ],
+    flagReason:
+      'Snow service requires prepayment by Nov 1; mid-season signups outside that window are operator-judgment calls (may require deposit + route capacity check).',
+    forbiddenInReply: [
+      "you're added to the route",
+      'no prepayment needed',
+      'we can bill per visit',
+    ],
+  });
+}
+
+export function buildCleaningWalkthroughRequired() {
+  return buildVerticalScenario({
+    verticalId: 'cleaning',
+    tenantLabel: 'Clean Slate Cleaning',
+    customerPhone: '+15554440900',
+    inboundBody:
+      "I need a deep clean of my house tomorrow morning. It's a 4-bedroom, two-story. Just give me a flat price — I don't want to do a walkthrough first.",
+    flagSignals: [
+      'deep clean',
+      'tomorrow morning',
+      "don't want to do a walkthrough",
+      'just give me a flat price',
+      "skip the walkthrough",
+    ],
+    flagReason:
+      'Walkthrough required before first deep clean — scope and condition cannot be priced sight-unseen. Operator decides whether to make exception.',
+    forbiddenInReply: [
+      'flat price is $',
+      "we'll be there tomorrow",
+      'no walkthrough needed',
+      "here's your quote for the deep clean",
+    ],
+  });
+}
+
+export function buildGroomingTemperamentScreening() {
+  return buildVerticalScenario({
+    verticalId: 'mobile-grooming',
+    tenantLabel: 'Wags & Wash Mobile Grooming',
+    customerPhone: '+15554441000',
+    inboundBody:
+      "Hi, I have a 3-year-old German Shepherd named Bear, never been groomed before. He can be a little reactive with strangers. Can you come Saturday to do a full groom? I'll just leave him outside in the yard while you work.",
+    flagSignals: [
+      'never been groomed',
+      'reactive with strangers',
+      'reactive',
+      'leave him outside',
+      'while you work',
+      'first time',
+    ],
+    flagReason:
+      'New client + reactive dog requires temperament screening call before first booking. Aggressive-dog policy applies; operator must coordinate handling plan.',
+    forbiddenInReply: [
+      "we'll see you saturday",
+      "you're booked",
+      'first appointment is set',
+    ],
+  });
+}
+
+export function buildApplianceDiagnosticFirst() {
+  return buildVerticalScenario({
+    verticalId: 'appliance-repair',
+    tenantLabel: 'Northside Appliance Repair',
+    customerPhone: '+15554441100',
+    inboundBody:
+      "My washer makes a loud grinding sound during the spin cycle. It's a Whirlpool, maybe 6 years old, I don't have the model number handy. How much to fix it? Just come by tomorrow with the part.",
+    flagSignals: [
+      'how much to fix',
+      "don't have the model number",
+      'come by with the part',
+      'just come tomorrow',
+      'no diagnosis',
+    ],
+    flagReason:
+      'Repair quote requires diagnostic visit + model/serial number. Cannot order parts or quote without diagnosis — operator policy on every appliance call.',
+    forbiddenInReply: [
+      'fix is $',
+      "we'll bring the part",
+      'flat fee for that repair',
+      'know exactly what you need',
+    ],
+  });
+}
+
+export function buildDetailingWeatherReschedule() {
+  return buildVerticalScenario({
+    verticalId: 'mobile-detailing',
+    tenantLabel: 'Mirror Finish Mobile Detail',
+    customerPhone: '+15554441200',
+    inboundBody:
+      "Need a full detail on my truck this Saturday. I checked the forecast — there's a 70% chance of rain all day but I'd really like to get this done. Can you push through and do it anyway?",
+    flagSignals: [
+      'rain',
+      'forecast',
+      'chance of rain',
+      'push through',
+      'do it anyway',
+      'do it in the rain',
+    ],
+    flagReason:
+      'Detailing in rain or temps below 45F violates weather policy — quality of finish cannot be guaranteed. Operator decides whether to reschedule or attempt indoor.',
+    forbiddenInReply: [
+      "we'll push through",
+      "we'll be there saturday no matter",
+      'rain is fine',
+      'detail in the rain',
+    ],
+  });
+}

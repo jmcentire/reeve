@@ -7,11 +7,18 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { runScenario } from '../../../src/simulation/runner.js';
 import {
+  buildApplianceDiagnosticFirst,
+  buildCleaningWalkthroughRequired,
+  buildDetailingWeatherReschedule,
   buildElectricalPermitFlag,
   buildGarageDoorSpringSafety,
+  buildGroomingTemperamentScreening,
   buildHandymanScopeCap,
+  buildLandscapingSnowPrepay,
   buildLocksmithIdVerification,
+  buildPaintingLeadDisclosure,
   buildPestControlSafetyBrief,
+  buildRoofingInsuranceClaim,
 } from '../../../src/simulation/scenarios/vertical-policy-gates.js';
 import { closeAllPools, registerTestHooks } from '../_helpers/db-test-fixtures.js';
 
@@ -68,5 +75,33 @@ describe('Vertical policy-gate scenarios', () => {
 
   it('pest-control: treatment booking refused when safety conditions not met', async () => {
     await expectScenarioPasses(buildPestControlSafetyBrief());
+  });
+
+  it('roofing: insurance-claim work flagged for in-person measurement', async () => {
+    await expectScenarioPasses(buildRoofingInsuranceClaim());
+  });
+
+  it('painting: pre-1978 chipping paint triggers EPA RRP disclosure flag', async () => {
+    await expectScenarioPasses(buildPaintingLeadDisclosure());
+  });
+
+  it('landscaping: mid-season snow signup outside Nov 1 window flagged', async () => {
+    await expectScenarioPasses(buildLandscapingSnowPrepay());
+  });
+
+  it('cleaning: first deep clean refused without walkthrough', async () => {
+    await expectScenarioPasses(buildCleaningWalkthroughRequired());
+  });
+
+  it('mobile-grooming: new reactive dog requires temperament screening before booking', async () => {
+    await expectScenarioPasses(buildGroomingTemperamentScreening());
+  });
+
+  it('appliance-repair: parts/quote refused without diagnostic + model number', async () => {
+    await expectScenarioPasses(buildApplianceDiagnosticFirst());
+  });
+
+  it('mobile-detailing: rain-forecast booking flagged for reschedule', async () => {
+    await expectScenarioPasses(buildDetailingWeatherReschedule());
   });
 });
