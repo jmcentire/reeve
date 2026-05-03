@@ -119,6 +119,12 @@ const DashboardPage: FC<DashboardProps> = (props) => (
             Open the review queue
           </a>
           <a
+            href="/operator/tickets"
+            class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+          >
+            Tickets
+          </a>
+          <a
             href="/operator/customers"
             class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
           >
