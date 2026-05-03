@@ -696,6 +696,132 @@ registerVertical({
   ],
 });
 
+registerVertical({
+  id: 'septic',
+  label: 'Septic Service',
+  description:
+    'Septic tank pumping, inspection, and emergency service. Permit-aware; environmental-regulated.',
+  typicalServices: [
+    'Routine pump-out',
+    'Septic inspection (real-estate)',
+    'Drain field assessment',
+    'Emergency backup callout',
+    'Riser install',
+    'Filter replacement',
+  ],
+  typicalPricingUnits: ['flat', 'per_visit', 'parts_plus_labor', 'per_minute_emergency'],
+  shape: {
+    multiResource: false,
+    routeBased: true,
+    recurring: true,
+    emergencyEligible: true,
+    householdCustomer: false,
+    regulated: true,
+  },
+  suggestedComplianceComponents: ['state_septic_licensing', 'tcpa', 'environmental_disposal_log'],
+  commonOperatorPolicies: [
+    'Real-estate inspections require permit verification before scheduling',
+    'Drain field repairs always quoted on-site',
+    'Disposal manifests filed per state schedule',
+    'Emergency surcharge for after-hours backup calls',
+  ],
+});
+
+registerVertical({
+  id: 'well_water',
+  label: 'Well & Water Systems',
+  description:
+    'Well pump, pressure tank, water filtration. Inspection-driven; some work requires licensed driller.',
+  typicalServices: [
+    'Pump replacement',
+    'Pressure tank install',
+    'Filtration system install',
+    'Water testing',
+    'Well inspection',
+    'Emergency no-water callout',
+  ],
+  typicalPricingUnits: ['flat', 'parts_plus_labor', 'per_minute_emergency'],
+  shape: {
+    multiResource: false,
+    routeBased: true,
+    recurring: false,
+    emergencyEligible: true,
+    householdCustomer: false,
+    regulated: true,
+  },
+  suggestedComplianceComponents: ['state_well_driller_licensing', 'tcpa', 'water_quality_reporting'],
+  commonOperatorPolicies: [
+    'Drilling work referred to licensed driller — not in-scope',
+    'Water-quality test required before filtration recommendation',
+    'Emergency no-water surcharge after-hours',
+    'Pump replacements quoted only after on-site assessment',
+  ],
+});
+
+registerVertical({
+  id: 'masonry',
+  label: 'Masonry',
+  description:
+    'Brick, stone, concrete repair and install. Mostly project work; weather-sensitive; on-site assessment required.',
+  typicalServices: [
+    'Chimney repair',
+    'Brick re-pointing',
+    'Stone wall repair',
+    'Concrete patio repair',
+    'Foundation crack assessment',
+    'Fireplace install',
+    'Retaining wall repair',
+  ],
+  typicalPricingUnits: ['flat', 'per_square_foot', 'parts_plus_labor', 'tiered_by_complexity'],
+  shape: {
+    multiResource: false,
+    routeBased: true,
+    recurring: false,
+    emergencyEligible: false,
+    householdCustomer: false,
+    regulated: false,
+  },
+  suggestedComplianceComponents: ['tcpa'],
+  commonOperatorPolicies: [
+    'No phone quoting — always on-site assessment for masonry work',
+    'Weather window: 45-90F, no rain forecast 48h after pour',
+    'Foundation cracks flagged for structural-engineer referral when severity exceeds threshold',
+    'Chimney work quoted with photo + on-site verification',
+  ],
+});
+
+registerVertical({
+  id: 'deck_building',
+  label: 'Deck Building & Repair',
+  description:
+    'Wood and composite decks. Permit-required for new builds; weather + season sensitive.',
+  typicalServices: [
+    'Deck inspection',
+    'Board replacement',
+    'Railing repair',
+    'New deck build',
+    'Deck staining / sealing',
+    'Composite-deck install',
+    'Pergola install',
+  ],
+  typicalPricingUnits: ['per_square_foot', 'flat', 'parts_plus_labor'],
+  shape: {
+    multiResource: false,
+    routeBased: true,
+    recurring: false,
+    emergencyEligible: false,
+    householdCustomer: false,
+    regulated: true,
+  },
+  suggestedComplianceComponents: ['state_contractor_licensing', 'tcpa'],
+  commonOperatorPolicies: [
+    'New builds require permit pull — flagged for operator handling',
+    'Stain / seal jobs only in dry-window forecast',
+    'Composite vs wood material decision flagged for in-person consult',
+    'Demo-and-rebuild quotes always on-site after measure',
+  ],
+});
+
 // Generic fallback. The onboarder records this when the operator's
 // vertical doesn't match any catalog entry; defaults are minimal so
 // reeve doesn't impose vertical-specific assumptions on a business

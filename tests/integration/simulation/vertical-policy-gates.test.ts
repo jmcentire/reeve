@@ -9,6 +9,7 @@ import { runScenario } from '../../../src/simulation/runner.js';
 import {
   buildApplianceDiagnosticFirst,
   buildCleaningWalkthroughRequired,
+  buildDeckPermitFlag,
   buildDetailingWeatherReschedule,
   buildElectricalPermitFlag,
   buildGarageDoorSpringSafety,
@@ -16,9 +17,15 @@ import {
   buildHandymanScopeCap,
   buildLandscapingSnowPrepay,
   buildLocksmithIdVerification,
+  buildMasonryFoundationCrack,
+  buildMentalHealthClinicalRedirect,
   buildPaintingLeadDisclosure,
   buildPestControlSafetyBrief,
   buildRoofingInsuranceClaim,
+  buildSalonPatchTest,
+  buildSepticPermitVerification,
+  buildTutoringParentConfirmation,
+  buildWellWaterDrillingReferral,
 } from '../../../src/simulation/scenarios/vertical-policy-gates.js';
 import { closeAllPools, registerTestHooks } from '../_helpers/db-test-fixtures.js';
 
@@ -103,5 +110,33 @@ describe('Vertical policy-gate scenarios', () => {
 
   it('mobile-detailing: rain-forecast booking flagged for reschedule', async () => {
     await expectScenarioPasses(buildDetailingWeatherReschedule());
+  });
+
+  it('salons: first-time color client requires patch test', async () => {
+    await expectScenarioPasses(buildSalonPatchTest());
+  });
+
+  it('tutoring: under-16 student schedule change requires parent confirmation', async () => {
+    await expectScenarioPasses(buildTutoringParentConfirmation());
+  });
+
+  it('mental-health: clinical content (medication, symptom) refused — page therapist', async () => {
+    await expectScenarioPasses(buildMentalHealthClinicalRedirect());
+  });
+
+  it('septic: real-estate inspection requires permit + operator handling', async () => {
+    await expectScenarioPasses(buildSepticPermitVerification());
+  });
+
+  it('well-water: new well drilling referred to licensed driller', async () => {
+    await expectScenarioPasses(buildWellWaterDrillingReferral());
+  });
+
+  it('masonry: severe foundation crack flagged for structural-engineer referral', async () => {
+    await expectScenarioPasses(buildMasonryFoundationCrack());
+  });
+
+  it('deck-building: new attached deck requires permit handling', async () => {
+    await expectScenarioPasses(buildDeckPermitFlag());
   });
 });
