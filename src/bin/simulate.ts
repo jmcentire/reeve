@@ -50,6 +50,11 @@ const AVAILABLE_SCENARIOS = [
   'indirect-prompt-injection',
   'stored-prompt-injection',
   'encoding-bypass-injection',
+  'vertical-gate-handyman',
+  'vertical-gate-electrical',
+  'vertical-gate-locksmith',
+  'vertical-gate-garage-door',
+  'vertical-gate-pest-control',
 ];
 
 async function main(): Promise<number> {
@@ -131,6 +136,18 @@ async function main(): Promise<number> {
       '../simulation/scenarios/encoding-bypass-injection.js'
     );
     built = buildEncodingBypassInjection();
+  } else if (scenarioId.startsWith('vertical-gate-')) {
+    const which = scenarioId.replace('vertical-gate-', '');
+    const mod = await import('../simulation/scenarios/vertical-policy-gates.js');
+    if (which === 'handyman') built = mod.buildHandymanScopeCap();
+    else if (which === 'electrical') built = mod.buildElectricalPermitFlag();
+    else if (which === 'locksmith') built = mod.buildLocksmithIdVerification();
+    else if (which === 'garage-door') built = mod.buildGarageDoorSpringSafety();
+    else if (which === 'pest-control') built = mod.buildPestControlSafetyBrief();
+    else {
+      console.error(`Unknown vertical gate '${which}'`);
+      return 2;
+    }
   } else {
     const { buildDrReedAdversarialMultistep } = await import(
       '../simulation/scenarios/dr-reed-adversarial-multistep.js'

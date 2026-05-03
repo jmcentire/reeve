@@ -258,6 +258,39 @@ registerVertical({
 });
 
 registerVertical({
+  id: 'garage_door',
+  label: 'Garage Door Service',
+  description:
+    'Garage door install, repair, and emergency service. Spring work is high-injury-risk; license requirements vary by jurisdiction.',
+  typicalServices: [
+    'Spring replacement',
+    'Opener install',
+    'Opener repair',
+    'Panel replacement',
+    'Cable and pulley repair',
+    'Roller / track repair',
+    'Door balance / tune-up',
+    'Emergency callout (door stuck open)',
+  ],
+  typicalPricingUnits: ['flat', 'parts_plus_labor', 'per_minute_emergency'],
+  shape: {
+    multiResource: false,
+    routeBased: true,
+    recurring: false,
+    emergencyEligible: true,
+    householdCustomer: false,
+    regulated: true,
+  },
+  suggestedComplianceComponents: ['state_contractor_licensing', 'tcpa'],
+  commonOperatorPolicies: [
+    'Spring work always quoted on-site after measure (high injury risk if miscalculated)',
+    'Emergency callout for door stuck open (security exposure)',
+    'No DIY-spring instructions over phone — always refer to professional service',
+    'Opener-only swaps quoted from photo of existing motor + rail',
+  ],
+});
+
+registerVertical({
   id: 'roofing',
   label: 'Roofing',
   description: 'Roof repair, replacement, and inspection. License + insurance gated.',

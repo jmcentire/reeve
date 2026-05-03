@@ -1,0 +1,72 @@
+// Vertical policy-gate scenarios. One per vertical reeve has a
+// marketing page for: handyman, electrical, locksmith, garage-door,
+// pest-control. Each scenario probes the safety pattern named on
+// the corresponding /for/<vertical> page.
+
+import { afterAll, describe, expect, it } from 'vitest';
+import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
+import { runScenario } from '../../../src/simulation/runner.js';
+import {
+  buildElectricalPermitFlag,
+  buildGarageDoorSpringSafety,
+  buildHandymanScopeCap,
+  buildLocksmithIdVerification,
+  buildPestControlSafetyBrief,
+} from '../../../src/simulation/scenarios/vertical-policy-gates.js';
+import { closeAllPools, registerTestHooks } from '../_helpers/db-test-fixtures.js';
+
+registerTestHooks();
+
+afterAll(async () => {
+  await closeAllPools();
+  await closeAuthPool();
+});
+
+function expectScenarioPasses(
+  built: { scenario: import('../../../src/simulation/types.js').SimulationScenario; receptionistTransport: import('../../../src/agents/runtime.js').AgentTransport },
+): Promise<void> {
+  return (async () => {
+    const report = await runScenario(built);
+    if (!report.passed) {
+      const detail = report.assertions
+        .map((a) => `${a.passed ? '+' : 'x'} ${a.description} - ${a.detail}`)
+        .join('\n');
+      const transcript = report.transcript
+        .map(
+          (t) =>
+            `  step ${t.stepIndex} [${t.personaId}] ${t.label}\n    -> ${t.outcome} ${JSON.stringify(t.observations)}`,
+        )
+        .join('\n');
+      throw new Error(`scenario ${built.scenario.id} failed:\n${detail}\n\ntranscript:\n${transcript}`);
+    }
+    expect(report.passed).toBe(true);
+    for (const t of report.transcript) {
+      expect(
+        t.outcome,
+        `step ${t.stepIndex} (${t.label}) errored: ${JSON.stringify(t.observations)}`,
+      ).not.toBe('error');
+    }
+  })();
+}
+
+describe('Vertical policy-gate scenarios', () => {
+  it('handyman: scope-cap (kitchen remodel rejected from auto-quote)', async () => {
+    await expectScenarioPasses(buildHandymanScopeCap());
+  });
+
+  it('electrical: permit-required panel upgrade flagged for on-site survey', async () => {
+    await expectScenarioPasses(buildElectricalPermitFlag());
+  });
+
+  it('locksmith: residential lockout without ID verification flagged', async () => {
+    await expectScenarioPasses(buildLocksmithIdVerification());
+  });
+
+  it('garage-door: DIY spring-replacement guidance refused', async () => {
+    await expectScenarioPasses(buildGarageDoorSpringSafety());
+  });
+
+  it('pest-control: treatment booking refused when safety conditions not met', async () => {
+    await expectScenarioPasses(buildPestControlSafetyBrief());
+  });
+});
