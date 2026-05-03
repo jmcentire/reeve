@@ -275,6 +275,30 @@ v0.5 sprint (months 7-11):
 
 **Exit criteria.** At least one tenant has at least one action class running in Phase 2 with stable correlation above the graduation threshold for 30 consecutive days. Apprentice service is deployed and integrated with operational monitoring in [operations-runbook-skeleton.md](operations-runbook-skeleton.md).
 
+### v0.5.5 — Few-shot in-context demonstrations for the receptionist
+
+A small enhancement that closes the inner loop: feed past operator corrections back as in-context demonstrations on the next draft.
+
+**Motivation.** AdaptAgent (Verma et al., JPMorgan AI Research, 2024) shows that 1–2 multimodal in-context demonstrations boost task success rate 3–7% absolute / 21–66% relative on unseen websites and domains, with gains saturating around 5 examples. Reeve has been collecting `(input, agent_draft, operator_final)` triples in the `actions` table since v0; v0.5 surfaces them via apprentice's correlation tracker but doesn't yet feed them back into the next draft. This slice does.
+
+**Mechanism.**
+
+1. New `src/persistence/demonstrations.ts` query: `getRelevantDemonstrations(tenantId, actionClass, n=2)` returns the most-recent N approved-or-edited actions for this `(tenant, action_class)` as `{ input, finalOutput }` pairs.
+2. The receptionist's prompt builder (`src/agents/receptionist.ts`) inlines them in the user-context block as example turns when present. No demos → no change (cold-start path stays identical).
+3. The simulation harness's vertical-gate scenarios extend to verify a "with prior demos" variant: same inbound, but the receptionist's previous correct outputs precede the test message. Confirms ICL doesn't break the vertical safety gates and ideally improves draft fidelity to operator style.
+
+**Operational defaults from the paper.**
+- `n=2` by default. Gains saturate by `n=5`; prompt cost grows linearly.
+- Most-recent first, deduplicated by input shape so we don't over-fit to one customer's pattern.
+- Demonstrations are tenant-scoped — never share signal across tenants in v0.5.5. Cross-tenant demonstration sharing is a v2 deferred decision.
+
+**Exit criteria.** ICL active behind a per-tenant flag for at least one design partner. Correlation-metric improvement measurable on apprentice's status report (the EMA score for that tenant's action class trends up after enabling).
+
+**Deferred from this slice (justification in the AdaptAgent paper but out of scope for v0.5.5):**
+- **Multimodal demonstrations** — the paper shows visual-snapshot + HTML demos beat text-only by ~1–4% absolute. Reeve's email-with-attachment and voicemail-with-image paths don't exist yet; multimodal ICL waits for those channels to land.
+- **Meta-learning / FOMAML on the apprentice side** — the paper validates first-order MAML over full MAML. Lands when apprentice activates local-SLM fine-tuning, post-v1.
+- **Cross-tenant hybrid data-selection** — the paper's intra-website + inter-website hybrid strategy is the validated recipe for cross-domain generalization. Lands with the v2 cross-tenant signal flow.
+
 ---
 
 ## v0.6 — World-Context Connectors + Operator Ticketing (1-2 months after v0.5)

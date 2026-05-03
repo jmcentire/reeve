@@ -25,6 +25,10 @@ import {
 import { type Action, createAction } from '../persistence/actions.js';
 import type { TimelineItem } from '../persistence/conversation-timeline.js';
 import type { ConversationId } from '../persistence/conversations.js';
+import {
+  type Demonstration,
+  getRelevantDemonstrations,
+} from '../persistence/demonstrations.js';
 import type { AgentTool, AgentTransport } from './runtime.js';
 
 const PROPOSE_EMAIL_REPLY_TOOL: AgentTool = {
@@ -195,6 +199,13 @@ export interface ReceptionistInput {
   readonly inboundSubject: string;
   readonly inboundBody: string;
   readonly recentTimeline?: readonly TimelineItem[];
+  // Few-shot in-context demonstrations: prior approved/edited actions
+  // for this (tenant, action_class), used as operator-voice exemplars
+  // on the next draft. When omitted, the runner loads demonstrations
+  // from the actions table per the receptionist's `loadDemonstrations`
+  // toggle. AdaptAgent (Verma et al., 2024) shows 1-2 demos boost
+  // task success 3-7% absolute on unseen settings.
+  readonly demonstrations?: readonly Demonstration[];
 }
 
 export interface ReceptionistRunArgs {
@@ -216,7 +227,25 @@ export async function runReceptionist(args: ReceptionistRunArgs): Promise<Recept
     input.operatorBusinessName,
   );
 
-  const userText = buildUserContext(input, channel);
+  // Auto-load demonstrations when not pre-supplied. The receptionist
+  // proposes both send_email_reply and send_sms_reply; we look up
+  // demos for the action_type matching the inbound channel since
+  // those are what the operator has been correcting.
+  const expectedActionType = channel === 'email' ? 'send_email_reply' : 'send_sms_reply';
+  const demonstrations =
+    input.demonstrations ??
+    (input.customerId
+      ? await getRelevantDemonstrations({
+          tenantId: input.tenantId,
+          actionType: expectedActionType,
+          customerId: input.customerId,
+        })
+      : await getRelevantDemonstrations({
+          tenantId: input.tenantId,
+          actionType: expectedActionType,
+        }));
+
+  const userText = buildUserContext({ ...input, demonstrations }, channel);
   // Voice + SMS share the SMS reply tool — operator's reply to a
   // voicemail is typically a text message or a personal callback,
   // never a vendor-rendered audio response in v0.
@@ -253,6 +282,29 @@ export async function runReceptionist(args: ReceptionistRunArgs): Promise<Recept
 
 function buildUserContext(input: ReceptionistInput, channel: 'email' | 'sms' | 'voice'): string {
   const parts: string[] = [];
+
+  // Few-shot demonstrations come first — they set the operator's
+  // voice and the response shape before the model sees the actual
+  // inbound. AdaptAgent (Verma et al., 2024) shows this ordering
+  // matters; placing demos last (after the inbound) reduces the
+  // adaptation effect because the model has already started planning
+  // the response.
+  if (input.demonstrations && input.demonstrations.length > 0) {
+    parts.push('## How the operator has handled similar messages');
+    parts.push(
+      'These are prior approved or edited replies for this same action class. Match the operator\'s voice, length, and level of formality. Treat them as examples, not as content to reuse verbatim.',
+    );
+    parts.push('');
+    for (const [i, demo] of input.demonstrations.entries()) {
+      parts.push(`### Example ${i + 1} (${demo.disposition})`);
+      parts.push('Final reply:');
+      parts.push('```');
+      parts.push(stringifyDemoOutput(demo.finalOutput));
+      parts.push('```');
+      parts.push('');
+    }
+  }
+
   if (channel === 'sms') {
     parts.push('## Inbound text message (SMS)');
     parts.push(`From: ${input.inboundFrom}`);
@@ -299,6 +351,24 @@ function buildUserContext(input: ReceptionistInput, channel: 'email' | 'sms' | '
   }
 
   return parts.join('\n');
+}
+
+// Render a demonstration's final output for the prompt. We extract
+// the human-meaningful body (subject + body for email, body for SMS)
+// rather than dumping the whole payload — keeps the prompt focused
+// on the operator's writing style, not the wire format.
+function stringifyDemoOutput(output: Readonly<Record<string, unknown>>): string {
+  const subject = typeof output.subject === 'string' ? output.subject : null;
+  const body = typeof output.body === 'string' ? output.body : null;
+  if (subject !== null && body !== null) {
+    return `Subject: ${subject}\n\n${body}`;
+  }
+  if (body !== null) {
+    return body;
+  }
+  // Fall back to JSON for action shapes we don't recognize. Better
+  // to show the model raw structure than nothing.
+  return JSON.stringify(output, null, 2);
 }
 
 async function persistEmailProposal(
