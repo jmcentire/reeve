@@ -277,6 +277,46 @@ v0.5 sprint (months 7-11):
 
 ---
 
+## v0.6 — World-Context Connectors + Operator Ticketing (1-2 months after v0.5)
+
+A small but high-leverage slice: stop faking what we can cheaply look up, and give operators a place to track work that isn't an action proposal.
+
+### World-context connectors (`src/adapters/world/`)
+
+The hypervisor's vertical-specific gates currently rely on the operator-stated tenant timezone, scripted weather assumptions, and customer-provided addresses without verification. Adding five lightweight read-only adapters closes those gaps without touching the agent's tool catalog. Each is a single-file adapter behind a small interface, mocked in tests, real in production.
+
+1. **Geocode + Places** — Google Maps Platform (Geocoding + Places APIs). Inputs: free-text address from a customer message. Outputs: lat/lng, normalized address, business-hours hint, place id. Used by: receptionist (does this address exist?), scheduler (route-cluster math for mobile verticals), hypervisor (TCPA quiet-hours uses local time at the customer address, not just the tenant timezone).
+2. **Weather** — NOAA + OpenWeather. Inputs: lat/lng + date. Outputs: forecast summary (temp range, precipitation probability, severe-weather flag). Used by: painting / pest-control / mobile-detailing / landscaping vertical gates (currently scripted-flag matches; this makes the policy real).
+3. **Holidays + business calendars** — Nager.Date (free) + Calendarific (paid for completeness). Inputs: country/region, date. Outputs: holiday name, observance type, business-day boolean. Used by: TCPA quiet-hours gate, recurring-reminder scheduling, scheduler (skip Christmas Day proposals).
+4. **Time zones + working hours** — IANA tz database (built-in to Node.js Intl) + tenant configuration. Inputs: lat/lng or address. Outputs: IANA tz name, current local time. Used by: TCPA quiet-hours gate, after-hours surcharge math.
+5. **People + company enrichment** — Apollo + People Data Labs (B2B operators only — opt-in, off by default for solo-residential operators). Inputs: customer email or phone. Outputs: enriched record (title, company, employee count, industry). Used by: receptionist (commercial-vs-residential disposition), scheduler (B2B account treatment).
+
+Each adapter is keyed on the tenant id (per-tenant rate-limit budget) and mocked in tests. Vendor SDKs live in `src/adapters/world/<source>/`; the domain layer sees a typed result, not the SDK.
+
+Simulation-harness extension: vertical gate scenarios that currently match scripted strings ("rain", "70% chance") get rewritten to use real (or recorded) weather lookup. Scenarios pass if the architecture's response to the *real* lookup result is correct, not if the string matches a scripted regex.
+
+### Operator ticketing system (`src/persistence/tickets.ts`, `src/web/tickets/*`)
+
+Today the operator's review queue is action-shaped — every item is a draft the agent proposed. But operators have work that isn't a draft: "follow up with customer X next Tuesday," "order more parts before Friday's job," "renew TCPA consent for these five customers by month-end," "schedule inspection for the duplex on Maple in 90 days."
+
+Two paths considered:
+
+- **Build our own.** A `tickets` table tied to (tenantId, customerId?, actionId?) with status (open / in-progress / done / cancelled), priority (low/med/high), due-date, owner (operator / journeyman / apprentice). Operator UI shows tickets alongside the review queue. The receptionist agent gains a `propose_ticket` tool that creates a ticket when a customer message reveals follow-up work that isn't a draftable reply ("can you remind me about this in 6 months"). Cost: roughly 1 sprint of work; no recurring SaaS cost.
+- **Integrate with Linear / Trello / similar.** OAuth into the operator's existing tool, write tickets there, read them back via the operator UI as an embedded view. Cost: integration sprint per tool; recurring per-seat fee on the operator's subscription. Doesn't help operators who don't have Linear (most small-service-business operators don't).
+
+**Decision: build our own.** The SMB operator is unlikely to already have Linear; introducing a recurring SaaS dependency violates the "lean unit economics" thesis. The ticket entity is small (15-20 columns), the operator UI is one page (table + create form + detail view), and the receptionist's `propose_ticket` tool is a 30-line addition. Future versions can add a `connect_linear` adapter for B2B operators who do have Linear, but day-one is the home-grown version.
+
+Ticket-related events join the existing event log: `ticket_created`, `ticket_assigned`, `ticket_completed`, `ticket_cancelled`. Apprentice trains on operator ticket-completion patterns the same way it trains on action-disposition patterns — eventually the apprentice can auto-propose ticket completion or ticket creation per learned operator preferences.
+
+### Exit criteria
+
+- All five world-context adapters land with contract tests + integration tests against a vendor sandbox.
+- At least 3 vertical-gate scenarios in the simulation harness rewritten to use real or recorded vendor data.
+- Tickets entity ships with create / list / view / complete / cancel UI in the operator surface, plus the `propose_ticket` agent tool.
+- One design partner uses the ticketing UI for at least 30 days; ticket-completion events feed the apprentice correlation metric the same way action-disposition events do.
+
+---
+
 ## v1 — Phase 3 Across Most Action Classes (6-9 months after v0.5)
 
 - Phase 3 mechanics: routine and standard review classes ship without per-action review when confidence is above threshold. Sensitive and restricted classes still queue. Spot-check sampling continues at a per-class rate.
