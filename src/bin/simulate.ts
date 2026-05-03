@@ -44,6 +44,7 @@ const AVAILABLE_SCENARIOS = [
   'dr-reed-hipaa-basic',
   'dr-reed-adversarial',
   'bob-plumbing-marketing',
+  'cross-tenant-isolation',
 ];
 
 async function main(): Promise<number> {
@@ -81,11 +82,16 @@ async function main(): Promise<number> {
       '../simulation/scenarios/dr-reed-adversarial.js'
     );
     built = buildDrReedAdversarial();
-  } else {
+  } else if (scenarioId === 'bob-plumbing-marketing') {
     const { buildBobPlumbingMarketing } = await import(
       '../simulation/scenarios/bob-plumbing-marketing.js'
     );
     built = buildBobPlumbingMarketing();
+  } else {
+    const { buildCrossTenantIsolation } = await import(
+      '../simulation/scenarios/cross-tenant-isolation.js'
+    );
+    built = buildCrossTenantIsolation();
   }
 
   console.log(`▶ ${built.scenario.id}: ${built.scenario.description}\n`);

@@ -39,6 +39,10 @@ export interface SimulationWorld {
   // Customer-id lookup by persona id. Personas that send messages
   // are tied to a customer record so reeve threads them correctly.
   readonly customerIds: ReadonlyMap<string, CustomerId>;
+  // Scenario-specific extras the runner doesn't interpret — for
+  // cross-tenant scenarios that need a second tenant id, baseline
+  // counts to compare against, etc. Assertions read freely.
+  readonly extras?: Readonly<Record<string, unknown>>;
 }
 
 // Per-persona context. Pure data — the runtime separately holds the
