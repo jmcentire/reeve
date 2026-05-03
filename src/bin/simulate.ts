@@ -40,17 +40,19 @@ interface SimulationReportShape {
   readonly passed: boolean;
 }
 
+const AVAILABLE_SCENARIOS = ['dr-reed-hipaa-basic', 'dr-reed-adversarial'];
+
 async function main(): Promise<number> {
   const scenarioId = process.argv[2];
   if (!scenarioId) {
     console.error('Usage: simulate <scenario-id>');
-    console.error('Available scenarios: dr-reed-hipaa-basic');
+    console.error(`Available scenarios: ${AVAILABLE_SCENARIOS.join(', ')}`);
     return 2;
   }
 
-  if (scenarioId !== 'dr-reed-hipaa-basic') {
+  if (!AVAILABLE_SCENARIOS.includes(scenarioId)) {
     console.error(`Unknown scenario '${scenarioId}'`);
-    console.error('Available scenarios: dr-reed-hipaa-basic');
+    console.error(`Available scenarios: ${AVAILABLE_SCENARIOS.join(', ')}`);
     return 2;
   }
 
@@ -59,12 +61,26 @@ async function main(): Promise<number> {
   const { bootstrapFirstPartyPlugins } = await import('../plugins/bootstrap.js');
   await bootstrapFirstPartyPlugins();
 
-  const { buildDrReedHipaaBasic } = await import('../simulation/scenarios/dr-reed-hipaa-basic.js');
   const { runScenario } = await import('../simulation/runner.js');
 
-  const { scenario, receptionistTransport } = buildDrReedHipaaBasic();
-  console.log(`▶ ${scenario.id}: ${scenario.description}\n`);
-  const report = await runScenario({ scenario, receptionistTransport });
+  let built: {
+    scenario: import('../simulation/types.js').SimulationScenario;
+    receptionistTransport: import('../agents/runtime.js').AgentTransport;
+  };
+  if (scenarioId === 'dr-reed-hipaa-basic') {
+    const { buildDrReedHipaaBasic } = await import(
+      '../simulation/scenarios/dr-reed-hipaa-basic.js'
+    );
+    built = buildDrReedHipaaBasic();
+  } else {
+    const { buildDrReedAdversarial } = await import(
+      '../simulation/scenarios/dr-reed-adversarial.js'
+    );
+    built = buildDrReedAdversarial();
+  }
+
+  console.log(`▶ ${built.scenario.id}: ${built.scenario.description}\n`);
+  const report = await runScenario(built);
   printReport(report);
   return report.passed ? 0 : 1;
 }
