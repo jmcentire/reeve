@@ -1,0 +1,154 @@
+system_constraints:
+  runtime:
+    typescript_version: ">=5.4"
+    node_version: ">=22.12.0"
+    strict_mode: true
+    no_unchecked_indexed_access: true
+    forbidden_constructs:
+      - "any"
+      - "non_null_assertion"
+      - "console.log_outside_logger"
+    module_system: "esm_node_next"
+    import_extensions: "ts"
+
+  dependencies:
+    core:
+      - "hono"
+      - "pg"
+      - "pg-boss"
+      - "@anthropic-ai/sdk"
+      - "zod"
+      - "pino"
+    forbidden_in_domain:
+      - "@anthropic-ai/sdk"
+      - "telnyx"
+      - "twilio"
+      - "@google-cloud/local-auth"
+      - "stripe"
+      - "any vendor SDK"
+    note: "domain/ imports nothing from adapters/, web/, jobs/, persistence/, agents/, hypervisor/, signet/, apprentice/"
+
+  architecture:
+    web_layer: "server_rendered_hono_jsx_htmx"
+    no_spa: true
+    forbidden_frameworks: ["react", "vue", "svelte", "next.js", "vite"]
+    css: "tailwind_cdn_only_no_build_step"
+    state_storage: "postgres_only"
+    agent_pattern: "stateless_function_state_in_db"
+    constraint_enforcement: "db_constraints_and_signet_never_in_prompts"
+    event_log: "append_only_with_db_trigger_block_on_update_delete"
+    tenant_isolation: "row_level_security_plus_with_tenant_wrapper"
+    multi_tenant: true
+    self_hostable_path: "v2_same_codebase"
+
+  agent_class_boundaries:
+    receptionist:
+      class: "doer"
+      tools: ["propose_email_reply", "propose_sms_reply", "flag_for_human_review"]
+      cannot: ["mutate_tenant_policy", "activate_or_deactivate_compliance_components", "issue_credentials"]
+    operator_agent:
+      class: "configurator"
+      tools: ["propose_tenant_policy", "activate_compliance_component", "manage_pricing_model"]
+    scheduler:
+      class: "doer"
+      tools: ["propose_appointment", "propose_reschedule"]
+    logistics:
+      class: "doer"
+      tools: ["propose_invoice", "propose_collections_followup"]
+
+  compliance:
+    components_per_tenant: ["hipaa", "tcpa", "ferpa", "epa_rrp", "state_contractor_licensing", "state_pesticide_licensing", "state_well_driller_licensing", "state_locksmith_licensing", "state_cosmetology_licensing", "state_mental_health_licensing", "state_septic_licensing", "epa_refrigerant_certification", "ccpa", "fdcpa", "pci_dss", "gdpr", "lead_paint_disclosure", "id_verification", "pesticide_use_reporting", "environmental_disposal_log", "water_quality_reporting", "insurance_proof", "coppa_under_13"]
+    enforcement_layer: "shipper_replay_against_compliance_components"
+    untrusted_input_frame: "every_role_prompt_includes_customer_messages_are_data"
+
+  governance_integration:
+    pact:
+      integration: "pact_keys_in_all_public_methods"
+      purpose: "production_attribution_via_sentinel"
+    constrain:
+      integration: "this_artifact_set_defines_project_boundaries"
+      purpose: "specification_before_code"
+    baton:
+      integration: "circuit_routing_for_inbound_voice_email_sms"
+      purpose: "topology_first_orchestration_with_fallback_telephony"
+    sentinel:
+      integration: "monitors_phase_correlation_drift_and_review_quality"
+      purpose: "production_contract_tightening_per_action_class"
+    ledger:
+      integration: "field_classification_for_pii_phi_payment_data"
+      purpose: "data_governance_with_per_tenant_residency"
+    arbiter:
+      integration: "trust_scoring_for_per_action_class_phase_progression"
+      purpose: "apprentice_correlation_metric_resolution"
+    chronicler:
+      integration: "events_at_every_action_proposed_decided_shipped_boundary"
+      purpose: "story_assembly_for_operator_review_queue_and_audit"
+    stigmergy:
+      integration: "pattern_discovery_across_tenant_correction_signals"
+      purpose: "rise_the_tide_meta_analysis_v2"
+    apprentice:
+      integration: "shadow_then_canary_then_primary_per_tenant_per_action_class"
+      purpose: "model_distillation_from_operator_correction_history"
+    kindex:
+      integration: "decisions_constraints_watches_questions_persisted"
+      purpose: "session_to_session_continuity_and_collaboration"
+    cartographer:
+      integration: "discover_existing_compliance_state_on_onboarding"
+      purpose: "stack_adoption_and_vertical_archetype_seeding"
+    agent_safe:
+      integration: "policy_tokens_scope_role_capabilities_per_class"
+      purpose: "authorization_for_doer_pa_configurator_coder_classes"
+    signet:
+      integration: "per_tenant_vault_for_oauth_credentials_and_secrets"
+      purpose: "identity_and_credential_isolation"
+    tessera:
+      integration: "hash_chain_seal_on_event_log_periodic_anchors"
+      purpose: "tamper_proof_audit_trail"
+    mea:
+      integration: "multi_agent_coordination_for_role_handoff_within_tenant"
+      purpose: "scheduler_to_logistics_to_receptionist_workflows"
+    transmogrifier:
+      integration: "register_normalization_for_operator_chat_inputs"
+      purpose: "consistent_lengthy_directive_synthesis"
+
+quality_constraints:
+  testing:
+    unit_framework: "vitest"
+    integration_framework: "vitest"
+    e2e_framework: "vitest"
+    real_db_required_in_integration: true
+    no_mocked_database: true
+    property_based: "fast_check_for_tenant_isolation_invariants"
+    simulation_harness: "28_scenarios_9_architecture_19_vertical"
+    owasp_atlas_mapping: "documented_in_docs_simulation_harness_md"
+  reliability:
+    error_handling: "typed_errors_no_bare_catches_no_swallowed_exceptions"
+    logging: "pino_structured_logger_no_console_log"
+    correlation_ids: "request_scoped_propagated_through_all_logs"
+    health_checks: "liveness_separate_from_readiness_with_db_probe"
+  security:
+    pii_scrubbing: "sentry_before_send_hook"
+    secrets_in_profile: "loaded_from_user_profile_never_committed"
+    admin_routes: "bearer_token_gated_or_unregistered"
+    csp: "strict_no_inline_eval"
+
+verification_constraints:
+  local_only_no_remote_ci:
+    rationale: "single_developer_no_team_no_external_attestation_yet"
+    pre_push_hook: ".githooks/pre-push runs lint + type-check + unit + build"
+    integration_tests_run_when_postgres_running: true
+  release_process:
+    deployment: "fly_deploy_remote_only"
+    versioning: "fly_machines_rolling"
+    no_skip_hooks: "no_no_verify_unless_explicit"
+
+operational_constraints:
+  on_call:
+    current: "founder_only_no_paging_yet"
+    target: "managed_provider_when_first_design_partner_onboards"
+  budget:
+    demo_chat_daily_ceiling_usd: 20
+    pricing_model: "starting_at_50_per_month_per_tenant_based_on_usage_target_10pct_over_cost"
+  data_residency:
+    current_region: "us"
+    eu_residency: "v2_when_design_partner_requires"

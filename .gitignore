@@ -19,3 +19,8 @@ yarn-error.log*
 
 .fly/
 .claude/
+
+# Pact internal state (run audit log, RunState JSON, archive of past
+# adopt runs). The generated contracts/ and tests/ directories ARE
+# committed as the canonical artifacts.
+.pact/

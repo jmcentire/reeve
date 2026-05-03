@@ -1,0 +1,158 @@
+domain_layer:
+  domain:
+    module: "reeve.domain"
+    purpose: "Pure logic over pure types. Branded types (TenantId, OperatorId, CustomerId, ActionId), domain primitives, role catalog, vertical archetype catalog. Imports nothing from adapters, web, jobs, persistence, agents, hypervisor, signet, apprentice."
+    dependencies: []
+    governance: ["pact", "constrain"]
+    note: "Hard rule: no vendor SDKs in this layer ever."
+
+adapters_layer:
+  adapters_telephony:
+    module: "reeve.adapters.telephony"
+    purpose: "Telnyx (primary), Twilio + Plivo (stubs). Webhook signature verification, inbound parsing, outbound send."
+    dependencies: ["domain"]
+    governance: ["agent_safe", "signet", "baton"]
+  adapters_email:
+    module: "reeve.adapters.email"
+    purpose: "Gmail OAuth via Workspace; Resend for transactional. Inbound polling + outbound send."
+    dependencies: ["domain"]
+    governance: ["agent_safe", "signet"]
+  adapters_calendar:
+    module: "reeve.adapters.calendar"
+    purpose: "Google Calendar OAuth + sync."
+    dependencies: ["domain"]
+    governance: ["agent_safe", "signet"]
+  adapters_payments:
+    module: "reeve.adapters.payments"
+    purpose: "Stripe Connect: operator-owned account, never holds funds."
+    dependencies: ["domain"]
+    governance: ["agent_safe", "signet", "ledger"]
+  adapters_imports:
+    module: "reeve.adapters.imports"
+    purpose: "QuickBooks Online, Stripe, manual CSV imports for pricing-model bootstrap."
+    dependencies: ["domain"]
+    governance: ["agent_safe", "signet", "cartographer"]
+  adapters_storage:
+    module: "reeve.adapters.storage"
+    purpose: "Cloudflare R2 for voicemail recordings and import-source artifacts."
+    dependencies: ["domain"]
+    governance: ["agent_safe", "ledger"]
+
+persistence_layer:
+  persistence:
+    module: "reeve.persistence"
+    purpose: "Postgres queries via pg. Tenant scoping via withTenant wrapper that sets app.current_tenant_id before any read/write. RLS policies enforce isolation. Append-only events table with DB triggers blocking UPDATE/DELETE on application role."
+    dependencies: ["domain"]
+    governance: ["pact", "ledger", "tessera"]
+    note: "RLS-scoped per business table. Auth pool is privileged and bypasses RLS for auth flows only."
+
+agents_layer:
+  agents_runtime:
+    module: "reeve.agents.runtime"
+    purpose: "AgentTransport interface, Anthropic transport, scripted transport for tests, tool dispatch."
+    dependencies: ["domain"]
+    governance: ["pact", "agent_safe", "signet", "apprentice", "transmogrifier"]
+  agents_receptionist:
+    module: "reeve.agents.receptionist"
+    purpose: "Doer class. Drafts replies to inbound customer email, SMS, voicemail. Untrusted-input frame in prompt. Tools: propose_email_reply, propose_sms_reply, flag_for_human_review."
+    dependencies: ["domain", "persistence", "signet", "apprentice"]
+    governance: ["pact", "agent_safe", "apprentice", "stigmergy"]
+  agents_operator:
+    module: "reeve.agents.operator"
+    purpose: "Configurator class. Operator chat surface for managing tenant policy, compliance components, pricing model. Tools: propose_tenant_policy, activate_compliance_component, set_phase_per_action_class."
+    dependencies: ["domain", "persistence", "signet"]
+    governance: ["pact", "agent_safe"]
+  agents_scheduler:
+    module: "reeve.agents.scheduler"
+    purpose: "Doer class. Supply/inventory aware appointment scheduling with vertical-shape biases (route-clustering for mobile, multi-resource for salons)."
+    dependencies: ["domain", "persistence"]
+    governance: ["pact", "agent_safe"]
+  agents_logistics:
+    module: "reeve.agents.logistics"
+    purpose: "Doer class. Outbound shipping coordination, customer-facing email aliases, invoicing + collections workflow."
+    dependencies: ["domain", "persistence"]
+    governance: ["pact", "agent_safe"]
+
+hypervisor_layer:
+  hypervisor:
+    module: "reeve.hypervisor"
+    purpose: "Decision authority for ship/queue/reject. Classifier (review-class assignment), policies (rule registry), phase-disposition (Phase 1/2/3 per action class), shipper-time gate (compliance components replay)."
+    dependencies: ["domain", "signet", "persistence"]
+    governance: ["pact", "arbiter", "sentinel"]
+    note: "Three-way separation: agent proposes, hypervisor decides, adapter executes."
+
+signet_layer:
+  signet:
+    module: "reeve.signet"
+    purpose: "Per-tenant vault for OAuth credentials, API secrets, plugin credentials. Programmatic policy gate on action proposals. Stub encryption for v0; HSM-backed v1."
+    dependencies: ["domain"]
+    governance: ["signet", "tessera"]
+
+plugins_layer:
+  plugins_loader:
+    module: "reeve.plugins.loader"
+    purpose: "Plugin manifest validation, tier-based capability gating (T0/T1/T2), egress allowlist, projection allowlist."
+    dependencies: ["domain"]
+    governance: ["pact", "agent_safe", "signet"]
+  plugins_projections:
+    module: "reeve.plugins.projections"
+    purpose: "Read-only projection API for plugin-side state queries (events.tenant_summary, audit views). Manifest-declared allowlist."
+    dependencies: ["domain", "persistence"]
+    governance: ["ledger", "pact"]
+  plugins_egress:
+    module: "reeve.plugins.egress"
+    purpose: "Outbound-only allowlist for plugin HTTP calls. No code execution; manifest-declared destinations."
+    dependencies: ["domain"]
+    governance: ["agent_safe", "ledger"]
+
+jobs_layer:
+  jobs_inbound:
+    module: "reeve.jobs.inbound"
+    purpose: "Inbound SMS, email, voicemail ingestion. Customer dedup, conversation threading, STOP/START keyword consent."
+    dependencies: ["domain", "persistence", "adapters"]
+    governance: ["pact", "chronicler"]
+  jobs_outbound:
+    module: "reeve.jobs.outbound"
+    purpose: "Outbound shipper. Pulls queued actions, runs ship-time gates (policy rules + compliance components), executes via adapter."
+    dependencies: ["domain", "persistence", "agents", "hypervisor", "adapters"]
+    governance: ["pact", "chronicler", "tessera"]
+  jobs_scheduler:
+    module: "reeve.jobs.scheduler"
+    purpose: "pg-boss work + cron schedules: pricing-bootstrap, recurring reminders, phase-correlation analysis, daily ceilings."
+    dependencies: ["domain", "persistence", "agents", "adapters"]
+    governance: ["pact", "sentinel"]
+
+web_layer:
+  web_api:
+    module: "reeve.web"
+    purpose: "Hono routes. Server-rendered HTML via Hono JSX + HTMX. Magic-link auth, session middleware, structured request logging with correlation ids, /health probes."
+    dependencies: ["domain", "persistence", "agents", "jobs"]
+    governance: ["pact", "chronicler"]
+    note: "No SPA. No React, Vue, Svelte, Next.js, Vite. Tailwind via CDN."
+  web_marketing:
+    module: "reeve.web.marketing"
+    purpose: "Beta-interest form ingestion (synthesizes inbound emails into founder tenant), demo-chat surface (six-layer cost cap)."
+    dependencies: ["domain", "persistence", "agents", "jobs"]
+    governance: ["pact", "chronicler", "ledger"]
+
+simulation_layer:
+  simulation:
+    module: "reeve.simulation"
+    purpose: "World-simulation harness. 28 declarative scenarios (9 architecture + 19 vertical) drive production code paths. Personas: Customer, Worker, Regulator, Adversary. Step kinds: inbound_sms, inbound_email, run_receptionist, review_queue_decide, worker_review_next_pending, ship_outbound, regulator_read."
+    dependencies: ["domain", "persistence", "agents", "hypervisor", "adapters", "plugins"]
+    governance: ["pact", "stigmergy"]
+    note: "OWASP LLM Top 10 + MITRE ATLAS coverage mapped in docs/simulation-harness.md."
+
+observability_layer:
+  observability:
+    module: "reeve.observability"
+    purpose: "Pino structured logger, Sentry error tracking with PII scrubbing before_send, request correlation ids, /health liveness + readiness probes."
+    dependencies: ["domain"]
+    governance: ["chronicler", "sentinel"]
+
+config_layer:
+  config:
+    module: "reeve.config"
+    purpose: "Zod schema for env vars. Validated at boot. <VENDOR>_REEVE_<ROLE> naming convention from ~/.profile."
+    dependencies: ["domain"]
+    governance: ["constrain"]

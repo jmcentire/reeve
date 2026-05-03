@@ -1,0 +1,218 @@
+typescript_models:
+  base_patterns:
+    branded_types: true
+    readonly_interfaces: true
+    discriminated_unions_for_variants: true
+    no_any: true
+    exact_optional_property_types: true
+
+  branded_types:
+    TenantId:
+      base: "string"
+      brand: "TenantId"
+      provenance: "uuid_generated_on_tenant_create"
+    OperatorId:
+      base: "string"
+      brand: "OperatorId"
+      provenance: "uuid_generated_on_operator_create"
+    CustomerId:
+      base: "string"
+      brand: "CustomerId"
+      provenance: "uuid_generated_on_customer_dedup"
+    ConversationId:
+      base: "string"
+      brand: "ConversationId"
+    ActionId:
+      base: "string"
+      brand: "ActionId"
+    EventId:
+      base: "string"
+      brand: "EventId"
+    PluginId:
+      base: "string"
+      brand: "PluginId"
+      provenance: "manifest_declared_at_plugin_load"
+
+  enums_as_string_unions:
+    ReviewClass:
+      variants: ["routine", "standard", "sensitive", "blocked"]
+      classification: "INTERNAL"
+    Disposition:
+      variants: ["pending", "approved", "rejected", "edited", "shipped", "failed"]
+      classification: "INTERNAL"
+    Phase:
+      variants: ["phase_1", "phase_2", "phase_3"]
+      classification: "INTERNAL"
+    AgentClass:
+      variants: ["doer", "personal_assistant", "configurator", "coder"]
+      classification: "INTERNAL"
+    Channel:
+      variants: ["sms", "email", "voice"]
+      classification: "INTERNAL"
+    EventType:
+      variants: ["action_proposed", "action_decided", "action_shipped", "action_failed", "consent_granted", "consent_revoked", "phase_progressed", "phase_regressed", "compliance_activated", "compliance_deactivated"]
+      classification: "INTERNAL"
+
+  core_models:
+    Action:
+      fields:
+        id: "ActionId"
+        tenantId: "TenantId"
+        customerId: "CustomerId | null"
+        conversationId: "ConversationId | null"
+        actionType: "string"
+        reviewClass: "ReviewClass"
+        category: "'work' | 'config' | 'compliance'"
+        disposition: "Disposition"
+        payload: "Readonly<Record<string, unknown>>"
+        payloadFinal: "Readonly<Record<string, unknown>> | null"
+        rationale: "Readonly<Record<string, unknown>>"
+        shippedAt: "Date | null"
+        externalSendId: "string | null"
+      classification: "may_contain_pii_per_payload_field"
+      note: "tenantId scoped via withTenant; never queried without tenant context"
+
+    Customer:
+      fields:
+        customerId: "CustomerId"
+        tenantId: "TenantId"
+        displayName: "string | null"
+        notes: "string | null"
+      classification: "PII"
+      note: "Phone numbers and emails in separate customer_phones / customer_emails tables for dedup"
+
+    Message:
+      fields:
+        id: "string"
+        tenantId: "TenantId"
+        conversationId: "ConversationId"
+        customerId: "CustomerId"
+        direction: "'inbound' | 'outbound'"
+        channel: "Channel"
+        subject: "string | null"
+        body: "string | null"
+        receivedAt: "Date | null"
+      classification: "PII_AND_PHI_IF_HIPAA_ACTIVE"
+
+    Event:
+      fields:
+        id: "EventId"
+        tenantId: "TenantId"
+        eventType: "EventType"
+        payload: "Readonly<Record<string, unknown>>"
+        occurredAt: "Date"
+      classification: "INTERNAL_with_payload_classification_per_event_type"
+      note: "Append-only. DB triggers block UPDATE/DELETE on application role."
+
+    TenantPolicy:
+      fields:
+        tenantId: "TenantId"
+        ruleKey: "string"
+        ruleConfig: "Readonly<Record<string, unknown>>"
+        validFrom: "Date"
+        validUntil: "Date | null"
+      classification: "INTERNAL"
+      note: "Versioned (additive only); never DELETE+INSERT. Imports must be additive with valid_from / valid_until."
+
+    ComplianceComponent:
+      fields:
+        tenantId: "TenantId"
+        componentId: "string"
+        active: "boolean"
+        config: "Readonly<Record<string, unknown>>"
+        activatedAt: "Date"
+      classification: "INTERNAL"
+
+    PluginManifest:
+      fields:
+        id: "PluginId"
+        name: "string"
+        description: "string"
+        version: "string"
+        tier: "'T0' | 'T1' | 'T2'"
+        author: "Readonly<{ name: string; url?: string }>"
+        contributions: "Readonly<{ projections?: string[]; egress_destinations?: string[]; tools?: string[] }>"
+        egress: "Readonly<string[]>"
+      classification: "PUBLIC_at_load_INTERNAL_in_runtime"
+
+  postgres_tables:
+    business_tables_with_rls:
+      - "tenants"
+      - "operators"
+      - "customers"
+      - "customer_phones"
+      - "customer_emails"
+      - "conversations"
+      - "messages"
+      - "actions"
+      - "events"
+      - "external_calendar_events"
+      - "external_calendar_event_customers"
+      - "tenant_policies"
+      - "tenant_compliance"
+      - "pricing_model_entries"
+      - "consent_grants"
+      - "tenant_onboarding_state"
+    pre_tenant_tables_no_rls:
+      - "beta_interest"
+      - "demo_chat_session"
+      - "demo_chat_message"
+      - "demo_chat_blacklist"
+      - "demo_chat_cost_ledger"
+    auth_pool_only:
+      - "operator_sessions"
+      - "magic_links"
+
+  field_classifications:
+    PII:
+      fields: ["customers.display_name", "customer_phones.phone_e164", "customer_emails.email", "messages.body", "messages.subject", "operators.email", "operators.display_name", "beta_interest.email", "beta_interest.phone"]
+      ledger_handling: "encrypt_at_rest_redact_in_logs_filter_in_egress_to_t1_t2_plugins"
+    PHI_IF_HIPAA_ACTIVE:
+      fields: ["messages.body", "messages.subject", "actions.payload.body", "events.payload"]
+      ledger_handling: "block_egress_outside_tenant_block_in_t1_t2_plugin_projections"
+    SECRET:
+      fields: ["signet vault entries", "operator session tokens", "magic link tokens", "admin_inject_token"]
+      ledger_handling: "never_logged_never_in_telemetry"
+    PAYMENT:
+      fields: ["stripe.connect.account_id", "stripe.payment.amount"]
+      ledger_handling: "stripe_owns_card_data_we_only_see_aggregates"
+
+  file_naming:
+    typescript: "kebab-case.ts"
+    test_files: "<name>.test.ts"
+    migrations: "20YYMMDDHHMMSS_descriptive_name.sql"
+
+protocol_definitions:
+  AgentTool:
+    fields:
+      name: "string"
+      description: "string"
+      inputSchema: "JSONSchema"
+    note: "Tool catalog per role. Doer roles cannot expose policy-mutation tools."
+
+  AgentTransport:
+    methods:
+      - "async run(args: AgentTurnArgs): Promise<AgentTurnResult>"
+    implementations: ["AnthropicTransport", "ScriptedTransport for tests"]
+
+  TenantEmailSender:
+    methods:
+      - "async send(args: { tenantId; message: TenantOutboundEmail }): Promise<TenantOutboundResult>"
+    implementations: ["GmailSender", "ResendSender", "MemoryEmailSender for tests"]
+
+  TenantTelephony:
+    methods:
+      - "async sendSms(args: { tenantId; from; to; body }): Promise<SendResult>"
+      - "async makeCall(args: ...): Promise<CallResult>"
+    implementations: ["TelnyxAdapter", "TwilioAdapter (stub)", "PlivoAdapter (stub)", "MemoryTelephony for tests"]
+
+  CompliancePlugin:
+    methods:
+      - "evaluate(action, tenantContext): Decision"
+      - "componentId(): string"
+    implementations: ["TcpaPlugin", "HipaaPlugin", "FirstPartyPluginsViaBootstrap"]
+
+  ProjectionFunction:
+    methods:
+      - "async read(tenantId, args): unknown"
+    note: "Plugin SDK projection API. Manifest declares which projection names the plugin can call."

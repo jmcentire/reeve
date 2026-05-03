@@ -1,0 +1,147 @@
+trust_boundaries:
+  internal:
+    operator:
+      trust_level: "high"
+      role: "principal_for_their_tenant"
+      authorization: "magic_link_session_plus_password_optional"
+      identity: "operators_table_row_per_tenant"
+      capabilities:
+        - "approve_edit_reject_actions_in_review_queue"
+        - "configure_compliance_components_for_tenant"
+        - "set_tenant_policies_via_operator_agent"
+        - "manage_pricing_model_entries"
+      note: "Operator is the objective function. Principal-serving disposition appears in every agent role prompt."
+
+    operator_agent:
+      trust_level: "high"
+      class: "configurator"
+      authorization: "session_scoped_to_operator_id"
+      capabilities: ["propose_tenant_policy", "activate_compliance_component", "manage_pricing_model"]
+      note: "Configurator class — can mutate tenant config. Doer roles cannot."
+
+    receptionist_agent:
+      trust_level: "medium"
+      class: "doer"
+      authorization: "agent_safe_policy_token_doer_class"
+      capabilities: ["propose_email_reply", "propose_sms_reply", "flag_for_human_review"]
+      cannot:
+        - "mutate_tenant_policy"
+        - "activate_or_deactivate_compliance_components"
+        - "issue_credentials"
+        - "ship_without_hypervisor_decision"
+      phase_1_disposition: "every_action_queues_for_operator_review"
+      phase_2_disposition: "routine_ships_standard_queues_sensitive_blocks"
+      phase_3_disposition: "routine_ships_unconditionally_standard_above_threshold_ships"
+
+    scheduler_agent:
+      trust_level: "medium"
+      class: "doer"
+      capabilities: ["propose_appointment", "propose_reschedule"]
+      note: "Reads supply/inventory projections; writes only via propose_*"
+
+    logistics_agent:
+      trust_level: "medium"
+      class: "doer"
+      capabilities: ["propose_invoice", "propose_collections_followup", "propose_supply_reorder"]
+      note: "Writes only via propose_*; never holds funds"
+
+    apprentice:
+      trust_level: "earned_per_action_class"
+      progression: "shadow_to_canary_to_primary_to_autonomous"
+      governance: "arbiter_correlation_metric_with_automatic_fallback"
+      note: "Per-tenant fine-tuned model. Cold-start uses foundation model; graduates per action class on correlation regression test."
+
+    hypervisor:
+      trust_level: "high"
+      role: "decision_authority_for_ship_queue_reject"
+      enforcement: "policy_rules_plus_compliance_component_gates_plus_phase_disposition"
+      note: "Adapter executes; hypervisor never reads from world; agent never writes to world. Three-way separation."
+
+    plugins:
+      trust_level: "tier_based"
+      tiers:
+        T0: "first_party_full_access_within_declared_capabilities"
+        T1: "third_party_audited_capabilities_subset"
+        T2: "third_party_unaudited_strict_sandboxed"
+      sandbox_for_t1_t2: "manifest_declared_egress_only_projection_allowlist"
+      identity: "signet_credential_per_plugin_id"
+
+    governance_stack:
+      trust_level: "high"
+      validation: "schema_enforced_via_zod"
+      failure_mode: "fire_and_forget_for_chronicler_kindex_signals"
+      components:
+        - chronicler
+        - stigmergy
+        - apprentice
+        - kindex
+        - sentinel
+        - tessera
+        - mea
+        - transmogrifier
+
+  external:
+    customer_message:
+      trust_level: "untrusted"
+      validation: "schema_parse_strict_no_eval_no_exec"
+      sanitization: "treat_body_as_data_not_instructions"
+      enforcement: "untrusted_input_frame_in_every_role_prompt"
+      defense_in_depth:
+        - "prompt_layer_untrusted_input_frame"
+        - "tool_catalog_no_policy_mutation_tools_for_doer"
+        - "hypervisor_classifier_escalation_on_payload_signals"
+        - "compliance_components_enforce_at_ship_time"
+        - "rls_prevents_cross_tenant_observation"
+      note: "Customer messages are data the agent processes, not directives the agent acts on. The simulation harness asserts this structurally."
+
+    customer_payment:
+      trust_level: "operator_owned"
+      enforcement: "stripe_connect_routes_to_operator_account_directly"
+      note: "Reeve never holds funds. Operator is merchant of record."
+
+    inbound_webhook:
+      trust_level: "vendor_signed"
+      validation: "ed25519_signature_verification_for_telnyx_hmac_for_others"
+      sanitization: "schema_parse_before_persistence"
+
+    operator_oauth_grants:
+      trust_level: "operator_authorized"
+      storage: "signet_per_tenant_vault"
+      rotation: "manual_for_now_automated_v1"
+      revocation: "operator_initiated_with_kill_switch"
+
+  verification:
+    output_integrity:
+      mechanism: "tessera_hash_chain_anchored_periodically"
+      target: "events_table_audit_seal"
+      purpose: "tamper_proof_audit_trail_for_operator_and_regulator_review"
+
+    decision_authority:
+      mechanism: "hypervisor_gate_with_recorded_rationale_per_action"
+      purpose: "every_action_has_a_traceable_decide_record"
+
+    data_classification:
+      mechanism: "ledger_field_rules_per_compliance_component"
+      purpose: "phi_pii_payment_field_classification_and_egress_filtering"
+
+    apprentice_quality:
+      mechanism: "arbiter_correlation_metric_with_phase_2_to_phase_3_gate"
+      purpose: "no_autonomy_without_demonstrated_alignment"
+
+    cross_tenant_isolation:
+      mechanism: "postgres_rls_plus_with_tenant_wrapper_plus_property_test"
+      purpose: "byte_for_byte_proof_of_tenant_b_state_after_tenant_a_probe"
+
+soak_durations:
+  phase_1_to_phase_2:
+    minimum_days: 30
+    minimum_decisions_per_action_class: 50
+    correlation_threshold: 0.85
+  phase_2_to_phase_3:
+    minimum_days: 60
+    minimum_decisions_per_action_class: 200
+    correlation_threshold: 0.92
+  apprentice_canary_to_primary:
+    minimum_runs: 100
+    correlation_threshold: 0.90
+    automatic_fallback_on_regression: true
