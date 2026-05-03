@@ -11,6 +11,8 @@ export {
 
 export { MemoryApprenticeClient } from './memory.ts';
 
+export { emitDecisionFeedback } from './feedback.ts';
+
 export {
   type ApprenticePhase,
   ApprenticeError,

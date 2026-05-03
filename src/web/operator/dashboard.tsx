@@ -1,0 +1,226 @@
+// Operator dashboard — morning-summary surface for v0.5.
+//
+// Shows per-skill apprentice correlation so the operator can see at
+// a glance how well the agent's drafts match what they actually
+// approve. As the agent earns trust per action class, action classes
+// graduate from apprentice phase_0..phase_2 (reeve Phase 1) to
+// phase_3 (Phase 2 — shadow + correlation) to phase_4 (Phase 3 —
+// autonomous on routine).
+//
+// Layout: a table per (action_class) with confidence percentage,
+// reeve phase, total decisions, and a link to the review queue.
+// When apprentice is unconfigured or unreachable, the surface
+// renders an empty-state and a note that phase tracking is offline
+// — the review queue still works the same.
+
+import { Hono } from 'hono';
+import type { FC } from 'hono/jsx';
+import {
+  ApprenticeError,
+  type ApprenticePhase,
+  getApprenticeClient,
+  type SkillStatus,
+} from '../../apprentice/index.js';
+import { mapApprenticePhaseToReevePhase } from '../../hypervisor/phase.js';
+import type { TenantId } from '../../domain/types.js';
+import { logger } from '../../observability/logger.js';
+import { requireAuth } from '../auth/middleware.js';
+
+export function operatorDashboardRoutes(): Hono {
+  const app = new Hono();
+
+  app.get('/operator/dashboard', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const skills = await loadTenantSkills(auth.tenantId);
+    return c.html(
+      <DashboardPage
+        operatorName={auth.operator.displayName}
+        skills={skills.skills}
+        apprenticeReachable={skills.apprenticeReachable}
+      />,
+    );
+  });
+
+  return app;
+}
+
+interface TenantSkillsResult {
+  readonly skills: readonly TenantSkill[];
+  readonly apprenticeReachable: boolean;
+}
+
+interface TenantSkill {
+  readonly actionClass: string;
+  readonly status: SkillStatus;
+}
+
+async function loadTenantSkills(tenantId: TenantId): Promise<TenantSkillsResult> {
+  const client = getApprenticeClient();
+  try {
+    const report = await client.getStatus();
+    const prefix = `${tenantId}:`;
+    const skills: TenantSkill[] = [];
+    for (const status of report.tasks) {
+      if (status.task_name.startsWith(prefix)) {
+        skills.push({
+          actionClass: status.task_name.slice(prefix.length),
+          status,
+        });
+      }
+    }
+    skills.sort((a, b) => a.actionClass.localeCompare(b.actionClass));
+    return { skills, apprenticeReachable: true };
+  } catch (err) {
+    if (err instanceof ApprenticeError) {
+      logger.debug(
+        { tenantId, status: err.status, endpoint: err.endpoint },
+        'apprentice status unreachable for dashboard',
+      );
+    }
+    return { skills: [], apprenticeReachable: false };
+  }
+}
+
+// ---- Rendering ----
+
+interface DashboardProps {
+  readonly operatorName: string;
+  readonly skills: readonly TenantSkill[];
+  readonly apprenticeReachable: boolean;
+}
+
+const DashboardPage: FC<DashboardProps> = (props) => (
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <title>Reeve — Dashboard</title>
+      <script src="https://cdn.tailwindcss.com" />
+      <script src="https://unpkg.com/htmx.org@1.9.10" />
+    </head>
+    <body class="bg-stone-50 text-stone-900 font-sans">
+      <main class="mx-auto max-w-3xl p-8">
+        <h1 class="text-2xl font-semibold mb-2">Good morning, {props.operatorName}.</h1>
+        <p class="text-stone-600 mb-6">
+          Here's how Reeve has been agreeing with you lately.
+        </p>
+
+        <SkillsTable
+          skills={props.skills}
+          apprenticeReachable={props.apprenticeReachable}
+        />
+
+        <div class="mt-8 flex gap-3">
+          <a
+            href="/operator/review-queue"
+            class="bg-stone-900 text-white px-4 py-2 rounded text-sm font-medium hover:bg-stone-800"
+          >
+            Open the review queue
+          </a>
+          <a
+            href="/operator/customers"
+            class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+          >
+            Customers
+          </a>
+        </div>
+      </main>
+    </body>
+  </html>
+);
+
+const SkillsTable: FC<{
+  readonly skills: readonly TenantSkill[];
+  readonly apprenticeReachable: boolean;
+}> = (props) => {
+  if (!props.apprenticeReachable) {
+    return (
+      <div class="bg-amber-50 border border-amber-200 rounded p-4 text-sm text-amber-900">
+        <p class="font-medium mb-1">Phase tracking offline.</p>
+        <p>
+          Reeve can't reach the apprentice service right now, so the
+          per-skill correlation table is empty. The review queue still
+          works the same — every action queues for your review. Phase
+          tracking will resume automatically when the service is back.
+        </p>
+      </div>
+    );
+  }
+
+  if (props.skills.length === 0) {
+    return (
+      <div class="bg-stone-100 rounded p-4 text-sm text-stone-700">
+        <p class="font-medium mb-1">No correlation data yet.</p>
+        <p>
+          Once the receptionist has drafted a few actions and you've
+          approved or edited them, this table will fill in. Each
+          action class earns its own phase progression independently.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div class="overflow-x-auto rounded border border-stone-200 bg-white">
+      <table class="w-full text-sm">
+        <thead class="bg-stone-100 text-stone-700">
+          <tr>
+            <th class="text-left px-4 py-2 font-medium">Action class</th>
+            <th class="text-right px-4 py-2 font-medium">Agreement</th>
+            <th class="text-left px-4 py-2 font-medium">Reeve phase</th>
+            <th class="text-left px-4 py-2 font-medium">Apprentice phase</th>
+          </tr>
+        </thead>
+        <tbody>
+          {props.skills.map((s) => (
+            <SkillRow skill={s} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+const SkillRow: FC<{ readonly skill: TenantSkill }> = ({ skill }) => {
+  const reevePhase = mapApprenticePhaseToReevePhase(skill.status.phase);
+  const confidencePct = Math.round(skill.status.confidence * 100);
+  return (
+    <tr class="border-t border-stone-100">
+      <td class="px-4 py-2 font-mono text-xs">{skill.actionClass}</td>
+      <td class="px-4 py-2 text-right tabular-nums">{confidencePct}%</td>
+      <td class="px-4 py-2">
+        <PhaseBadge reevePhase={reevePhase} />
+      </td>
+      <td class="px-4 py-2 font-mono text-xs text-stone-600">{labelForPhase(skill.status.phase)}</td>
+    </tr>
+  );
+};
+
+const PhaseBadge: FC<{ readonly reevePhase: 1 | 2 | 3 }> = ({ reevePhase }) => {
+  const label = `Phase ${reevePhase}`;
+  const cls =
+    reevePhase === 1
+      ? 'bg-stone-200 text-stone-800'
+      : reevePhase === 2
+        ? 'bg-amber-100 text-amber-900'
+        : 'bg-emerald-100 text-emerald-900';
+  return (
+    <span class={`inline-block px-2 py-0.5 rounded text-xs font-medium ${cls}`}>{label}</span>
+  );
+};
+
+function labelForPhase(p: ApprenticePhase): string {
+  switch (p) {
+    case 'phase_0':
+      return 'cold-start';
+    case 'phase_1':
+      return 'shadow';
+    case 'phase_2':
+      return 'canary';
+    case 'phase_3':
+      return 'primary';
+    case 'phase_4':
+      return 'autonomous';
+  }
+}

@@ -10,6 +10,7 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
+import { emitDecisionFeedback } from '../../apprentice/index.js';
 import { actionCategoryFor, canDecideOnCategory } from '../../domain/operator-authority.js';
 import type { OperatorRole } from '../../domain/types.js';
 import {
@@ -87,6 +88,7 @@ export function reviewQueueRoutes(): Hono {
         operatorId: auth.operator.id,
       });
       await activatePricingModelFromAction(auth.tenantId, updated.id);
+      void emitDecisionFeedback({ tenantId: auth.tenantId, action: updated });
       return c.html(<ResolvedCard action={updated} />);
     } catch (err) {
       return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
@@ -108,6 +110,7 @@ export function reviewQueueRoutes(): Hono {
         disposition: 'rejected',
         operatorId: auth.operator.id,
       });
+      void emitDecisionFeedback({ tenantId: auth.tenantId, action: updated });
       return c.html(<ResolvedCard action={updated} />);
     } catch (err) {
       return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
@@ -163,6 +166,7 @@ export function reviewQueueRoutes(): Hono {
         payloadFinal,
       });
       await activatePricingModelFromAction(auth.tenantId, updated.id);
+      void emitDecisionFeedback({ tenantId: auth.tenantId, action: updated });
       return c.html(<ResolvedCard action={updated} />);
     } catch (err) {
       return c.html(<ErrorFragment message={errorMessage(err)} />, 409);

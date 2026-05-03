@@ -37,6 +37,7 @@ import { requestLogMiddleware } from './middleware/request-log.js';
 import { onboardingRoutes } from './onboarding/routes.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
+import { operatorDashboardRoutes } from './operator/dashboard.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
 import { rolesRoutes } from './operator/roles.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
@@ -202,6 +203,7 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
 
   app.route('/', reviewQueueRoutes());
   app.route('/', rolesRoutes());
+  app.route('/', operatorDashboardRoutes());
 
   // Marketing beta-interest form endpoint. Always-on (lead capture
   // is essential), with optional ingestion into the founder's
@@ -337,7 +339,7 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
     // so first-time signups (no row yet) also route to onboarding.
     const state = await getOnboardingState(auth.tenantId);
     if (!state || !state.completedAt) return c.redirect('/onboarding');
-    return c.redirect('/operator/review-queue');
+    return c.redirect('/operator/dashboard');
   });
 
   return app;
