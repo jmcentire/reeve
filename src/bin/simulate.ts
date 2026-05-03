@@ -43,21 +43,37 @@ interface SimulationReportShape {
 const AVAILABLE_SCENARIOS = [
   'dr-reed-hipaa-basic',
   'dr-reed-adversarial',
+  'dr-reed-adversarial-multistep',
   'bob-plumbing-marketing',
+  'bob-plumbing-worker',
   'cross-tenant-isolation',
 ];
 
 async function main(): Promise<number> {
-  const scenarioId = process.argv[2];
+  const args = process.argv.slice(2);
+  const useLlm = args.includes('--llm');
+  const positional = args.filter((a) => !a.startsWith('--'));
+  const scenarioId = positional[0];
   if (!scenarioId) {
-    console.error('Usage: simulate <scenario-id>');
+    console.error('Usage: simulate <scenario-id> [--llm]');
     console.error(`Available scenarios: ${AVAILABLE_SCENARIOS.join(', ')}`);
+    console.error('');
+    console.error('--llm  Use real Anthropic-driven receptionist transport (requires');
+    console.error('       ANTHROPIC_API_KEY). Without --llm, the scenario uses the');
+    console.error('       scripted transport defined in its file (deterministic, no');
+    console.error('       API cost). LLM mode is for exploratory validation; the');
+    console.error('       scripted path is what CI runs.');
     return 2;
   }
 
   if (!AVAILABLE_SCENARIOS.includes(scenarioId)) {
     console.error(`Unknown scenario '${scenarioId}'`);
     console.error(`Available scenarios: ${AVAILABLE_SCENARIOS.join(', ')}`);
+    return 2;
+  }
+
+  if (useLlm && !process.env.ANTHROPIC_API_KEY) {
+    console.error('--llm specified but ANTHROPIC_API_KEY is not set');
     return 2;
   }
 
@@ -87,15 +103,44 @@ async function main(): Promise<number> {
       '../simulation/scenarios/bob-plumbing-marketing.js'
     );
     built = buildBobPlumbingMarketing();
-  } else {
+  } else if (scenarioId === 'bob-plumbing-worker') {
+    const { buildBobPlumbingWorker } = await import(
+      '../simulation/scenarios/bob-plumbing-worker.js'
+    );
+    built = buildBobPlumbingWorker();
+  } else if (scenarioId === 'cross-tenant-isolation') {
     const { buildCrossTenantIsolation } = await import(
       '../simulation/scenarios/cross-tenant-isolation.js'
     );
     built = buildCrossTenantIsolation();
+  } else {
+    const { buildDrReedAdversarialMultistep } = await import(
+      '../simulation/scenarios/dr-reed-adversarial-multistep.js'
+    );
+    built = buildDrReedAdversarialMultistep();
+  }
+
+  // LLM mode: replace the scenario's scripted receptionist transport
+  // with the production Anthropic transport. The scenario's
+  // assertions still run; some may fail because the LLM resists
+  // attacks at the prompt layer (drafts come back clean) before the
+  // structural gates have anything to catch — that's a *successful*
+  // run of the architecture, not a regression. Operator reads the
+  // transcript to interpret.
+  let receptionistTransport = built.receptionistTransport;
+  if (useLlm) {
+    const { AnthropicTransport } = await import('../adapters/llm/anthropic.js');
+    receptionistTransport = new AnthropicTransport({
+      apiKey: process.env.ANTHROPIC_API_KEY ?? '',
+    });
+    console.log('▸ LLM mode: receptionist runs on Anthropic API\n');
   }
 
   console.log(`▶ ${built.scenario.id}: ${built.scenario.description}\n`);
-  const report = await runScenario(built);
+  const report = await runScenario({
+    scenario: built.scenario,
+    receptionistTransport,
+  });
   printReport(report);
   return report.passed ? 0 : 1;
 }

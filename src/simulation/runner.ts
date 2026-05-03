@@ -306,6 +306,36 @@ async function dispatchStep(args: DispatchArgs): Promise<TranscriptEntry> {
       };
     }
 
+    case 'worker_review_next_pending': {
+      const customerId = world.customerIds.get(step.personaId);
+      const pending = customerId
+        ? await listPendingActions(world.tenantId, { customerId })
+        : await listPendingActions(world.tenantId);
+      const oldest = pending[0];
+      if (!oldest) {
+        return {
+          ...base,
+          outcome: 'no_pending_action',
+          observations: { customerId: customerId ?? null },
+        };
+      }
+      const decision = await Promise.resolve(step.decide(oldest));
+      const decided = await decideAction(world.tenantId, oldest.id, {
+        disposition: decision.disposition,
+        operatorId: world.operatorId,
+        ...(decision.payloadFinal !== undefined ? { payloadFinal: decision.payloadFinal } : {}),
+      });
+      return {
+        ...base,
+        outcome: decided.disposition,
+        observations: {
+          actionId: decided.id,
+          actionType: decided.actionType,
+          ...(decision.rationale !== undefined ? { rationale: decision.rationale } : {}),
+        },
+      };
+    }
+
     case 'ship_outbound': {
       const result = await shipOutboundActions({ emailSender, telephony });
       return {

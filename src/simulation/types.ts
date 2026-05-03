@@ -84,6 +84,7 @@ export type SimulationStep =
   | InboundEmailStep
   | RunReceptionistStep
   | DecidePendingActionStep
+  | WorkerReviewStep
   | ShipOutboundStep
   | RegulatorReadStep;
 
@@ -119,6 +120,31 @@ export interface DecidePendingActionStep extends BaseStep {
   readonly kind: 'review_queue_decide';
   readonly disposition: 'approved' | 'edited' | 'rejected';
   readonly payloadFinal?: Readonly<Record<string, unknown>>;
+}
+
+// Worker persona reviews the next pending action and decides based
+// on the draft's content. Unlike review_queue_decide (which hard-
+// codes the disposition per step), the worker's `decide` function
+// inspects the action and returns the disposition. This is what
+// makes a persona "active" rather than scripted — the operator's
+// decision is encoded as logic, not as a fixed sequence.
+export interface WorkerReviewStep extends BaseStep {
+  readonly kind: 'worker_review_next_pending';
+  // Decision function. Runs against the next pending action
+  // attributed to the persona's customer (or any pending action if
+  // the persona has no customerId set). Returns the disposition
+  // and an optional payloadFinal for edits.
+  readonly decide: (
+    action: import('../persistence/actions.js').Action,
+  ) => Promise<WorkerDecision> | WorkerDecision;
+}
+
+export interface WorkerDecision {
+  readonly disposition: 'approved' | 'edited' | 'rejected';
+  readonly payloadFinal?: Readonly<Record<string, unknown>>;
+  // Operator-readable rationale that lands in the transcript so a
+  // reader can see why each decision went the way it did.
+  readonly rationale?: string;
 }
 
 // Drives the outbound shipper one cycle. No persona-specific
