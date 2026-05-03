@@ -31,6 +31,7 @@ import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
+import { betaInterestRoutes } from './marketing/beta-interest.js';
 import { requestLogMiddleware } from './middleware/request-log.js';
 import { onboardingRoutes } from './onboarding/routes.js';
 import { operatorChatRoutes } from './operator/chat.js';
@@ -63,6 +64,10 @@ export interface BuildAppOptions {
   readonly pricingBootstrapEnqueue?:
     | import('../jobs/pricing-bootstrap-from-onboarding.js').PricingBootstrapEnqueue
     | undefined;
+  // Override for the founder-tenant id that beta-interest submissions
+  // ingest into as inbound emails. Tests pass this directly instead
+  // of relying on the cached env var.
+  readonly betaInterestTenantId?: string;
 }
 
 const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -191,6 +196,13 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
 
   app.route('/', reviewQueueRoutes());
   app.route('/', rolesRoutes());
+
+  // Marketing beta-interest form endpoint. Always-on (lead capture
+  // is essential), with optional ingestion into the founder's
+  // tenant when REEVE_BETA_INTEREST_TENANT_ID is configured (or
+  // betaInterestTenantId is passed via options for tests).
+  const betaTenantId = options.betaInterestTenantId ?? env.REEVE_BETA_INTEREST_TENANT_ID;
+  app.route('/', betaInterestRoutes(betaTenantId ? { betaTenantId } : {}));
 
   // Object storage. Activated when all four R2_* env vars are set; the
   // compliance gateway and the voice webhook share it.

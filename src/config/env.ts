@@ -94,6 +94,14 @@ const envSchema = z.object({
   // prod-once-launch-rehearsal-is-done). Present = pre-launch alert
   // verification can run against staging by passing the token.
   ADMIN_INJECT_TOKEN: z.string().min(16).optional(),
+
+  // Tenant id that beta-interest form submissions are ingested into
+  // as synthesized inbound emails. When set, the marketing-form
+  // POST creates a customer + inbound email in this tenant's queue
+  // so the founder reviews leads through reeve's normal flow
+  // (eat-the-dog-food). Unset (dev/staging) → leads still land in
+  // the beta_interest table but no synthesized inbound is created.
+  REEVE_BETA_INTEREST_TENANT_ID: z.string().uuid().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
