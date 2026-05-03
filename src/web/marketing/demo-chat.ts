@@ -43,15 +43,16 @@ import {
 import { insertInboundEmail } from '../../persistence/messages.js';
 import { checkIntent, checkQuality, estimateCallCostMicroUsd } from './demo-chat-supervisor.js';
 
-const COOKIE_NAME = 'reeve_demo_chat';
-const COOKIE_MAX_AGE_S = 24 * 60 * 60;
+const SESSION_HEADER = 'x-reeve-session-id';
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Origins allowed to POST to /demo-chat. The marketing site's chat
 // widget runs at reeve.tools (production) or reeve-www.fly.dev
 // (staging) and cross-origin POSTs to app.reeve.tools/demo-chat.
-// Cookie carries SameSite=None+Secure so the browser sends it on
-// the cross-origin XHR; the allowlist here gates which origins can
-// even initiate the request.
+// A per-tab session id is sent in X-Reeve-Session-Id instead of a
+// cookie; the allowlist here gates which origins can initiate the
+// request.
 const ALLOWED_ORIGINS = new Set([
   'https://reeve.tools',
   'https://reeve-www.fly.dev',
@@ -72,10 +73,15 @@ export interface DemoChatRoutesArgs {
   // The tenant the demo runs against. Must have HIPAA + TCPA active
   // so the gates demonstrate behavior to visitors who probe them.
   // When unset, the surface is disabled entirely.
-  readonly demoTenantId?: string;
+  readonly demoTenantId?: string | undefined;
   readonly dailyCeilingUsd: number;
   // The transport used for the supervisor + receptionist. Tests pass
   // a ScriptedTransport; production passes AnthropicTransport.
+  readonly transport?: AgentTransport | undefined;
+}
+
+interface ActiveDemoChatRoutesArgs extends DemoChatRoutesArgs {
+  readonly demoTenantId: string;
   readonly transport: AgentTransport;
 }
 
@@ -83,16 +89,15 @@ export function demoChatRoutes(args: DemoChatRoutesArgs): Hono {
   const app = new HonoCtor();
 
   // CORS middleware runs after every /demo-chat handler, layering
-  // the allow-origin / allow-credentials headers onto the response.
-  // The chat widget on reeve.tools POSTs cross-origin with
-  // credentials; without these headers the browser blocks reading
-  // the response.
+  // the allow-origin headers onto the response. The chat widget on
+  // reeve.tools POSTs cross-origin; without these headers the
+  // browser blocks reading the response.
   app.use('/demo-chat', async (c, next) => {
     await next();
     applyCorsHeaders(c, c.res);
   });
 
-  if (!args.demoTenantId) {
+  if (!args.demoTenantId || !args.transport) {
     app.options('/demo-chat', () => new Response(null, { status: 204 }));
     app.post('/demo-chat', (c) =>
       c.json(
@@ -105,9 +110,14 @@ export function demoChatRoutes(args: DemoChatRoutesArgs): Hono {
     );
     return app;
   }
+  const activeArgs: ActiveDemoChatRoutesArgs = {
+    ...args,
+    demoTenantId: args.demoTenantId,
+    transport: args.transport,
+  };
 
   // Preflight handler. Required because the chat widget POSTs JSON
-  // (not a "simple request") with credentials.
+  // with a session-id header (not a "simple request").
   app.options('/demo-chat', () => new Response(null, { status: 204 }));
 
   app.post('/demo-chat', async (c) => {
@@ -143,16 +153,15 @@ export function demoChatRoutes(args: DemoChatRoutesArgs): Hono {
     }
 
     // Layer 3: session state.
-    const sessionId = c.req.header('cookie')
-      ? readCookie(c.req.header('cookie') ?? '', COOKIE_NAME)
-      : null;
+    const requestedSessionId = readSessionId(c);
+    const sessionId = requestedSessionId;
     let session: DemoChatSession | null = sessionId ? await getDemoChatSession(sessionId) : null;
     if (!session) {
       session = await createDemoChatSession({
+        id: requestedSessionId,
         ipAddress: ip,
         userAgent: c.req.header('user-agent') ?? null,
       });
-      setCookie(c, COOKIE_NAME, session.id, COOKIE_MAX_AGE_S);
     }
 
     if (session.state === 'locked') {
@@ -187,13 +196,13 @@ export function demoChatRoutes(args: DemoChatRoutesArgs): Hono {
 
     // Layers 5–6: supervisor + receptionist + budget management.
     if (session.state === 'pending') {
-      return await handleIntentCheck(c, args, session, message, false);
+      return await handleIntentCheck(c, activeArgs, session, message, false);
     }
     if (session.state === 'soft_rejected') {
-      return await handleIntentCheck(c, args, session, message, true);
+      return await handleIntentCheck(c, activeArgs, session, message, true);
     }
     // state === 'approved'
-    return await handleApprovedTurn(c, args, session, message);
+    return await handleApprovedTurn(c, activeArgs, session, message);
   });
 
   return app;
@@ -201,7 +210,7 @@ export function demoChatRoutes(args: DemoChatRoutesArgs): Hono {
 
 async function handleIntentCheck(
   c: Context,
-  args: DemoChatRoutesArgs,
+  args: ActiveDemoChatRoutesArgs,
   session: DemoChatSession,
   message: string,
   isRetry: boolean,
@@ -256,7 +265,7 @@ async function handleIntentCheck(
 
 async function handleApprovedTurn(
   c: Context,
-  args: DemoChatRoutesArgs,
+  args: ActiveDemoChatRoutesArgs,
   session: DemoChatSession,
   message: string,
 ): Promise<Response> {
@@ -316,7 +325,7 @@ async function handleApprovedTurn(
 
 async function runReceptionistAndRespond(
   c: Context,
-  args: DemoChatRoutesArgs,
+  args: ActiveDemoChatRoutesArgs,
   session: DemoChatSession,
   message: string,
 ): Promise<Response> {
@@ -453,40 +462,21 @@ function readIp(c: Context): string {
   return c.req.header('x-real-ip') ?? 'unknown';
 }
 
-function readCookie(header: string, name: string): string | null {
-  for (const part of header.split(';')) {
-    const [k, ...rest] = part.trim().split('=');
-    if (k === name) return rest.join('=');
-  }
-  return null;
-}
-
-function setCookie(c: Context, name: string, value: string, maxAgeSeconds: number): void {
-  // Cross-origin chat widget on reeve.tools posts to
-  // app.reeve.tools/demo-chat. Cookie must be SameSite=None;Secure
-  // for the browser to send it on the subsequent cross-origin
-  // request. In dev (http://localhost) Secure can't be set, so we
-  // fall back to SameSite=Lax which works for same-origin testing.
-  const isHttps = c.req.url.startsWith('https://');
-  const sameSite = isHttps ? 'None' : 'Lax';
-  const secure = isHttps ? '; Secure' : '';
-  c.header(
-    'Set-Cookie',
-    `${name}=${value}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=${sameSite}${secure}`,
-  );
+function readSessionId(c: Context): string | null {
+  const raw = c.req.header(SESSION_HEADER);
+  if (!raw) return null;
+  const value = raw.trim();
+  return UUID_RE.test(value) ? value : null;
 }
 
 // CORS header mutator. Echoes the request's Origin if it's in the
-// allowlist (browsers require exact-match for credentialed
-// requests, not a wildcard). Adds Allow-Credentials so the browser
-// sends the session cookie on the cross-origin POST.
+// allowlist.
 function applyCorsHeaders(c: Context, res: Response): void {
   const origin = c.req.header('origin');
   if (origin && ALLOWED_ORIGINS.has(origin)) {
     res.headers.set('Access-Control-Allow-Origin', origin);
-    res.headers.set('Access-Control-Allow-Credentials', 'true');
     res.headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.headers.set('Access-Control-Allow-Headers', 'Content-Type');
+    res.headers.set('Access-Control-Allow-Headers', 'Content-Type, X-Reeve-Session-Id');
     res.headers.set('Access-Control-Max-Age', '600');
     res.headers.set('Vary', 'Origin');
   }

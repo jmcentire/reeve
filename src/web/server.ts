@@ -215,26 +215,21 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // Marketing demo-chat surface. Public POST /demo-chat. Disabled
   // when no demo tenant is configured.
   const demoTenantId = options.demoChatTenantId ?? env.REEVE_DEMO_CHAT_TENANT_ID;
-  if (demoTenantId) {
-    const demoTransport =
-      options.demoChatTransport ??
-      (env.ANTHROPIC_API_KEY
-        ? new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY })
-        : undefined);
-    if (demoTransport) {
-      app.route(
-        '/',
-        demoChatRoutes({
-          demoTenantId,
-          dailyCeilingUsd: env.REEVE_DEMO_CHAT_DAILY_CEILING_USD,
-          transport: demoTransport,
-        }),
-      );
-    } else {
-      logger.warn(
-        'demo-chat surface needs options.demoChatTransport or ANTHROPIC_API_KEY; skipping',
-      );
-    }
+  const demoTransport =
+    options.demoChatTransport ??
+    (env.ANTHROPIC_API_KEY
+      ? new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY })
+      : undefined);
+  app.route(
+    '/',
+    demoChatRoutes({
+      demoTenantId,
+      dailyCeilingUsd: env.REEVE_DEMO_CHAT_DAILY_CEILING_USD,
+      ...(demoTransport ? { transport: demoTransport } : {}),
+    }),
+  );
+  if (demoTenantId && !demoTransport) {
+    logger.warn('demo-chat surface needs options.demoChatTransport or ANTHROPIC_API_KEY');
   }
 
   // Object storage. Activated when all four R2_* env vars are set; the

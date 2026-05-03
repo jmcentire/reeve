@@ -58,14 +58,15 @@ function rowToSession(row: SessionRow): DemoChatSession {
 }
 
 export async function createDemoChatSession(args: {
+  readonly id?: string | null;
   readonly ipAddress?: string | null;
   readonly userAgent?: string | null;
 }): Promise<DemoChatSession> {
   const result = await getAuthPool().query<SessionRow>(
-    `INSERT INTO demo_chat_session (ip_address, user_agent)
-       VALUES ($1, $2)
+    `INSERT INTO demo_chat_session (id, ip_address, user_agent)
+       VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3)
        RETURNING ${SESSION_COLUMNS}`,
-    [args.ipAddress ?? null, args.userAgent ?? null],
+    [args.id ?? null, args.ipAddress ?? null, args.userAgent ?? null],
   );
   const row = result.rows[0];
   if (!row) throw new Error('createDemoChatSession: no row returned');
