@@ -157,6 +157,12 @@ const DashboardPage: FC<DashboardProps> = (props) => (
           >
             Audit chain
           </a>
+          <a
+            href="/operator/settings"
+            class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+          >
+            Settings
+          </a>
         </div>
       </main>
     </body>

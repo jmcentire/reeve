@@ -336,10 +336,16 @@ async function finishLoginForOperator(args: {
     status: 'pending' | 'active' | 'suspended' | 'archived';
     timezone: string;
     voice_mode: 'voicemail' | 'live';
+    receptionist_voice_profile:
+      | 'warm_professional'
+      | 'direct_transactional'
+      | 'boutique_personal'
+      | 'formal_dispatch';
     created_at: Date;
     updated_at: Date;
   }>(
-    `SELECT id, name, status, timezone, voice_mode, created_at, updated_at
+    `SELECT id, name, status, timezone, voice_mode, receptionist_voice_profile,
+            created_at, updated_at
        FROM tenants WHERE id = $1`,
     [args.operator.tenantId],
   );
@@ -354,6 +360,7 @@ async function finishLoginForOperator(args: {
     status: t.status,
     timezone: t.timezone,
     voiceMode: t.voice_mode,
+    receptionistVoiceProfile: t.receptionist_voice_profile,
     createdAt: t.created_at,
     updatedAt: t.updated_at,
   };

@@ -173,22 +173,39 @@ registerRole({
   ],
 });
 
-let cachedPrompt: string | undefined;
+// Cached static parts: the base prompt + the sane-defaults block.
+// Both are tenant-independent so they're memoized at process scope.
+// The voice-profile block IS tenant-specific and must be re-rendered
+// per call — it's a small string concat, so the cost is negligible.
+let cachedStatic: string | undefined;
 
-async function loadReceptionistPrompt(): Promise<string> {
-  if (cachedPrompt !== undefined) return cachedPrompt;
+async function loadStaticReceptionistPrompt(): Promise<string> {
+  if (cachedStatic !== undefined) return cachedStatic;
   const promptUrl = new URL('./prompts/receptionist.md', import.meta.url);
   const base = await readFile(fileURLToPath(promptUrl), 'utf8');
-  // Concatenate the base prompt with the canonical voice profile +
-  // customer-service defaults. Voice profile is hardcoded to the
-  // default today; v0.7+ reads the tenant setting and substitutes
-  // the chosen profile here.
-  const { DEFAULT_VOICE_PROFILE_ID, getVoiceProfile, renderSaneDefaults, renderVoiceProfile } =
-    await import('./voice-profiles.js');
-  const voice = renderVoiceProfile(getVoiceProfile(DEFAULT_VOICE_PROFILE_ID));
-  const defaults = renderSaneDefaults();
-  cachedPrompt = `${base}\n\n${defaults}\n\n${voice}\n`;
-  return cachedPrompt;
+  const { renderSaneDefaults } = await import('./voice-profiles.js');
+  cachedStatic = `${base}\n\n${renderSaneDefaults()}`;
+  return cachedStatic;
+}
+
+async function loadReceptionistPrompt(tenantId: TenantId): Promise<string> {
+  const staticPart = await loadStaticReceptionistPrompt();
+  const { DEFAULT_VOICE_PROFILE_ID, getVoiceProfile, renderVoiceProfile } = await import(
+    './voice-profiles.js'
+  );
+  // Read the tenant's chosen profile. Falls back to default if the
+  // tenant lookup fails (e.g., a per-call DB blip) — drafts still
+  // ship with the default voice rather than dropping.
+  let profileId: string = DEFAULT_VOICE_PROFILE_ID;
+  try {
+    const { getTenantById } = await import('../persistence/tenants.js');
+    const tenant = await getTenantById(tenantId);
+    if (tenant) profileId = tenant.receptionistVoiceProfile;
+  } catch {
+    // intentional: fall through with default
+  }
+  const voice = renderVoiceProfile(getVoiceProfile(profileId));
+  return `${staticPart}\n\n${voice}\n`;
 }
 
 export interface ReceptionistInput {
@@ -262,7 +279,7 @@ async function runReceptionistInner(args: ReceptionistRunArgs): Promise<Receptio
   const { transport, input } = args;
   const channel = input.channel ?? 'email';
 
-  const prompt = (await loadReceptionistPrompt()).replace(
+  const prompt = (await loadReceptionistPrompt(input.tenantId)).replace(
     '{{operator_name}}',
     input.operatorBusinessName,
   );

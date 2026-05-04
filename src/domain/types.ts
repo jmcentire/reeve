@@ -25,12 +25,24 @@ export type TenantStatus = 'pending' | 'active' | 'suspended' | 'archived';
 //                 under this same policy value.
 export type VoiceMode = 'voicemail' | 'live';
 
+// Receptionist voice profile selector. Drives the receptionist's
+// drafting register (salutation conventions, length, formality,
+// sign-off). Catalog defined in src/agents/voice-profiles.ts;
+// the four valid values mirror the CHECK constraint on
+// tenants.receptionist_voice_profile.
+export type ReceptionistVoiceProfileId =
+  | 'warm_professional'
+  | 'direct_transactional'
+  | 'boutique_personal'
+  | 'formal_dispatch';
+
 export interface Tenant {
   readonly id: TenantId;
   readonly name: string;
   readonly status: TenantStatus;
   readonly timezone: string;
   readonly voiceMode: VoiceMode;
+  readonly receptionistVoiceProfile: ReceptionistVoiceProfileId;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }

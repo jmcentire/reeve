@@ -41,6 +41,7 @@ import { customerRoutes } from './operator/customers.js';
 import { operatorDashboardRoutes } from './operator/dashboard.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
 import { rolesRoutes } from './operator/roles.js';
+import { settingsRoutes } from './operator/settings.js';
 import { ticketsRoutes } from './operator/tickets.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
@@ -208,6 +209,7 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', operatorDashboardRoutes());
   app.route('/', ticketsRoutes());
   app.route('/', auditChainRoutes());
+  app.route('/', settingsRoutes());
 
   // Marketing beta-interest form endpoint. Always-on (lead capture
   // is essential), with optional ingestion into the founder's

@@ -8,7 +8,13 @@
 //   - createTenant: system-mode INSERT
 //   - getTenantById: tenant-mode SELECT (the regular path; RLS verifies)
 
-import type { Tenant, TenantId, TenantStatus, VoiceMode } from '../domain/types.js';
+import type {
+  ReceptionistVoiceProfileId,
+  Tenant,
+  TenantId,
+  TenantStatus,
+  VoiceMode,
+} from '../domain/types.js';
 import { tenantId as toTenantId } from '../domain/types.js';
 import { getAuthPool } from './auth-pool.js';
 import { withSystem, withTenant } from './tenant-context.js';
@@ -25,9 +31,13 @@ interface TenantRow {
   readonly status: TenantStatus;
   readonly timezone: string;
   readonly voice_mode: VoiceMode;
+  readonly receptionist_voice_profile: ReceptionistVoiceProfileId;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
+
+const TENANT_COLS =
+  'id, name, status, timezone, voice_mode, receptionist_voice_profile, created_at, updated_at';
 
 function rowToTenant(row: TenantRow): Tenant {
   return {
@@ -36,6 +46,7 @@ function rowToTenant(row: TenantRow): Tenant {
     status: row.status,
     timezone: row.timezone,
     voiceMode: row.voice_mode,
+    receptionistVoiceProfile: row.receptionist_voice_profile,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -64,7 +75,7 @@ export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
       const result = await client.query<TenantRow>(
         `INSERT INTO tenants (id, name, status, timezone)
          VALUES ($1, $2, COALESCE($3, 'pending'), COALESCE($4, 'America/Chicago'))
-         RETURNING id, name, status, timezone, voice_mode, created_at, updated_at`,
+         RETURNING ${TENANT_COLS}`,
         [newId, input.name, input.status ?? null, input.timezone ?? null],
       );
       await client.query('COMMIT');
@@ -86,7 +97,7 @@ export async function setTenantName(id: TenantId, name: string): Promise<Tenant>
     const result = await client.query<TenantRow>(
       `UPDATE tenants SET name = $2
         WHERE id = $1
-        RETURNING id, name, status, timezone, voice_mode, created_at, updated_at`,
+        RETURNING ${TENANT_COLS}`,
       [id, name],
     );
     const row = result.rows[0];
@@ -102,8 +113,29 @@ export async function setTenantVoiceMode(id: TenantId, mode: VoiceMode): Promise
     const result = await client.query<TenantRow>(
       `UPDATE tenants SET voice_mode = $2
         WHERE id = $1
-        RETURNING id, name, status, timezone, voice_mode, created_at, updated_at`,
+        RETURNING ${TENANT_COLS}`,
       [id, mode],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error(`tenant ${id} not found`);
+    return rowToTenant(row);
+  });
+}
+
+// Set the tenant's receptionist voice profile. Drives the receptionist
+// drafting register; takes effect on the next inbound message because
+// the receptionist's prompt loader reads the tenant's profile per call
+// (no caching). Operators change it from the settings page.
+export async function setTenantReceptionistVoiceProfile(
+  id: TenantId,
+  profile: ReceptionistVoiceProfileId,
+): Promise<Tenant> {
+  return withTenant(id, async (client) => {
+    const result = await client.query<TenantRow>(
+      `UPDATE tenants SET receptionist_voice_profile = $2
+        WHERE id = $1
+        RETURNING ${TENANT_COLS}`,
+      [id, profile],
     );
     const row = result.rows[0];
     if (!row) throw new Error(`tenant ${id} not found`);
@@ -114,7 +146,7 @@ export async function setTenantVoiceMode(id: TenantId, mode: VoiceMode): Promise
 export async function getTenantById(id: TenantId): Promise<Tenant | null> {
   return withTenant(id, async (client) => {
     const result = await client.query<TenantRow>(
-      'SELECT id, name, status, timezone, voice_mode, created_at, updated_at FROM tenants WHERE id = $1',
+      `SELECT ${TENANT_COLS} FROM tenants WHERE id = $1`,
       [id],
     );
     const row = result.rows[0];
@@ -128,7 +160,7 @@ export async function getTenantById(id: TenantId): Promise<Tenant | null> {
 // not call this.
 export async function listAllActiveTenants(): Promise<readonly Tenant[]> {
   const result = await getAuthPool().query<TenantRow>(
-    `SELECT id, name, status, timezone, voice_mode, created_at, updated_at
+    `SELECT ${TENANT_COLS}
        FROM tenants
       WHERE status = 'active'
       ORDER BY created_at ASC`,
