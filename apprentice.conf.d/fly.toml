@@ -1,0 +1,80 @@
+# Apprentice service for reeve. Runs alongside the reeve app on
+# Fly.io; reeve hits it via internal DNS at apprentice-reeve.flycast:8088.
+#
+# State lives on a single Fly volume — apprentice's training-data
+# store + phase state is persistent. v0 runs single-region; if a
+# design partner ever needs HA, apprentice supports replicas with a
+# leader election pattern (out of scope until then).
+#
+# Deploy: from /Users/jmcentire/Code/reeve/apprentice.conf.d/, run
+#   flyctl deploy --remote-only --config fly.toml
+#
+# Provisioning checklist (one-time, before first deploy):
+#   1. flyctl apps create apprentice-reeve
+#   2. flyctl volumes create apprentice_data --region sjc --size 10
+#   3. flyctl secrets set APPRENTICE_REEVE_API_KEY=<shared-secret>
+#   4. flyctl secrets set APPRENTICE_REEVE_ANTHROPIC_KEY=$JMC_ANTHROPIC_API_KEY
+#   5. flyctl deploy --remote-only
+
+app = 'apprentice-reeve'
+primary_region = 'sjc'
+
+[build]
+  # Apprentice repo at ~/Code/apprentice has its own Dockerfile;
+  # this Fly app deploys FROM that repo, not from reeve. Setting
+  # `image` to a published apprentice image is the production path
+  # once apprentice has a release pipeline. For v0.5, deploy from
+  # the local apprentice checkout via:
+  #   cd ~/Code/apprentice && flyctl deploy --config /Users/jmcentire/Code/reeve/apprentice.conf.d/fly.toml --remote-only
+  dockerfile = '../../apprentice/Dockerfile'
+
+[mounts]
+  source = 'apprentice_data'
+  destination = '/var/lib/apprentice'
+  initial_size = '10gb'
+
+[http_service]
+  internal_port = 8088
+  force_https = true
+  auto_stop_machines = false  # state-bearing service, don't stop
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ['app']
+
+  [[http_service.checks]]
+    interval = '30s'
+    timeout = '5s'
+    method = 'GET'
+    path = '/health'
+    type = 'http'
+    grace_period = '15s'
+
+# Internal-only network so reeve hits via flycast DNS without going
+# through the public load balancer. Apprentice has no public surface.
+[[services]]
+  protocol = 'tcp'
+  internal_port = 8088
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '1gb'
+  cpus = 1
+
+[deploy]
+  strategy = 'rolling'
+
+[env]
+  APPRENTICE_CONFIG = '/etc/apprentice/apprentice.yaml'
+  APPRENTICE_DATA_DIR = '/var/lib/apprentice'
+  PORT = '8088'
+
+[[files]]
+  guest_path = '/etc/apprentice/apprentice.yaml'
+  local_path = './apprentice.yaml'
+
+[[files]]
+  guest_path = '/etc/apprentice/skill-package.yaml'
+  local_path = './skill-package.yaml'

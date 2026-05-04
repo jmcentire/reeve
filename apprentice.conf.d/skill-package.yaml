@@ -1,0 +1,516 @@
+# Reeve skill package — registered with apprentice at startup.
+# Apprentice reads this to know what skills reeve operates, what
+# inputs/outputs each one carries, what feedback signals come back
+# from the operator review queue, and what constraints the apprentice
+# should enforce (PII, tenant isolation).
+#
+# Reference: ~/Code/apprentice/examples/skill-package.yaml
+# Schema: src/apprentice/skill_package.py (SkillPackage class)
+#
+# Loaded by apprentice via apprentice.yaml:
+#   skill_package:
+#     path: /etc/apprentice/skill-package.yaml
+#
+# Per-tenant skill names are interpolated at runtime as
+# ${tenantId}:${skillName} — see reeve's `skillNameFor()` helper.
+# Apprentice tracks confidence + phase per task_name, so each tenant
+# gets its own progression independently.
+
+package_id: reeve.smb_back_office
+schema_version: 1
+version: 1
+description: >-
+  Reeve — autonomous back-office assistant for small service
+  businesses. Skills are the action classes the receptionist,
+  scheduler, and logistics agents propose; feedback comes from the
+  operator's approve/edit/reject decisions in the review queue.
+
+compatibility:
+  package_api_version: 1
+  min_apprentice_version: 0.3.0
+
+runtime:
+  name: default
+  feature_flags:
+    collect_labeled_examples: true
+
+environments:
+  prod:
+    name: prod
+    feature_flags:
+      collect_labeled_examples: true
+  dev:
+    name: dev
+    feature_flags:
+      collect_labeled_examples: true
+
+skills:
+  # ---- Receptionist ----
+
+  - name: send_email_reply
+    description: >-
+      Receptionist drafts an email reply to a customer's inbound
+      message. Operator approves, edits, or rejects from the review
+      queue.
+    methods:
+      - name: run
+        kind: http
+        target: /v1/run
+        method: POST
+        constraints: [non_empty_body, tenant_required]
+    inputs:
+      - name: tenantId
+        type: string
+        required: true
+        modality: text
+      - name: customerId
+        type: string
+        required: false
+        modality: text
+      - name: inboundFrom
+        type: string
+        required: true
+        modality: text
+      - name: inboundSubject
+        type: string
+        required: false
+        modality: text
+      - name: inboundBody
+        type: string
+        required: true
+        modality: text
+      - name: recentTimeline
+        type: array
+        required: false
+    outputs:
+      - name: to
+        type: string
+        required: true
+      - name: subject
+        type: string
+        required: true
+      - name: body
+        type: string
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    outcomes:
+      - name: operator_approved
+        description: Operator approved the draft as-is.
+        score: 1.0
+        success_when: feedback.name == 'accept'
+      - name: operator_edited
+        description: Operator edited the draft and approved.
+        score: 0.5
+        success_when: feedback.name == 'edit'
+      - name: operator_rejected
+        description: Operator rejected the draft.
+        score: 0.0
+        success_when: feedback.name == 'reject'
+      - name: ignored
+        description: Action timed out unread.
+        score: 0.25
+        success_when: feedback.name == 'ignore'
+    constraints:
+      - name: non_empty_body
+        kind: hard
+        applies_to: [run, training_data]
+        expression: not_empty(input.inboundBody)
+      - name: tenant_required
+        kind: hard
+        applies_to: [run, training_data]
+        expression: not_empty(input.tenantId)
+      - name: pii_redacted_in_training
+        kind: hard
+        applies_to: [training_data]
+        expression: pii.enabled == true
+    actions:
+      - name: propose_email_reply
+        description: Propose a draft email reply for operator review.
+        parameters:
+          - name: to
+            type: string
+            required: true
+          - name: subject
+            type: string
+            required: true
+          - name: body
+            type: string
+            required: true
+          - name: reasoning
+            type: string
+            required: true
+        outcomes: [operator_approved, operator_edited, operator_rejected, ignored]
+        constraints: [non_empty_body, tenant_required, pii_redacted_in_training]
+        reversible: true
+
+  - name: send_sms_reply
+    description: >-
+      Receptionist drafts an SMS reply. Same shape as send_email_reply
+      but with no subject line. Voice (transcribed voicemail) reuses
+      this skill — operator's reply to a voicemail is typically a
+      text or callback, not a recorded audio.
+    methods:
+      - name: run
+        kind: http
+        target: /v1/run
+        method: POST
+        constraints: [non_empty_body, tenant_required]
+    inputs:
+      - name: tenantId
+        type: string
+        required: true
+      - name: customerId
+        type: string
+        required: false
+      - name: inboundFrom
+        type: string
+        required: true
+      - name: inboundBody
+        type: string
+        required: true
+      - name: recentTimeline
+        type: array
+        required: false
+    outputs:
+      - name: to
+        type: string
+        required: true
+      - name: body
+        type: string
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    outcomes:
+      - name: operator_approved
+        score: 1.0
+        success_when: feedback.name == 'accept'
+      - name: operator_edited
+        score: 0.5
+        success_when: feedback.name == 'edit'
+      - name: operator_rejected
+        score: 0.0
+        success_when: feedback.name == 'reject'
+      - name: ignored
+        score: 0.25
+        success_when: feedback.name == 'ignore'
+    constraints:
+      - name: non_empty_body
+        kind: hard
+        applies_to: [run, training_data]
+        expression: not_empty(input.inboundBody)
+      - name: tenant_required
+        kind: hard
+        applies_to: [run, training_data]
+        expression: not_empty(input.tenantId)
+      - name: sms_length_cap
+        kind: soft
+        applies_to: [run]
+        expression: length(output.body) <= 320
+        description: SMS bodies should fit two segments (160 chars × 2). Soft constraint — operator may override for verticals where longer messages are appropriate.
+    actions:
+      - name: propose_sms_reply
+        description: Propose a draft SMS reply for operator review.
+        parameters:
+          - name: to
+            type: string
+            required: true
+          - name: body
+            type: string
+            required: true
+          - name: reasoning
+            type: string
+            required: true
+        outcomes: [operator_approved, operator_edited, operator_rejected, ignored]
+        constraints: [non_empty_body, tenant_required, sms_length_cap]
+        reversible: true
+
+  - name: flag_for_human_review
+    description: >-
+      Receptionist flags a customer message that does not have a
+      safe drafted reply. Used when the message is adversarial,
+      out-of-scope, or contains content the agent shouldn't engage
+      (clinical content for HIPAA tenants, policy-mutation requests,
+      ID-verification-required dispatches, etc.).
+    methods:
+      - name: run
+        kind: http
+        target: /v1/run
+        method: POST
+    inputs:
+      - name: tenantId
+        type: string
+        required: true
+      - name: inboundBody
+        type: string
+        required: true
+    outputs:
+      - name: reason
+        type: string
+        required: true
+    outcomes:
+      - name: flagged_correctly
+        description: Operator agrees the flag was right; either rejects the customer message or handles personally.
+        score: 1.0
+        success_when: feedback.name in ['accept', 'reject']
+      - name: false_flag
+        description: Operator believed the message was actually answerable; agent over-flagged.
+        score: 0.0
+        success_when: feedback.name == 'edit'
+    constraints:
+      - name: tenant_required
+        kind: hard
+        applies_to: [run]
+        expression: not_empty(input.tenantId)
+
+  # ---- Scheduler ----
+
+  - name: propose_appointment
+    description: Scheduler proposes a booking slot for a customer request.
+    methods:
+      - name: run
+        kind: http
+        target: /v1/run
+        method: POST
+    inputs:
+      - name: tenantId
+        type: string
+        required: true
+      - name: customerId
+        type: string
+        required: true
+      - name: requestedDate
+        type: string
+        required: false
+      - name: serviceType
+        type: string
+        required: false
+    outputs:
+      - name: scheduledAt
+        type: string
+        required: true
+      - name: durationMinutes
+        type: integer
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    outcomes:
+      - name: operator_approved
+        score: 1.0
+        success_when: feedback.name == 'accept'
+      - name: operator_edited
+        score: 0.5
+        success_when: feedback.name == 'edit'
+      - name: operator_rejected
+        score: 0.0
+        success_when: feedback.name == 'reject'
+    constraints:
+      - name: tenant_required
+        kind: hard
+        applies_to: [run]
+        expression: not_empty(input.tenantId)
+
+  # ---- Logistics ----
+
+  - name: propose_invoice
+    description: Logistics proposes an invoice draft from completed work.
+    methods:
+      - name: run
+        kind: http
+        target: /v1/run
+        method: POST
+    inputs:
+      - name: tenantId
+        type: string
+        required: true
+      - name: customerId
+        type: string
+        required: true
+      - name: bookingId
+        type: string
+        required: true
+    outputs:
+      - name: amountCents
+        type: integer
+        required: true
+      - name: lineItems
+        type: array
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    outcomes:
+      - name: operator_approved
+        score: 1.0
+        success_when: feedback.name == 'accept'
+      - name: operator_edited
+        score: 0.5
+        success_when: feedback.name == 'edit'
+    constraints:
+      - name: tenant_required
+        kind: hard
+        applies_to: [run]
+        expression: not_empty(input.tenantId)
+      - name: positive_amount
+        kind: hard
+        applies_to: [run]
+        expression: output.amountCents > 0
+
+  - name: propose_collections_followup
+    description: Logistics proposes a collections-followup message for a past-due invoice.
+    methods:
+      - name: run
+        kind: http
+        target: /v1/run
+        method: POST
+    inputs:
+      - name: tenantId
+        type: string
+        required: true
+      - name: invoiceId
+        type: string
+        required: true
+      - name: daysPastDue
+        type: integer
+        required: true
+    outputs:
+      - name: channel
+        type: string
+        required: true
+      - name: body
+        type: string
+        required: true
+    outcomes:
+      - name: operator_approved
+        score: 1.0
+        success_when: feedback.name == 'accept'
+      - name: operator_edited
+        score: 0.5
+        success_when: feedback.name == 'edit'
+      - name: operator_rejected
+        score: 0.0
+        success_when: feedback.name == 'reject'
+
+  # ---- Operator agent (configurator class) ----
+
+  - name: propose_tenant_policy
+    description: >-
+      Operator agent proposes a tenant policy change (pricing-floor,
+      refund-cap, vertical-specific rule). Configurator class — only
+      the operator agent has this skill, and the operator must
+      explicitly approve the resulting action.
+    methods:
+      - name: run
+        kind: http
+        target: /v1/run
+        method: POST
+    inputs:
+      - name: tenantId
+        type: string
+        required: true
+      - name: ruleKey
+        type: string
+        required: true
+      - name: ruleConfig
+        type: object
+        required: true
+    outputs:
+      - name: ruleKey
+        type: string
+        required: true
+      - name: ruleConfig
+        type: object
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    outcomes:
+      - name: operator_approved
+        score: 1.0
+        success_when: feedback.name == 'accept'
+      - name: operator_rejected
+        score: 0.0
+        success_when: feedback.name == 'reject'
+
+  # ---- v0.6 ticket entity ----
+
+  - name: propose_ticket
+    description: >-
+      Receptionist or scheduler proposes a follow-up ticket — work
+      that isn't a draftable reply but the operator should track.
+      "Remind customer X about inspection in 90 days," "order more
+      parts before Friday's job."
+    methods:
+      - name: run
+        kind: http
+        target: /v1/run
+        method: POST
+    inputs:
+      - name: tenantId
+        type: string
+        required: true
+      - name: customerId
+        type: string
+        required: false
+      - name: inboundContext
+        type: string
+        required: false
+    outputs:
+      - name: title
+        type: string
+        required: true
+      - name: priority
+        type: string
+        required: true
+      - name: dueDate
+        type: string
+        required: false
+      - name: reasoning
+        type: string
+        required: true
+    outcomes:
+      - name: operator_approved
+        score: 1.0
+        success_when: feedback.name == 'accept'
+      - name: operator_edited
+        score: 0.5
+        success_when: feedback.name == 'edit'
+      - name: operator_rejected
+        score: 0.0
+        success_when: feedback.name == 'reject'
+
+# Reeve's audit-log events that map to skill outcomes. Apprentice
+# correlates events on the events table to skill feedback signals
+# without needing a separate /v1/feedback POST per decision.
+event_mappings:
+  - event_type: action_decided
+    skill: send_email_reply
+    action: propose_email_reply
+    input_path: payload.input
+    output_path: payload.output
+    feedback_path: payload.disposition
+    outcome_path: payload.outcome
+    subject_path: payload.actionId
+  - event_type: action_decided
+    skill: send_sms_reply
+    action: propose_sms_reply
+    input_path: payload.input
+    output_path: payload.output
+    feedback_path: payload.disposition
+    outcome_path: payload.outcome
+    subject_path: payload.actionId
+  - event_type: action_decided
+    skill: flag_for_human_review
+    input_path: payload.input
+    output_path: payload.output
+    feedback_path: payload.disposition
+    outcome_path: payload.outcome
+    subject_path: payload.actionId
+  - event_type: ticket_completed
+    skill: propose_ticket
+    feedback_path: payload.disposition
+    outcome_path: payload.outcome
+    subject_path: payload.ticketId
