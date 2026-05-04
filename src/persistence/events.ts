@@ -3,6 +3,11 @@
 // Immutability is enforced by triggers in the migration; verified by
 // tests/integration/persistence/event-immutability.test.ts.
 //
+// As of #90, every emit also extends a per-tenant Tessera-equivalent
+// hash chain (`prev_hash`, `this_hash` columns). Inserts within a
+// single tenant serialize via `pg_advisory_xact_lock` so the chain
+// stays linear under concurrent writes. See `event-chain.ts`.
+//
 // Two emit paths:
 //   - appendEvent: standalone — opens its own withTenant connection.
 //     Use when the event isn't naturally part of a larger transaction.
@@ -11,7 +16,14 @@
 //     Use whenever the audit row needs to be atomic with the state change
 //     it records.
 
+import { randomUUID } from 'node:crypto';
 import type { TenantId } from '../domain/types.js';
+import {
+  type ChainableEvent,
+  computeEventHash,
+  getChainHead,
+  lockTenantChain,
+} from './event-chain.js';
 import { withTenant } from './tenant-context.js';
 
 export interface DomainEvent {
@@ -22,6 +34,8 @@ export interface DomainEvent {
   readonly correlationId: string | null;
   readonly payload: Record<string, unknown>;
   readonly occurredAt: Date;
+  readonly prevHash: string | null;
+  readonly thisHash: string;
 }
 
 interface EventRow {
@@ -32,6 +46,8 @@ interface EventRow {
   readonly correlation_id: string | null;
   readonly payload: Record<string, unknown>;
   readonly occurred_at: Date;
+  readonly prev_hash: string | null;
+  readonly this_hash: string;
 }
 
 export interface EmitEventArgs {
@@ -41,36 +57,85 @@ export interface EmitEventArgs {
   readonly payload?: Record<string, unknown>;
 }
 
+// Type alias for the pg client a withTenant block hands its callback.
+type PgClient = Parameters<Parameters<typeof withTenant>[1]>[0];
+
+// Allocate the id + occurred_at + chain-link fields client-side so the
+// hash can be computed before the INSERT runs. This is safe because:
+//   (1) UUID v4 collision probability is negligible
+//   (2) occurred_at is the *application* clock; for event-stream
+//       semantics we want the time the application chose to emit, not
+//       whenever Postgres got around to it
+//   (3) the INSERT still validates uniqueness on id via the PK
+async function buildChainedRow(
+  client: PgClient,
+  tenantId: TenantId,
+  args: EmitEventArgs,
+): Promise<{
+  readonly id: string;
+  readonly occurredAt: Date;
+  readonly prevHash: string | null;
+  readonly thisHash: string;
+}> {
+  await lockTenantChain(client, tenantId);
+  const prevHash = await getChainHead(client, tenantId);
+  const id = randomUUID();
+  const occurredAt = new Date();
+  const event: ChainableEvent = {
+    id,
+    tenantId,
+    eventType: args.eventType,
+    actor: args.actor,
+    correlationId: args.correlationId ?? null,
+    payload: args.payload ?? {},
+    occurredAt,
+    prevHash,
+  };
+  const thisHash = computeEventHash(event);
+  return { id, occurredAt, prevHash, thisHash };
+}
+
+function rowToDomainEvent(row: EventRow): DomainEvent {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id as TenantId,
+    eventType: row.event_type,
+    actor: row.actor,
+    correlationId: row.correlation_id,
+    payload: row.payload,
+    occurredAt: row.occurred_at,
+    prevHash: row.prev_hash,
+    thisHash: row.this_hash,
+  };
+}
+
 export async function appendEvent(tenantId: TenantId, args: EmitEventArgs): Promise<DomainEvent> {
   return withTenant(tenantId, async (client) => {
+    const link = await buildChainedRow(client, tenantId, args);
     const result = await client.query<EventRow>(
-      `INSERT INTO events (tenant_id, event_type, actor, correlation_id, payload)
-       VALUES ($1, $2, $3, $4, $5::jsonb)
-       RETURNING id, tenant_id, event_type, actor, correlation_id, payload, occurred_at`,
+      `INSERT INTO events
+            (id, tenant_id, event_type, actor, correlation_id, payload,
+             occurred_at, prev_hash, this_hash)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+       RETURNING id, tenant_id, event_type, actor, correlation_id,
+                 payload, occurred_at, prev_hash, this_hash`,
       [
+        link.id,
         tenantId,
         args.eventType,
         args.actor,
         args.correlationId ?? null,
         JSON.stringify(args.payload ?? {}),
+        link.occurredAt,
+        link.prevHash,
+        link.thisHash,
       ],
     );
     const row = result.rows[0];
     if (!row) throw new Error('insert event returned no row');
-    return {
-      id: row.id,
-      tenantId: row.tenant_id as TenantId,
-      eventType: row.event_type,
-      actor: row.actor,
-      correlationId: row.correlation_id,
-      payload: row.payload,
-      occurredAt: row.occurred_at,
-    };
+    return rowToDomainEvent(row);
   });
 }
-
-// Type alias for the pg client a withTenant block hands its callback.
-type PgClient = Parameters<Parameters<typeof withTenant>[1]>[0];
 
 // Transaction-scoped event emit. Uses an existing client (already in a
 // tenant context via withTenant) so the audit row is INSERT'd inside
@@ -82,29 +147,29 @@ export async function emitEventIn(
   tenantId: TenantId,
   args: EmitEventArgs,
 ): Promise<DomainEvent> {
+  const link = await buildChainedRow(client, tenantId, args);
   const result = await client.query<EventRow>(
-    `INSERT INTO events (tenant_id, event_type, actor, correlation_id, payload)
-     VALUES ($1, $2, $3, $4, $5::jsonb)
-     RETURNING id, tenant_id, event_type, actor, correlation_id, payload, occurred_at`,
+    `INSERT INTO events
+          (id, tenant_id, event_type, actor, correlation_id, payload,
+           occurred_at, prev_hash, this_hash)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+     RETURNING id, tenant_id, event_type, actor, correlation_id,
+               payload, occurred_at, prev_hash, this_hash`,
     [
+      link.id,
       tenantId,
       args.eventType,
       args.actor,
       args.correlationId ?? null,
       JSON.stringify(args.payload ?? {}),
+      link.occurredAt,
+      link.prevHash,
+      link.thisHash,
     ],
   );
   const row = result.rows[0];
   if (!row) throw new Error('insert event returned no row');
-  return {
-    id: row.id,
-    tenantId: row.tenant_id as TenantId,
-    eventType: row.event_type,
-    actor: row.actor,
-    correlationId: row.correlation_id,
-    payload: row.payload,
-    occurredAt: row.occurred_at,
-  };
+  return rowToDomainEvent(row);
 }
 
 export interface ListEventsOptions {
@@ -138,21 +203,14 @@ export async function listEvents(
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     params.push(limit);
     const result = await client.query<EventRow>(
-      `SELECT id, tenant_id, event_type, actor, correlation_id, payload, occurred_at
+      `SELECT id, tenant_id, event_type, actor, correlation_id, payload,
+              occurred_at, prev_hash, this_hash
          FROM events
          ${where}
         ORDER BY occurred_at DESC
         LIMIT $${params.length}`,
       params,
     );
-    return result.rows.map((row) => ({
-      id: row.id,
-      tenantId: row.tenant_id as TenantId,
-      eventType: row.event_type,
-      actor: row.actor,
-      correlationId: row.correlation_id,
-      payload: row.payload,
-      occurredAt: row.occurred_at,
-    }));
+    return result.rows.map(rowToDomainEvent);
   });
 }

@@ -130,6 +130,12 @@ const DashboardPage: FC<DashboardProps> = (props) => (
           >
             Customers
           </a>
+          <a
+            href="/operator/audit-chain"
+            class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+          >
+            Audit chain
+          </a>
         </div>
       </main>
     </body>
