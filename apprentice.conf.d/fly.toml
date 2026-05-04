@@ -20,13 +20,19 @@ app = 'apprentice-reeve'
 primary_region = 'sjc'
 
 [build]
-  # Apprentice repo at ~/Code/apprentice has its own Dockerfile;
-  # this Fly app deploys FROM that repo, not from reeve. Setting
-  # `image` to a published apprentice image is the production path
-  # once apprentice has a release pipeline. For v0.5, deploy from
-  # the local apprentice checkout via:
-  #   cd ~/Code/apprentice && flyctl deploy --config /Users/jmcentire/Code/reeve/apprentice.conf.d/fly.toml --remote-only
-  dockerfile = '../../apprentice/Dockerfile'
+  # The serve Dockerfile lives next to this fly.toml; the build
+  # context is set to the apprentice repo at deploy time so the
+  # Dockerfile's COPY pyproject.toml + COPY src/ resolve. Reeve
+  # supplies the Dockerfile + the config YAMLs; apprentice supplies
+  # the source.
+  #
+  # Deploy from the apprentice repo root:
+  #   cd ~/Code/apprentice
+  #   flyctl deploy \
+  #     --config /Users/jmcentire/Code/reeve/apprentice.conf.d/fly.toml \
+  #     --dockerfile /Users/jmcentire/Code/reeve/apprentice.conf.d/Dockerfile \
+  #     --remote-only
+  dockerfile = '/Users/jmcentire/Code/reeve/apprentice.conf.d/Dockerfile'
 
 [mounts]
   source = 'apprentice_data'
