@@ -282,6 +282,16 @@ export interface RunOperatorTurnArgs {
   // rung up the strictness ladder; non-apprentice roles are no-ops.
   readonly operatorRole: OperatorRole;
   readonly operatorMessage: string;
+  // Optional register-normalized version of operatorMessage. When the
+  // caller passes a transmogrifier-rewritten string, the agent sees the
+  // normalized version while the chat transcript still records the
+  // operator's original phrasing. When absent, the original is used
+  // for both. See `src/transmogrifier/normalize.ts` for the rewriter.
+  readonly operatorMessageNormalized?: string;
+  // Optional system-prompt addendum produced by the register normalizer.
+  // Appended to the operator agent's system prompt for this turn so the
+  // model knows the user input has been rewritten.
+  readonly registerSystemAddendum?: string;
 }
 
 export interface RunOperatorTurnResult {
@@ -297,16 +307,32 @@ export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOpe
     content: args.operatorMessage,
   });
 
-  const prompt = (await loadOperatorPrompt()).replace('{{operator_name}}', args.tenantName);
+  const basePrompt = (await loadOperatorPrompt()).replace('{{operator_name}}', args.tenantName);
+  const prompt = args.registerSystemAddendum
+    ? `${basePrompt}\n\n${args.registerSystemAddendum}`
+    : basePrompt;
 
   // Build the conversational context: the most recent N turns including
   // the operator's just-appended message. The agent sees the actual
   // chat history rather than re-deriving it from a single prompt.
+  //
+  // When the caller has provided a register-normalized version of the
+  // current message, swap it in for the most-recent operator turn (the
+  // one we just persisted). Older turns stay as-recorded — they were
+  // already processed in their original register, and rewriting them
+  // retroactively would diverge the agent's view from the operator's.
   const recent = await listChatTurns(args.tenantId, args.operatorId, {
     limit: 20,
     direction: 'asc',
   });
-  const transcript = recent.map((t) => `[${t.role}] ${t.content}`).join('\n\n');
+  const normalizedMessage = args.operatorMessageNormalized;
+  const transcriptForAgent =
+    normalizedMessage && normalizedMessage !== args.operatorMessage
+      ? recent.map((t) =>
+          t.id === operatorTurn.id ? `[${t.role}] ${normalizedMessage}` : `[${t.role}] ${t.content}`,
+        )
+      : recent.map((t) => `[${t.role}] ${t.content}`);
+  const transcript = transcriptForAgent.join('\n\n');
 
   let toolCallsMade = 0;
   let lastAgentText: string | null = null;

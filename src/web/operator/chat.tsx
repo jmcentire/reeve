@@ -14,6 +14,7 @@ import type { AgentTransport } from '../../agents/runtime.js';
 import type { PricingBootstrapEnqueue } from '../../jobs/pricing-bootstrap-from-onboarding.js';
 import { logger } from '../../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../../persistence/operator-chat.js';
+import { normalizeForLlm } from '../../transmogrifier/normalize.js';
 import { getTenantById } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
 import { ViewRenderer } from './views.js';
@@ -60,6 +61,26 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
     const tenant = await getTenantById(auth.tenantId);
     const tenantName = tenant?.name ?? 'your business';
 
+    // Register normalization (#91): when the operator types in casual
+    // register ("yo can u check on bob?"), Claude Opus is empirically
+    // ~19% less accurate than on the same intent in direct register.
+    // Rewrite the message before sending it to the agent. The
+    // operator's original phrasing is still recorded in the chat
+    // transcript via runOperatorTurn → appendChatTurn so the audit
+    // log preserves the wording the operator actually used.
+    const normalized = normalizeForLlm(message);
+    if (normalized.detected !== 'direct' && normalized.rewrites > 0) {
+      logger.debug(
+        {
+          tenantId: auth.tenantId,
+          operatorId: auth.operator.id,
+          detected: normalized.detected,
+          rewrites: normalized.rewrites,
+        },
+        'operator chat: register-normalized input before agent run',
+      );
+    }
+
     try {
       await runOperatorTurn({
         transport: config.transport,
@@ -68,6 +89,8 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
         operatorId: auth.operator.id,
         operatorRole: auth.operator.role,
         operatorMessage: message,
+        operatorMessageNormalized: normalized.output,
+        registerSystemAddendum: normalized.systemPromptAddendum,
         ...(config.pricingBootstrapEnqueue
           ? { pricingBootstrapEnqueue: config.pricingBootstrapEnqueue }
           : {}),
