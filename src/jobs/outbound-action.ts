@@ -20,6 +20,7 @@ import { evaluateShipTimeGates } from '../compliance/ship-time-gates.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { checkPolicies } from '../hypervisor/policies.js';
 import { logger } from '../observability/logger.js';
+import { enrichErrorWithPact, withPactKey } from '../observability/sentinel.js';
 import {
   type Action,
   type ActionId,
@@ -61,6 +62,10 @@ const RETRY_BACKOFF_MS = 60_000;
 const retryAfter = new Map<ActionId, number>();
 
 export async function shipOutboundActions(args: ShipOutboundArgs): Promise<ShipOutboundResult> {
+  return withPactKey('src_jobs_outbound-action', () => shipOutboundActionsInner(args));
+}
+
+async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOutboundResult> {
   const actions = await listShippableActions(args.limit ?? 200);
   let shipped = 0;
   let failed = 0;
@@ -87,6 +92,11 @@ export async function shipOutboundActions(args: ShipOutboundArgs): Promise<ShipO
       if (outcome.kind === 'shipped') shipped += 1;
       else if (outcome.kind === 'unsupported') skippedUnsupported += 1;
     } catch (err) {
+      // Stamp the active PACT key onto the error before any captureException
+      // call further up the stack — the symbol survives even when the
+      // raw Error gets re-thrown / re-wrapped. Sentry reads it back via
+      // pactKeyOf in beforeSend to tag the event.
+      enrichErrorWithPact(err);
       const msg = err instanceof Error ? err.message : String(err);
       // Policy violations are expected behavior (the operator added a
       // rule between approve and ship); log at info, not warn.

@@ -27,6 +27,7 @@ import {
 } from '../hypervisor/index.js';
 import type { PricingBootstrapEnqueue } from '../jobs/pricing-bootstrap-from-onboarding.js';
 import { logger } from '../observability/logger.js';
+import { withPactKey } from '../observability/sentinel.js';
 import { type ActionId, createAction } from '../persistence/actions.js';
 import { getConversationTimeline } from '../persistence/conversation-timeline.js';
 import { findCustomerByEmail } from '../persistence/customer-emails.js';
@@ -301,6 +302,10 @@ export interface RunOperatorTurnResult {
 }
 
 export async function runOperatorTurn(args: RunOperatorTurnArgs): Promise<RunOperatorTurnResult> {
+  return withPactKey('src_agents_operator', () => runOperatorTurnInner(args));
+}
+
+async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOperatorTurnResult> {
   const operatorTurn = await appendChatTurn(args.tenantId, {
     operatorId: args.operatorId,
     role: 'operator',

@@ -30,6 +30,7 @@ import * as Sentry from '@sentry/node';
 import type { Env } from '../config/env.js';
 import { logger } from './logger.js';
 import { redactPiiInString, scrubObject } from './pii-scrub.js';
+import { getCurrentPactKey, pactKeyOf } from './sentinel.js';
 
 let initialized = false;
 
@@ -44,7 +45,7 @@ export function initSentry(env: Env): void {
     tracesSampleRate: 0,
     sendDefaultPii: false,
     includeLocalVariables: false,
-    beforeSend: scrubEvent,
+    beforeSend: (event, hint) => scrubEvent(event, hint),
     beforeBreadcrumb: scrubBreadcrumb,
   });
   initialized = true;
@@ -53,20 +54,39 @@ export function initSentry(env: Env): void {
 
 // Capture an exception explicitly. Safe to call when Sentry isn't
 // initialized — it's a no-op in that case.
+//
+// Sentinel attribution: the active PACT key (or one previously
+// stamped on the error via enrichErrorWithPact) is added as a tag.
+// Sentry groups events by tag, so failures attribute to the
+// contract that was running, independent of which file the throw
+// happens in.
 export function captureException(err: unknown, context?: Record<string, unknown>): void {
   if (!initialized) return;
+  const pactKey = pactKeyOf(err) ?? getCurrentPactKey();
+  const tags: Record<string, string> = pactKey ? { pact_key: pactKey } : {};
   if (!context) {
-    Sentry.captureException(err);
+    Sentry.captureException(err, { tags });
     return;
   }
   const scrubbed = scrubObject(context) as Record<string, unknown>;
-  Sentry.captureException(err, { extra: scrubbed });
+  Sentry.captureException(err, { extra: scrubbed, tags });
 }
 
 // Walk every Sentry-defined structured carrier through the scrubber.
 // Direct mutation of the event object is the SDK contract for
 // beforeSend (see @sentry/types ErrorEvent).
-function scrubEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
+function scrubEvent(event: Sentry.ErrorEvent, hint?: Sentry.EventHint): Sentry.ErrorEvent {
+  // Sentinel attribution: pull the PACT key off the original Error
+  // (stamped by enrichErrorWithPact) or fall back to the active
+  // AsyncLocalStorage scope. `hint.originalException` is the raw
+  // Error object before Sentry serialized it; the Symbol-keyed
+  // property survives that path. Done before tag-scrub so the
+  // value goes through the same redactor as operator-supplied tags.
+  const pactKey = pactKeyOf(hint?.originalException) ?? getCurrentPactKey();
+  if (pactKey) {
+    event.tags = { ...(event.tags ?? {}), pact_key: pactKey };
+  }
+
   if (event.extra) event.extra = scrubObject(event.extra) as typeof event.extra;
   if (event.contexts) event.contexts = scrubObject(event.contexts) as typeof event.contexts;
   if (event.tags) event.tags = scrubObject(event.tags) as typeof event.tags;

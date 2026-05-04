@@ -22,6 +22,7 @@ import {
   decide,
   getCurrentPhase,
 } from '../hypervisor/index.js';
+import { withPactKey } from '../observability/sentinel.js';
 import { type Action, createAction } from '../persistence/actions.js';
 import type { TimelineItem } from '../persistence/conversation-timeline.js';
 import type { ConversationId } from '../persistence/conversations.js';
@@ -219,6 +220,10 @@ export interface ReceptionistRunResult {
 }
 
 export async function runReceptionist(args: ReceptionistRunArgs): Promise<ReceptionistRunResult> {
+  return withPactKey('src_agents_receptionist', () => runReceptionistInner(args));
+}
+
+async function runReceptionistInner(args: ReceptionistRunArgs): Promise<ReceptionistRunResult> {
   const { transport, input } = args;
   const channel = input.channel ?? 'email';
 
