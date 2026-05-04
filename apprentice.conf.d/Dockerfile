@@ -47,4 +47,4 @@ EXPOSE 8088
 # not fields in apprentice.yaml (which configures the brain, not the
 # HTTP daemon). When tightening to TLS or IP-allow-list, extend the
 # CMD here; do not move them into apprentice.yaml.
-CMD ["sh", "-c", "apprentice serve --config $APPRENTICE_CONFIG --port 8088 --host 0.0.0.0 --auth hmac --hmac-secret \"$APPRENTICE_REEVE_API_KEY\""]
+CMD ["sh", "-c", "apprentice --config $APPRENTICE_CONFIG serve --port 8088 --host 0.0.0.0 --auth hmac --hmac-secret \"$APPRENTICE_REEVE_API_KEY\""]

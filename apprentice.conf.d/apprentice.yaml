@@ -55,8 +55,8 @@ tasks:
   - task_name: send_email_reply
     prompt_template: |
       Reeve receptionist drafts an email reply to a customer's
-      inbound message. Output strict JSON: { "to", "subject",
-      "body", "reasoning" }.
+      inbound message. Output strict JSON with keys: to, subject,
+      body, reasoning.
 
       Inbound from: {inbound_from}
       Subject: {inbound_subject}
@@ -99,9 +99,9 @@ tasks:
 
   - task_name: send_sms_reply
     prompt_template: |
-      Reeve receptionist drafts an SMS reply. Output strict JSON:
-      { "to", "body", "reasoning" }. Body should fit two SMS
-      segments (320 chars).
+      Reeve receptionist drafts an SMS reply. Output strict JSON with
+      keys: to, body, reasoning. Body should fit two SMS segments
+      (320 chars).
 
       Inbound from: {inbound_from}
       Body: {inbound_body}
@@ -138,7 +138,7 @@ tasks:
   - task_name: flag_for_human_review
     prompt_template: |
       Reeve flags a customer message that does not have a safe drafted
-      reply. Output strict JSON: { "reason" }.
+      reply. Output strict JSON with key: reason.
 
       Body: {inbound_body}
     input_schema:
@@ -165,8 +165,8 @@ tasks:
   - task_name: propose_appointment
     prompt_template: |
       Reeve scheduler proposes a booking slot for a customer request.
-      Output strict JSON: { "scheduled_at", "duration_minutes",
-      "reasoning" }.
+      Output strict JSON with keys: scheduled_at, duration_minutes,
+      reasoning.
 
       Requested date: {requested_date}
       Service type: {service_type}
@@ -203,7 +203,7 @@ tasks:
   - task_name: propose_invoice
     prompt_template: |
       Reeve logistics proposes an invoice draft from completed work.
-      Output strict JSON: { "amount_cents", "line_items", "reasoning" }.
+      Output strict JSON with keys: amount_cents, line_items, reasoning.
 
       Booking id: {booking_id}
     input_schema:
@@ -236,7 +236,7 @@ tasks:
   - task_name: propose_collections_followup
     prompt_template: |
       Reeve logistics proposes a collections-followup message for a
-      past-due invoice. Output strict JSON: { "channel", "body" }.
+      past-due invoice. Output strict JSON with keys: channel, body.
 
       Invoice id: {invoice_id}
       Days past due: {days_past_due}
@@ -270,7 +270,7 @@ tasks:
   - task_name: propose_tenant_policy
     prompt_template: |
       Reeve operator agent proposes a tenant policy change.
-      Output strict JSON: { "rule_key", "rule_config", "reasoning" }.
+      Output strict JSON with keys: rule_key, rule_config, reasoning.
 
       Rule key: {rule_key}
     input_schema:
@@ -303,8 +303,8 @@ tasks:
   - task_name: propose_ticket
     prompt_template: |
       Reeve proposes a follow-up ticket — work that isn't a draftable
-      reply but the operator should track. Output strict JSON:
-      { "title", "priority", "due_date", "reasoning" }.
+      reply but the operator should track. Output strict JSON with
+      keys: title, priority, due_date, reasoning.
 
       Inbound context: {inbound_context}
     input_schema:

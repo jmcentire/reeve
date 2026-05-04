@@ -3,7 +3,7 @@
 The apprentice service is reeve's per-skill phase-state and
 correlation-tracking backend (~/Code/apprentice). It runs as a
 separate process; reeve hits it over internal Fly DNS at
-`apprentice-reeve.flycast:8088`.
+`apprentice-reeve.flycast`.
 
 ## Files in this directory
 
@@ -34,7 +34,7 @@ flyctl volumes create apprentice_data --region sjc --size 10 -a apprentice-reeve
 APPRENTICE_KEY=$(openssl rand -base64 32)
 flyctl secrets set -a apprentice-reeve APPRENTICE_REEVE_API_KEY="$APPRENTICE_KEY"
 flyctl secrets set -a reeve APPRENTICE_REEVE_API_KEY="$APPRENTICE_KEY"
-flyctl secrets set -a reeve APPRENTICE_REEVE_BASE_URL="http://apprentice-reeve.flycast:8088"
+flyctl secrets set -a reeve APPRENTICE_REEVE_BASE_URL="http://apprentice-reeve.flycast"
 
 # Anthropic key for apprentice's frontier-model routing.
 flyctl secrets set -a apprentice-reeve APPRENTICE_REEVE_ANTHROPIC_KEY="$JMC_ANTHROPIC_API_KEY"
@@ -50,7 +50,7 @@ flyctl ssh console -a apprentice-reeve -C 'curl -s http://localhost:8088/health'
 flyctl ssh console -a apprentice-reeve -C 'curl -s http://localhost:8088/v1/skills | jq'
 
 # 4. Verify reeve can reach it.
-flyctl ssh console -a reeve -C 'curl -s http://apprentice-reeve.flycast:8088/health'
+flyctl ssh console -a reeve -C 'curl -s http://apprentice-reeve.flycast/health'
 ```
 
 ## Routine operations

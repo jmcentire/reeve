@@ -1,5 +1,5 @@
 # Apprentice service for reeve. Runs alongside the reeve app on
-# Fly.io; reeve hits it via internal DNS at apprentice-reeve.flycast:8088.
+# Fly.io; reeve hits it via internal DNS at apprentice-reeve.flycast.
 #
 # State lives on a single Fly volume — apprentice's training-data
 # store + phase state is persistent. v0 runs single-region; if a
@@ -26,13 +26,16 @@ primary_region = 'sjc'
   # supplies the Dockerfile + the config YAMLs; apprentice supplies
   # the source.
   #
+  # `dockerfile` is resolved relative to this fly.toml's directory by
+  # flyctl, so the bare filename below works regardless of which
+  # directory the deploy is invoked from.
+  #
   # Deploy from the apprentice repo root:
   #   cd ~/Code/apprentice
   #   flyctl deploy \
   #     --config /Users/jmcentire/Code/reeve/apprentice.conf.d/fly.toml \
-  #     --dockerfile /Users/jmcentire/Code/reeve/apprentice.conf.d/Dockerfile \
   #     --remote-only
-  dockerfile = '/Users/jmcentire/Code/reeve/apprentice.conf.d/Dockerfile'
+  dockerfile = 'Dockerfile'
 
 [mounts]
   source = 'apprentice_data'
@@ -41,7 +44,14 @@ primary_region = 'sjc'
 
 [http_service]
   internal_port = 8088
-  force_https = true
+  # force_https = false: flycast traffic is already private (carried
+  # over the WireGuard mesh); enforcing HTTPS at the edge proxy would
+  # break plain-HTTP callers like reeve, which dials
+  # http://apprentice-reeve.flycast directly. Public IPs on this
+  # app should be released anyway (see runbook); even if they aren't,
+  # there is no public surface that needs HTTPS enforcement because
+  # the daemon itself answers plaintext on internal_port.
+  force_https = false
   auto_stop_machines = false  # state-bearing service, don't stop
   auto_start_machines = true
   min_machines_running = 1
@@ -55,14 +65,14 @@ primary_region = 'sjc'
     type = 'http'
     grace_period = '15s'
 
-# Internal-only network so reeve hits via flycast DNS without going
-# through the public load balancer. Apprentice has no public surface.
-[[services]]
-  protocol = 'tcp'
-  internal_port = 8088
-  auto_stop_machines = false
-  auto_start_machines = true
-  min_machines_running = 1
+# Internal-only access: no public IPv4/IPv6 is allocated for this
+# app; reeve reaches it via Fly's internal flycast hostname
+# (apprentice-reeve.flycast). The http_service block above is
+# still needed so flyctl provisions the proxy + health checks; the
+# difference between "internal-only" and "publicly exposed" is
+# whether `flyctl ips list` shows a public address (it should not for
+# this app — verify after deploy and `flyctl ips release` any that
+# appear).
 
 [[vm]]
   size = 'shared-cpu-1x'
@@ -77,10 +87,14 @@ primary_region = 'sjc'
   APPRENTICE_DATA_DIR = '/var/lib/apprentice'
   PORT = '8088'
 
+# [[files]] local_path is resolved relative to the working directory
+# of `flyctl deploy`, not relative to fly.toml. Since deploy is invoked
+# from ~/Code/apprentice (so the build context picks up the apprentice
+# source), absolute paths are required here.
 [[files]]
   guest_path = '/etc/apprentice/apprentice.yaml'
-  local_path = './apprentice.yaml'
+  local_path = '/Users/jmcentire/Code/reeve/apprentice.conf.d/apprentice.yaml'
 
 [[files]]
   guest_path = '/etc/apprentice/skill-package.yaml'
-  local_path = './skill-package.yaml'
+  local_path = '/Users/jmcentire/Code/reeve/apprentice.conf.d/skill-package.yaml'
