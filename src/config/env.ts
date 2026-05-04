@@ -127,6 +127,16 @@ const envSchema = z.object({
   // $20/day — enough for a launch demo, defends against inference-
   // cost DDoS.
   REEVE_DEMO_CHAT_DAILY_CEILING_USD: z.coerce.number().positive().default(20),
+
+  // Route the receptionist through apprentice's /v1/run (#97) instead
+  // of the Claude tool-use loop. When 'true', the receptionist
+  // decomposes into two apprentice skill calls
+  // (route_inbound_message + per-tool drafting) per
+  // docs/apprentice-tool-routing.md. When unset or any other value,
+  // the legacy Claude path runs. Opt-in only; production tenants
+  // stay on the Claude path until apprentice's per-skill confidence
+  // is observed to match or exceed it.
+  REEVE_RECEPTIONIST_VIA_APPRENTICE: z.enum(['true', 'false']).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -219,6 +219,56 @@ export interface ReceptionistRunResult {
   readonly decision: Decision;
 }
 
+// Dispatch helper. When `REEVE_RECEPTIONIST_VIA_APPRENTICE=true`,
+// delegate to the apprentice-routed implementation; otherwise run
+// the Claude tool-use loop. The dispatcher accepts both an
+// AgentTransport (Claude path) and an ApprenticeClient (apprentice
+// path) so callers don't have to know which is active. When the
+// apprentice path is selected but no client was passed, the call
+// falls back to the Claude path with a warn-level log so a
+// misconfigured deployment doesn't drop drafts.
+//
+// Callers that want to force a specific path can call
+// `runReceptionist` (Claude) or `runReceptionistViaApprentice`
+// (apprentice) directly. The dispatcher is the convenience layer
+// that respects the env flag without forcing every caller to
+// re-read process.env.
+export interface DispatchedReceptionistArgs {
+  readonly input: ReceptionistInput;
+  readonly transport: AgentTransport;
+  // Optional. When unset and the env flag selects apprentice, the
+  // dispatcher logs and falls back to the Claude path.
+  readonly apprentice?: import('../apprentice/index.js').ApprenticeClient;
+  // Override the env flag for tests / per-call routing decisions.
+  // Defaults to the value of REEVE_RECEPTIONIST_VIA_APPRENTICE.
+  readonly viaApprentice?: boolean;
+}
+
+export async function dispatchReceptionist(
+  args: DispatchedReceptionistArgs,
+): Promise<ReceptionistRunResult> {
+  const fromEnv = process.env.REEVE_RECEPTIONIST_VIA_APPRENTICE === 'true';
+  const useApprentice = args.viaApprentice ?? fromEnv;
+  if (useApprentice) {
+    if (!args.apprentice) {
+      // Fall through to Claude path; logged so a misconfigured deploy
+      // surfaces in the structured log without dropping the draft.
+      const { logger } = await import('../observability/logger.js');
+      logger.warn(
+        { tenantId: args.input.tenantId },
+        'REEVE_RECEPTIONIST_VIA_APPRENTICE=true but no apprentice client provided; using Claude path',
+      );
+    } else {
+      const { runReceptionistViaApprentice } = await import('./receptionist-via-apprentice.js');
+      return runReceptionistViaApprentice({
+        apprentice: args.apprentice,
+        input: args.input,
+      });
+    }
+  }
+  return runReceptionist({ transport: args.transport, input: args.input });
+}
+
 export async function runReceptionist(args: ReceptionistRunArgs): Promise<ReceptionistRunResult> {
   return withPactKey('src_agents_receptionist', () => runReceptionistInner(args));
 }
