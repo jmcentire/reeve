@@ -91,19 +91,15 @@ The receptionist becomes a thin orchestrator. Each apprentice call is a single-s
 
 **Independent fallback.** When apprentice is unreachable, the orchestrator falls back to the Claude tool-use loop (current path) for both decisions. When apprentice is reachable but only the routing skill is local-ready, the orchestrator routes via apprentice and drafts via Claude. Mixed-mode operation is cheap.
 
-## What blocks shipping the refactor today
+## What blocked shipping the refactor (now resolved)
 
-**Apprentice's per-tenant tracking caveat.** Reeve sends task names of the shape `${tenantId}:${skillName}` (`src/apprentice/types.ts` → `skillNameFor`). Apprentice's `ConfidenceEngine.record_comparison` rejects task IDs not in the static `tasks` registry from `apprentice.yaml`. Per-tenant names hit the warn-and-continue path; the failure is swallowed but per-tenant confidence trails silently fail.
+**Apprentice's per-tenant tracking caveat — resolved 2026-05-04.** Reeve sends task names of the shape `${tenantId}:${skillName}` (`src/apprentice/types.ts` → `skillNameFor`). Until the apprentice fix, `ConfidenceEngine.record_comparison` rejected task IDs not in the static `tasks` registry; per-tenant names hit the warn-and-continue path and confidence trails silently failed.
 
-This is the same caveat that affects today's `/v1/feedback` calls — well-documented in `apprentice.conf.d/README.md` and tracked in kindex watch `07cfd2dfd74d`. Adding `/v1/run` calls compounds it but doesn't make it worse.
+Apprentice commit `80ba814` ("task_registry + confidence_engine: tolerate per-tenant task name prefixes") makes registry lookups fall back from exact match to a `${prefix}:${task}` suffix match. Per-tenant confidence state is still keyed by the *full* task_id so trails accumulate independently per tenant — only the *config lookup* tolerates the prefix.
 
-**Two viable fixes (apprentice-side):**
+Net effect: `tnt_abc:route_inbound_message` now resolves to the registered `route_inbound_message` config and accumulates confidence under the full key. Reeve's existing `/v1/feedback` calls also benefit; the warn-and-continue fallback is no longer hit.
 
-1. **Pattern-based task registration.** Apprentice's registry accepts wildcards: `*:route_inbound_message`. Per-tenant names match the pattern, confidence aggregates per (tenant, skill). Cleanest from reeve's POV; minor change to apprentice's `TaskRegistry.get_task`.
-
-2. **Tenant-as-context.** Reeve drops the `${tenantId}:` prefix. Apprentice's request body grows a `tenant_id` field. Confidence engine maintains a per-(skill, tenant) state map keyed by the tenant_id from the request rather than from the task_name. More invasive to apprentice but matches its existing per-`organization_id` field on `WOSEvent`.
-
-Either works. Path 1 is mechanically smaller; path 2 is structurally cleaner. Both are apprentice repo changes — out of scope for reeve.
+**Receptionist refactor unblocked.** What's left is the work itself: build `runReceptionistViaApprentice`, add the feature flag, run the comparison harness, ramp percentage. Tracked under #97.
 
 ## What we ship today
 

@@ -79,16 +79,15 @@ flyctl ssh console -a apprentice-reeve -C \
 Returns each `task_name` currently tracked, with phase + confidence +
 budget remaining.
 
-**Per-tenant tracking caveat (v0.5):** reeve sends task names of the
-shape `${tenantId}:${skillName}` (see `src/apprentice/types.ts` →
-`skillNameFor`). Apprentice's confidence engine requires task IDs to
-be pre-registered in `apprentice.yaml`, so per-tenant names hit the
-warn-and-continue path. Feedback is still recorded in reeve's own
-audit log (events table); apprentice's per-tenant confidence trail is
-degraded-gracefully. For closed beta with a single tenant, this is
-acceptable. When a 2nd tenant lands, either (a) reeve strips the
-prefix at the client boundary, or (b) apprentice gains pattern-based
-task registration. Tracked in kindex as a v0.5 follow-up.
+**Per-tenant tracking (resolved 2026-05-04):** reeve sends task names
+of the shape `${tenantId}:${skillName}` (see `src/apprentice/types.ts`
+→ `skillNameFor`). Apprentice commit `80ba814` made
+`TaskRegistry.get_task` and `ConfidenceEngine.record_comparison` fall
+back from exact match to a `${prefix}:${task}` suffix match. Per-tenant
+state is keyed by the full task_id so trails accumulate independently
+per tenant; only the config lookup tolerates the prefix. The feature
+is forward-compatible: tenants registering bare task names continue to
+work as before.
 
 ### Phase rollback for a single skill
 
