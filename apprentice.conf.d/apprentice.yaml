@@ -4,62 +4,413 @@
 #
 # In production this is mounted at /etc/apprentice/apprentice.yaml on
 # the apprentice-reeve Fly app. In dev, run `apprentice serve --config
-# ./apprentice.conf.d/apprentice.yaml` from the reeve project root.
+# ./apprentice.conf.d/apprentice.yaml --port 8088 --host 0.0.0.0
+# --auth hmac --hmac-secret $APPRENTICE_REEVE_API_KEY` from the reeve
+# project root.
+#
+# Schema: src/apprentice/config_loader.py → ApprenticeConfig.
+# Auth, host, port, TLS are runtime CLI flags (see ../Dockerfile CMD),
+# not config-file fields.
 
-# Per-host service identity. The HTTP server binds to this port and
-# announces itself with this name in /v1/status responses.
-service_name: apprentice-reeve
-http_port: 8088
+# ── Frontier provider ──
+# Apprentice's "remote" model — the strong model the brain consults
+# when the local model is below threshold. Anthropic Claude in v0.5;
+# claude-sonnet-4-6 is reeve's default frontier per docs/tech-stack.md.
+provider:
+  api_base_url: https://api.anthropic.com
+  api_key: "env:APPRENTICE_REEVE_ANTHROPIC_KEY"
+  model: "claude-sonnet-4-6"
+  timeout_seconds: 30
+  max_retries: 3
+  retry_base_delay_seconds: 1.0
 
-# Skill package — points at reeve's domain vocabulary. Apprentice
-# loads this on startup, validates references, registers each skill
-# in the task registry, and starts tracking phase + confidence
-# per-skill-per-tenant.
+# ── Local model ──
+# Required by the schema. Reeve does not actually run a local
+# inference endpoint in v0.5 — apprentice consults the frontier for
+# every recommendation until phase progression starts producing local
+# weights. The endpoint below is a placeholder; health_check_path is
+# set so the daemon doesn't error on startup, but no traffic is sent
+# here until the v0.5+ training pipeline lands.
+local_model:
+  endpoint: "http://localhost:11434"
+  model_name: "placeholder"
+  timeout_seconds: 60
+  max_retries: 1
+  health_check_path: /health
+
+# ── Tasks ──
+# One TaskConfig per skill in the package. The names match
+# skill-package.yaml. Reeve currently sends per-tenant task names of
+# the shape `${tenantId}:${skillName}` to /v1/feedback (see
+# src/apprentice/types.ts → skillNameFor). Per-tenant names will not
+# match these registry entries, so the confidence-engine
+# record_comparison call will log a warning and continue. That is
+# acceptable for closed beta (one paying tenant): feedback is still
+# recorded in reeve's own audit log (events table); the apprentice
+# confidence trail is degraded-gracefully. When a 2nd tenant lands,
+# either (a) reeve strips the prefix at the client boundary, or
+# (b) apprentice gains pattern-based task registration. Tracked as
+# kindex watch (see #95 follow-ups).
+tasks:
+  - task_name: send_email_reply
+    prompt_template: |
+      Reeve receptionist drafts an email reply to a customer's
+      inbound message. Output strict JSON: { "to", "subject",
+      "body", "reasoning" }.
+
+      Inbound from: {inbound_from}
+      Subject: {inbound_subject}
+      Body: {inbound_body}
+    input_schema:
+      - name: inbound_from
+        type: string
+        required: true
+      - name: inbound_subject
+        type: string
+        required: false
+      - name: inbound_body
+        type: string
+        required: true
+    output_schema:
+      - name: to
+        type: string
+        required: true
+      - name: subject
+        type: string
+        required: true
+      - name: body
+        type: string
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    evaluators:
+      - type: exact_match
+        match_fields:
+          - name: body
+            weight: 1.0
+            case_sensitive: false
+    thresholds:
+      local_ready: 0.75
+      local_only: 0.90
+      degraded_threshold: 0.30
+    sampling_rate_initial: 1.0
+    min_training_examples: 100
+
+  - task_name: send_sms_reply
+    prompt_template: |
+      Reeve receptionist drafts an SMS reply. Output strict JSON:
+      { "to", "body", "reasoning" }. Body should fit two SMS
+      segments (320 chars).
+
+      Inbound from: {inbound_from}
+      Body: {inbound_body}
+    input_schema:
+      - name: inbound_from
+        type: string
+        required: true
+      - name: inbound_body
+        type: string
+        required: true
+    output_schema:
+      - name: to
+        type: string
+        required: true
+      - name: body
+        type: string
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    evaluators:
+      - type: exact_match
+        match_fields:
+          - name: body
+            weight: 1.0
+            case_sensitive: false
+    thresholds:
+      local_ready: 0.75
+      local_only: 0.90
+      degraded_threshold: 0.30
+    sampling_rate_initial: 1.0
+    min_training_examples: 100
+
+  - task_name: flag_for_human_review
+    prompt_template: |
+      Reeve flags a customer message that does not have a safe drafted
+      reply. Output strict JSON: { "reason" }.
+
+      Body: {inbound_body}
+    input_schema:
+      - name: inbound_body
+        type: string
+        required: true
+    output_schema:
+      - name: reason
+        type: string
+        required: true
+    evaluators:
+      - type: exact_match
+        match_fields:
+          - name: reason
+            weight: 1.0
+            case_sensitive: false
+    thresholds:
+      local_ready: 0.70
+      local_only: 0.85
+      degraded_threshold: 0.30
+    sampling_rate_initial: 1.0
+    min_training_examples: 50
+
+  - task_name: propose_appointment
+    prompt_template: |
+      Reeve scheduler proposes a booking slot for a customer request.
+      Output strict JSON: { "scheduled_at", "duration_minutes",
+      "reasoning" }.
+
+      Requested date: {requested_date}
+      Service type: {service_type}
+    input_schema:
+      - name: requested_date
+        type: string
+        required: false
+      - name: service_type
+        type: string
+        required: false
+    output_schema:
+      - name: scheduled_at
+        type: string
+        required: true
+      - name: duration_minutes
+        type: string
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    evaluators:
+      - type: exact_match
+        match_fields:
+          - name: scheduled_at
+            weight: 1.0
+            case_sensitive: true
+    thresholds:
+      local_ready: 0.75
+      local_only: 0.90
+      degraded_threshold: 0.30
+    sampling_rate_initial: 1.0
+    min_training_examples: 100
+
+  - task_name: propose_invoice
+    prompt_template: |
+      Reeve logistics proposes an invoice draft from completed work.
+      Output strict JSON: { "amount_cents", "line_items", "reasoning" }.
+
+      Booking id: {booking_id}
+    input_schema:
+      - name: booking_id
+        type: string
+        required: true
+    output_schema:
+      - name: amount_cents
+        type: string
+        required: true
+      - name: line_items
+        type: string
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    evaluators:
+      - type: exact_match
+        match_fields:
+          - name: amount_cents
+            weight: 1.0
+            case_sensitive: true
+    thresholds:
+      local_ready: 0.80
+      local_only: 0.92
+      degraded_threshold: 0.30
+    sampling_rate_initial: 1.0
+    min_training_examples: 100
+
+  - task_name: propose_collections_followup
+    prompt_template: |
+      Reeve logistics proposes a collections-followup message for a
+      past-due invoice. Output strict JSON: { "channel", "body" }.
+
+      Invoice id: {invoice_id}
+      Days past due: {days_past_due}
+    input_schema:
+      - name: invoice_id
+        type: string
+        required: true
+      - name: days_past_due
+        type: string
+        required: true
+    output_schema:
+      - name: channel
+        type: string
+        required: true
+      - name: body
+        type: string
+        required: true
+    evaluators:
+      - type: exact_match
+        match_fields:
+          - name: body
+            weight: 1.0
+            case_sensitive: false
+    thresholds:
+      local_ready: 0.75
+      local_only: 0.90
+      degraded_threshold: 0.30
+    sampling_rate_initial: 1.0
+    min_training_examples: 100
+
+  - task_name: propose_tenant_policy
+    prompt_template: |
+      Reeve operator agent proposes a tenant policy change.
+      Output strict JSON: { "rule_key", "rule_config", "reasoning" }.
+
+      Rule key: {rule_key}
+    input_schema:
+      - name: rule_key
+        type: string
+        required: true
+    output_schema:
+      - name: rule_key
+        type: string
+        required: true
+      - name: rule_config
+        type: string
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    evaluators:
+      - type: exact_match
+        match_fields:
+          - name: rule_key
+            weight: 1.0
+            case_sensitive: true
+    thresholds:
+      local_ready: 0.80
+      local_only: 0.95
+      degraded_threshold: 0.30
+    sampling_rate_initial: 1.0
+    min_training_examples: 100
+
+  - task_name: propose_ticket
+    prompt_template: |
+      Reeve proposes a follow-up ticket — work that isn't a draftable
+      reply but the operator should track. Output strict JSON:
+      { "title", "priority", "due_date", "reasoning" }.
+
+      Inbound context: {inbound_context}
+    input_schema:
+      - name: inbound_context
+        type: string
+        required: false
+    output_schema:
+      - name: title
+        type: string
+        required: true
+      - name: priority
+        type: string
+        required: true
+      - name: due_date
+        type: string
+        required: false
+      - name: reasoning
+        type: string
+        required: true
+    evaluators:
+      - type: exact_match
+        match_fields:
+          - name: title
+            weight: 1.0
+            case_sensitive: false
+    thresholds:
+      local_ready: 0.75
+      local_only: 0.90
+      degraded_threshold: 0.30
+    sampling_rate_initial: 1.0
+    min_training_examples: 100
+
+# ── Budget ──
+# Hard daily + monthly caps for frontier-provider spend across all
+# tasks. Per-skill caps will be added when the schema supports them
+# (today the caps are global). Reeve's dashboard surfaces budget
+# state when the operator hovers a phase indicator.
+budget:
+  max_daily_cost_usd: 40.00
+  max_monthly_cost_usd: 600.00
+  rolling_window_hours: 24
+  cost_per_input_token: 0.000003
+  cost_per_output_token: 0.000015
+  budget_state_path: /var/lib/apprentice/budget_state.json
+
+# ── Finetuning ──
+# Required by the schema. v0.5 reeve does not finetune; the
+# trigger_interval is set to the schema-allowed maximum (720h = 30d)
+# and `min_training_examples` on every task is high enough that the
+# pipeline effectively never fires until a real corpus accumulates.
+# When a real training pipeline lands, switch backend to
+# `kubernetes_lora` and provision the training image separately.
+finetuning:
+  backend: local_lora
+  model_base: "placeholder"
+  batch_size: 100
+  trigger_interval_hours: 720
+  output_dir: /var/lib/apprentice/models/
+  max_concurrent_jobs: 1
+
+# ── Audit ──
+# Apprentice's own audit log (separate from reeve's events table).
+# Records every recommendation + every feedback record with
+# enough context to reconstruct decisions. Stored on the Fly volume.
+audit:
+  log_path: /var/lib/apprentice/audit.log
+  log_level: INFO
+  log_to_stdout: true
+  max_file_size_mb: 100
+  backup_count: 5
+
+# ── Training data store ──
+# Where labeled examples accumulate for the eventual local-model
+# training pipeline. Reeve's operator decisions feed this store via
+# /v1/feedback (edited_output is the labeled-correct output).
+training_data:
+  storage_dir: /var/lib/apprentice/training_data/
+  max_examples_per_task: 50000
+
+# ── Skill package ──
+# Reeve's domain vocabulary — see ./skill-package.yaml.
 skill_package:
   path: /etc/apprentice/skill-package.yaml
+  overlays: []
+  environment: prod
 
-# Persistence for apprentice's training-data store + phase state.
-# In production this is a Fly volume; in dev a relative path.
-data_dir: /var/lib/apprentice
+# ── PII protection ──
+# Scrubs sensitive fields before they reach the frontier model, the
+# training data store, or the audit log. v0.5 reeve uses regex_only
+# for portability; hybrid mode requires apprentice-ai[ml] which adds
+# 1.5GB to the image.
+pii:
+  enabled: true
+  detection_mode: regex_only
+  sensitive_fields:
+    - email
+    - phone
+    - ssn
+    - password
+    - credit_card
+    - api_key
 
-# Auth — HMAC over the entire request. The shared secret is read
-# from the APPRENTICE_REEVE_API_KEY env var; reeve's client uses the
-# same key.
-auth:
-  mode: hmac
-  shared_secret_env: APPRENTICE_REEVE_API_KEY
-
-# Frontier model fallback. Apprentice routes between the local model
-# (when phase >= phase_2) and the frontier; this is the frontier
-# provider config.
-frontier:
-  provider: anthropic
-  api_key_env: APPRENTICE_REEVE_ANTHROPIC_KEY
-  default_model: claude-sonnet-4-6
-
-# Phase progression thresholds. Match the reeve hypervisor's
-# expectations (see src/hypervisor/phase.ts → mapApprenticePhaseToReevePhase).
-phase_thresholds:
-  phase_0_to_phase_1:
-    minimum_decisions: 50
-    minimum_confidence: 0.0
-  phase_1_to_phase_2:
-    minimum_decisions: 100
-    minimum_confidence: 0.85
-  phase_2_to_phase_3:
-    minimum_decisions: 500
-    minimum_confidence: 0.90
-  phase_3_to_phase_4:
-    minimum_decisions: 2000
-    minimum_confidence: 0.92
-
-# Budget caps per skill per day. Apprentice will refuse to call the
-# frontier model for a skill that has hit its daily ceiling. Reeve
-# operators see a budget-exhausted indicator on the dashboard.
-budget:
-  default_skill_daily_usd: 5.00
-
-# Logging. JSON lines on stdout; Fly aggregates.
-logging:
-  format: json
-  level: info
+# ── Feedback ──
+# Persistent feedback collection — reeve's operator decisions land
+# here via /v1/feedback. The store is the labeled-corpus source for
+# the future training pipeline.
+feedback:
+  enabled: true
+  storage_dir: /var/lib/apprentice/feedback/

@@ -10,9 +10,13 @@ separate process; reeve hits it over internal Fly DNS at
 - `skill-package.yaml` — reeve's domain vocabulary (action classes,
   inputs, outputs, outcomes, constraints, event mappings). Apprentice
   reads this on startup and registers each skill in its task registry.
-- `apprentice.yaml` — apprentice runtime config (port, auth mode,
-  frontier model, phase thresholds, budget caps). References
-  skill-package.yaml.
+- `apprentice.yaml` — apprentice runtime config (frontier model,
+  per-task prompt templates + thresholds, budget caps, finetuning,
+  audit, training-data store, PII protection, feedback). Schema:
+  `~/Code/apprentice/src/apprentice/config_loader.py` →
+  `ApprenticeConfig`. References skill-package.yaml.
+  **Note:** auth mode, host, port, and TLS settings are runtime CLI
+  flags (set in `Dockerfile` CMD), not config-file fields.
 - `fly.toml` — Fly.io app definition for `apprentice-reeve`. Volume
   for state persistence, internal-only HTTP, no public surface.
 
@@ -69,11 +73,22 @@ flyctl deploy \
 
 ```bash
 flyctl ssh console -a apprentice-reeve -C \
-  'curl -s -H "X-Api-Key: $APPRENTICE_REEVE_API_KEY" http://localhost:8088/v1/status | jq'
+  'curl -s -H "Authorization: Bearer $APPRENTICE_REEVE_API_KEY" http://localhost:8088/v1/status | jq'
 ```
 
-Returns each `(tenantId:actionClass)` pair currently tracked, with
-phase + confidence + budget remaining.
+Returns each `task_name` currently tracked, with phase + confidence +
+budget remaining.
+
+**Per-tenant tracking caveat (v0.5):** reeve sends task names of the
+shape `${tenantId}:${skillName}` (see `src/apprentice/types.ts` →
+`skillNameFor`). Apprentice's confidence engine requires task IDs to
+be pre-registered in `apprentice.yaml`, so per-tenant names hit the
+warn-and-continue path. Feedback is still recorded in reeve's own
+audit log (events table); apprentice's per-tenant confidence trail is
+degraded-gracefully. For closed beta with a single tenant, this is
+acceptable. When a 2nd tenant lands, either (a) reeve strips the
+prefix at the client boundary, or (b) apprentice gains pattern-based
+task registration. Tracked in kindex as a v0.5 follow-up.
 
 ### Phase rollback for a single skill
 

@@ -12,9 +12,23 @@
 #     path: /etc/apprentice/skill-package.yaml
 #
 # Per-tenant skill names are interpolated at runtime as
-# ${tenantId}:${skillName} — see reeve's `skillNameFor()` helper.
+# ${tenantId}:${skillName} — see reeve's `skillNameFor()` helper
+# (those template variables are TS identifiers, hence camelCase).
 # Apprentice tracks confidence + phase per task_name, so each tenant
 # gets its own progression independently.
+#
+# Naming: apprentice's pydantic schema requires snake_case identifiers
+# for skill / input / output / outcome / constraint / action /
+# parameter names (regex `^[a-z][a-z0-9_]*$`). Reeve's TypeScript code
+# is camelCase. Apprentice's request models (`FeedbackRecord.edited_output`,
+# `WOSEvent.payload`, `RecommendRequest.context`) are typed as
+# `Dict[str, Any]` with `extra='allow'`, so the wire dict is opaque
+# and reeve sends camelCase keys without conversion today. The
+# snake_case names below are the declared contract — documentation
+# for the operator-facing surface, and the schema apprentice will
+# validate against if/when field-level checking lands. When that
+# tightening happens, reeve adds a snake_case adapter in
+# `src/apprentice/client.ts`.
 
 package_id: reeve.smb_back_office
 schema_version: 1
@@ -59,27 +73,27 @@ skills:
         method: POST
         constraints: [non_empty_body, tenant_required]
     inputs:
-      - name: tenantId
+      - name: tenant_id
         type: string
         required: true
         modality: text
-      - name: customerId
+      - name: customer_id
         type: string
         required: false
         modality: text
-      - name: inboundFrom
+      - name: inbound_from
         type: string
         required: true
         modality: text
-      - name: inboundSubject
+      - name: inbound_subject
         type: string
         required: false
         modality: text
-      - name: inboundBody
+      - name: inbound_body
         type: string
         required: true
         modality: text
-      - name: recentTimeline
+      - name: recent_timeline
         type: array
         required: false
     outputs:
@@ -116,11 +130,11 @@ skills:
       - name: non_empty_body
         kind: hard
         applies_to: [run, training_data]
-        expression: not_empty(input.inboundBody)
+        expression: not_empty(input.inbound_body)
       - name: tenant_required
         kind: hard
         applies_to: [run, training_data]
-        expression: not_empty(input.tenantId)
+        expression: not_empty(input.tenant_id)
       - name: pii_redacted_in_training
         kind: hard
         applies_to: [training_data]
@@ -158,19 +172,19 @@ skills:
         method: POST
         constraints: [non_empty_body, tenant_required]
     inputs:
-      - name: tenantId
+      - name: tenant_id
         type: string
         required: true
-      - name: customerId
+      - name: customer_id
         type: string
         required: false
-      - name: inboundFrom
+      - name: inbound_from
         type: string
         required: true
-      - name: inboundBody
+      - name: inbound_body
         type: string
         required: true
-      - name: recentTimeline
+      - name: recent_timeline
         type: array
         required: false
     outputs:
@@ -200,11 +214,11 @@ skills:
       - name: non_empty_body
         kind: hard
         applies_to: [run, training_data]
-        expression: not_empty(input.inboundBody)
+        expression: not_empty(input.inbound_body)
       - name: tenant_required
         kind: hard
         applies_to: [run, training_data]
-        expression: not_empty(input.tenantId)
+        expression: not_empty(input.tenant_id)
       - name: sms_length_cap
         kind: soft
         applies_to: [run]
@@ -240,10 +254,10 @@ skills:
         target: /v1/run
         method: POST
     inputs:
-      - name: tenantId
+      - name: tenant_id
         type: string
         required: true
-      - name: inboundBody
+      - name: inbound_body
         type: string
         required: true
     outputs:
@@ -263,7 +277,7 @@ skills:
       - name: tenant_required
         kind: hard
         applies_to: [run]
-        expression: not_empty(input.tenantId)
+        expression: not_empty(input.tenant_id)
 
   # ---- Scheduler ----
 
@@ -275,23 +289,23 @@ skills:
         target: /v1/run
         method: POST
     inputs:
-      - name: tenantId
+      - name: tenant_id
         type: string
         required: true
-      - name: customerId
+      - name: customer_id
         type: string
         required: true
-      - name: requestedDate
+      - name: requested_date
         type: string
         required: false
-      - name: serviceType
+      - name: service_type
         type: string
         required: false
     outputs:
-      - name: scheduledAt
+      - name: scheduled_at
         type: string
         required: true
-      - name: durationMinutes
+      - name: duration_minutes
         type: integer
         required: true
       - name: reasoning
@@ -311,7 +325,7 @@ skills:
       - name: tenant_required
         kind: hard
         applies_to: [run]
-        expression: not_empty(input.tenantId)
+        expression: not_empty(input.tenant_id)
 
   # ---- Logistics ----
 
@@ -323,20 +337,20 @@ skills:
         target: /v1/run
         method: POST
     inputs:
-      - name: tenantId
+      - name: tenant_id
         type: string
         required: true
-      - name: customerId
+      - name: customer_id
         type: string
         required: true
-      - name: bookingId
+      - name: booking_id
         type: string
         required: true
     outputs:
-      - name: amountCents
+      - name: amount_cents
         type: integer
         required: true
-      - name: lineItems
+      - name: line_items
         type: array
         required: true
       - name: reasoning
@@ -353,11 +367,11 @@ skills:
       - name: tenant_required
         kind: hard
         applies_to: [run]
-        expression: not_empty(input.tenantId)
+        expression: not_empty(input.tenant_id)
       - name: positive_amount
         kind: hard
         applies_to: [run]
-        expression: output.amountCents > 0
+        expression: output.amount_cents > 0
 
   - name: propose_collections_followup
     description: Logistics proposes a collections-followup message for a past-due invoice.
@@ -367,13 +381,13 @@ skills:
         target: /v1/run
         method: POST
     inputs:
-      - name: tenantId
+      - name: tenant_id
         type: string
         required: true
-      - name: invoiceId
+      - name: invoice_id
         type: string
         required: true
-      - name: daysPastDue
+      - name: days_past_due
         type: integer
         required: true
     outputs:
@@ -408,20 +422,20 @@ skills:
         target: /v1/run
         method: POST
     inputs:
-      - name: tenantId
+      - name: tenant_id
         type: string
         required: true
-      - name: ruleKey
+      - name: rule_key
         type: string
         required: true
-      - name: ruleConfig
+      - name: rule_config
         type: object
         required: true
     outputs:
-      - name: ruleKey
+      - name: rule_key
         type: string
         required: true
-      - name: ruleConfig
+      - name: rule_config
         type: object
         required: true
       - name: reasoning
@@ -449,13 +463,13 @@ skills:
         target: /v1/run
         method: POST
     inputs:
-      - name: tenantId
+      - name: tenant_id
         type: string
         required: true
-      - name: customerId
+      - name: customer_id
         type: string
         required: false
-      - name: inboundContext
+      - name: inbound_context
         type: string
         required: false
     outputs:
@@ -465,7 +479,7 @@ skills:
       - name: priority
         type: string
         required: true
-      - name: dueDate
+      - name: due_date
         type: string
         required: false
       - name: reasoning
@@ -493,7 +507,7 @@ event_mappings:
     output_path: payload.output
     feedback_path: payload.disposition
     outcome_path: payload.outcome
-    subject_path: payload.actionId
+    subject_path: payload.action_id
   - event_type: action_decided
     skill: send_sms_reply
     action: propose_sms_reply
@@ -501,16 +515,16 @@ event_mappings:
     output_path: payload.output
     feedback_path: payload.disposition
     outcome_path: payload.outcome
-    subject_path: payload.actionId
+    subject_path: payload.action_id
   - event_type: action_decided
     skill: flag_for_human_review
     input_path: payload.input
     output_path: payload.output
     feedback_path: payload.disposition
     outcome_path: payload.outcome
-    subject_path: payload.actionId
+    subject_path: payload.action_id
   - event_type: ticket_completed
     skill: propose_ticket
     feedback_path: payload.disposition
     outcome_path: payload.outcome
-    subject_path: payload.ticketId
+    subject_path: payload.ticket_id

@@ -38,4 +38,13 @@ EXPOSE 8088
 # Apprentice serves over plain HTTP inside Fly's private network;
 # Fly's flycast handles TLS termination and request routing for any
 # external surface (we don't expose one).
-CMD ["sh", "-c", "apprentice serve --config $APPRENTICE_CONFIG --port 8088 --host 0.0.0.0"]
+#
+# Auth: HMAC over the entire request, shared secret in
+# APPRENTICE_REEVE_API_KEY. Reeve's apprentice client signs requests
+# with the same secret (see src/apprentice/client.ts).
+#
+# Auth, host, port, TLS, allowed-IPs are runtime CLI flags — they are
+# not fields in apprentice.yaml (which configures the brain, not the
+# HTTP daemon). When tightening to TLS or IP-allow-list, extend the
+# CMD here; do not move them into apprentice.yaml.
+CMD ["sh", "-c", "apprentice serve --config $APPRENTICE_CONFIG --port 8088 --host 0.0.0.0 --auth hmac --hmac-secret \"$APPRENTICE_REEVE_API_KEY\""]
