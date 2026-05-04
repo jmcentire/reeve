@@ -178,7 +178,16 @@ let cachedPrompt: string | undefined;
 async function loadReceptionistPrompt(): Promise<string> {
   if (cachedPrompt !== undefined) return cachedPrompt;
   const promptUrl = new URL('./prompts/receptionist.md', import.meta.url);
-  cachedPrompt = await readFile(fileURLToPath(promptUrl), 'utf8');
+  const base = await readFile(fileURLToPath(promptUrl), 'utf8');
+  // Concatenate the base prompt with the canonical voice profile +
+  // customer-service defaults. Voice profile is hardcoded to the
+  // default today; v0.7+ reads the tenant setting and substitutes
+  // the chosen profile here.
+  const { DEFAULT_VOICE_PROFILE_ID, getVoiceProfile, renderSaneDefaults, renderVoiceProfile } =
+    await import('./voice-profiles.js');
+  const voice = renderVoiceProfile(getVoiceProfile(DEFAULT_VOICE_PROFILE_ID));
+  const defaults = renderSaneDefaults();
+  cachedPrompt = `${base}\n\n${defaults}\n\n${voice}\n`;
   return cachedPrompt;
 }
 
