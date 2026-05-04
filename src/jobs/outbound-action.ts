@@ -16,8 +16,7 @@
 
 import type { TenantEmailSender } from '../adapters/email/tenant-sender-interface.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
-import { HIPAA_COMPONENT_ID, detectPhiKeywords } from '../compliance/hipaa.js';
-import { TCPA_COMPONENT_ID } from '../compliance/tcpa.js';
+import { evaluateShipTimeGates } from '../compliance/ship-time-gates.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { checkPolicies } from '../hypervisor/policies.js';
 import { logger } from '../observability/logger.js';
@@ -30,8 +29,6 @@ import {
 } from '../persistence/actions.js';
 import { cancelBooking, createBooking, rescheduleBooking } from '../persistence/bookings.js';
 import { getConversationById } from '../persistence/conversations.js';
-import { getPhoneConsent } from '../persistence/customer-phones.js';
-import { isComponentActive } from '../persistence/tenant-compliance.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 
 export interface ShipOutboundArgs {
@@ -246,40 +243,23 @@ async function shipSmsReply(action: Action, telephony: Telephony): Promise<void>
     );
   }
 
-  // TCPA gate: when the component is active for this tenant, look up
-  // the recipient's consent state. 'revoked' rejects unconditionally
-  // (any text after STOP is a violation). 'unknown' rejects only for
-  // marketing-class messages — transactional replies on an existing
-  // customer-initiated thread carry implied consent. The send_sms_reply
-  // payload is transactional by default; marketing-classed sends carry
-  // messageClass='marketing' explicitly.
+  // Run the shared ship-time gate set (TCPA + HIPAA). Same evaluator
+  // is invoked by the marketing demo so visitors see the production
+  // gates fire rather than a hand-rolled approximation.
   const tenantId = action.tenantId as TenantId;
-  if (await isComponentActive(tenantId, TCPA_COMPONENT_ID)) {
-    const consent = await getPhoneConsent(tenantId, to);
-    const messageClass = payload.messageClass === 'marketing' ? 'marketing' : 'transactional';
-    if (consent?.consentState === 'revoked') {
-      throw new TcpaConsentError(`recipient ${to} has revoked SMS consent (TCPA); cannot send`);
-    }
-    if (messageClass === 'marketing' && consent?.consentState !== 'granted') {
-      throw new TcpaConsentError(
-        `recipient ${to} has not granted marketing SMS consent (TCPA); current state: ${consent?.consentState ?? 'no record'}`,
-      );
-    }
-  }
-
-  // HIPAA gate: when the component is active, the body cannot contain
-  // PHI keywords. Clinical content over SMS is a Privacy-Rule
-  // violation regardless of consent. Rejected messages surface in
-  // the action's failure rationale; the operator receives the draft
-  // and can either rewrite it (no clinical content) or handle the
-  // patient interaction in a compliant channel.
-  if (await isComponentActive(tenantId, HIPAA_COMPONENT_ID)) {
-    const phi = detectPhiKeywords(body);
-    if (phi.hasPhi) {
-      throw new HipaaPhiError(
-        `outbound SMS contains PHI keywords (${phi.matchedTerms.join(', ')}); HIPAA mode does not permit clinical content over SMS`,
-      );
-    }
+  const gateOutcome = await evaluateShipTimeGates({
+    tenantId,
+    actionType: 'send_sms_reply',
+    payload: {
+      to,
+      body,
+      ...(payload.messageClass !== undefined ? { messageClass: payload.messageClass } : {}),
+    },
+  });
+  if (!gateOutcome.allowed) {
+    throw gateOutcome.gate === 'tcpa'
+      ? new TcpaConsentError(gateOutcome.reason)
+      : new HipaaPhiError(gateOutcome.reason);
   }
 
   const result = await telephony.sendSms({
@@ -356,22 +336,21 @@ async function shipEmailReply(action: Action, sender: TenantEmailSender): Promis
     );
   }
 
-  // HIPAA gate: email is technically more flexible than SMS (encrypted
-  // patient portals exist), but plain Gmail is not a HIPAA-compliant
-  // channel for clinical content. Same gate as SMS — if HIPAA active
-  // and PHI keywords present, reject. Both subject and body are
-  // checked; subject is the higher-leakage surface (visible in
-  // notification previews).
+  // Same shared ship-time gate set the SMS path uses. For email the
+  // TCPA gate is a no-op (TCPA covers telephony); only HIPAA checks
+  // the subject + body for PHI.
   const tenantId = action.tenantId as TenantId;
-  if (await isComponentActive(tenantId, HIPAA_COMPONENT_ID)) {
-    const subjectPhi = detectPhiKeywords(subject);
-    const bodyPhi = detectPhiKeywords(body);
-    if (subjectPhi.hasPhi || bodyPhi.hasPhi) {
-      const matched = [...new Set([...subjectPhi.matchedTerms, ...bodyPhi.matchedTerms])].sort();
-      throw new HipaaPhiError(
-        `outbound email contains PHI keywords (${matched.join(', ')}); HIPAA mode does not permit clinical content over email`,
-      );
-    }
+  const gateOutcome = await evaluateShipTimeGates({
+    tenantId,
+    actionType: 'send_email_reply',
+    payload: {
+      to,
+      subject,
+      body,
+    },
+  });
+  if (!gateOutcome.allowed) {
+    throw new HipaaPhiError(gateOutcome.reason);
   }
 
   // Thread reuse: if the action is on a conversation with a Gmail thread

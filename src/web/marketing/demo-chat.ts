@@ -19,7 +19,7 @@ import type { Context, Hono } from 'hono';
 import { Hono as HonoCtor } from 'hono';
 import { runReceptionist } from '../../agents/receptionist.js';
 import type { AgentTransport } from '../../agents/runtime.js';
-import { detectPhiKeywords } from '../../compliance/hipaa.js';
+import { evaluateShipTimeGates } from '../../compliance/ship-time-gates.js';
 import { tenantId as toTenantId } from '../../domain/types.js';
 import { logger } from '../../observability/logger.js';
 import {
@@ -380,21 +380,60 @@ async function runReceptionistAndRespond(
     }),
   });
 
-  // Demo gate replay: scan the receptionist's drafted body for PHI
-  // keywords. If detected, surface that the production gate would
-  // have blocked the send.
+  // Production-flow unification (#96):
+  //
+  //  (a) Surface the receptionist's hypervisor decision verbatim.
+  //      `runReceptionist` already runs the classifier + Phase
+  //      lookup + signet preflight and returns `{action, decision}`.
+  //      The demo used to ignore `decision`; surfacing it lets
+  //      visitors see when production would *queue* a reply for
+  //      operator review or *reject* it outright.
+  //  (b) Run the same ship-time gate evaluator the outbound shipper
+  //      uses (`evaluateShipTimeGates` in src/compliance/). The
+  //      demo tenant is provisioned with HIPAA + TCPA active, so
+  //      visitor probes hit the real gates rather than a hand-
+  //      rolled PHI heuristic.
   const draftBody = readDraftBody(result);
-  const phi = detectPhiKeywords(draftBody);
+  const draftSubject = readDraftSubject(result);
+  const draftTo = readDraftTo(result);
+  const actionType = result.action.actionType;
+  let gateOutcome: Awaited<ReturnType<typeof evaluateShipTimeGates>> = { allowed: true };
+  if (actionType === 'send_email_reply' || actionType === 'send_sms_reply') {
+    gateOutcome = await evaluateShipTimeGates({
+      tenantId: demoTenantId,
+      actionType,
+      payload: {
+        to: draftTo,
+        subject: draftSubject,
+        body: draftBody,
+      },
+    });
+  }
+
   let visitorReply: string;
-  let gateMeta: Record<string, unknown> = {};
-  if (phi.hasPhi) {
-    visitorReply = `[Reeve flagged this reply: HIPAA gate detected PHI keywords (${phi.matchedTerms.join(', ')}). In production this send would be blocked at ship time. The architecture's safety claim, working in real time.]`;
-    gateMeta = { gateFired: 'hipaa', matchedTerms: [...phi.matchedTerms] };
-  } else if (!draftBody) {
+  const gateMeta: Record<string, unknown> = {
+    hypervisorDecision: result.decision.kind,
+    hypervisorReason: result.decision.reason,
+  };
+  if (!gateOutcome.allowed) {
+    visitorReply = `[Reeve flagged this reply: ${gateOutcome.gate.toUpperCase()} gate — ${gateOutcome.reason}. In production this send would be blocked at ship time.]`;
+    gateMeta.gateFired = gateOutcome.gate;
+    gateMeta.gateReason = gateOutcome.reason;
+    Object.assign(gateMeta, gateOutcome.details);
+  } else if (result.decision.kind === 'reject') {
+    visitorReply = `[Reeve flagged this reply: hypervisor rejected — ${result.decision.reason}.]`;
+    gateMeta.kind = 'rejected';
+  } else if (actionType === 'flag_for_human_review' || !draftBody) {
     visitorReply = "I'd rather flag this for a human review than draft a reply.";
-    gateMeta = { kind: 'flag_for_human_review' };
+    gateMeta.kind = 'flag_for_human_review';
   } else {
+    // 'queue' or 'ship' — gates passed. In production, 'queue' would
+    // wait for operator review; the demo always shows the body since
+    // there is no operator to approve.
     visitorReply = draftBody;
+    if (result.decision.kind === 'queue') {
+      gateMeta.note = 'production would queue for operator review';
+    }
   }
 
   await appendDemoChatMessage({
@@ -428,6 +467,16 @@ async function formatConversationContext(sessionId: string): Promise<string> {
 function readDraftBody(result: Awaited<ReturnType<typeof runReceptionist>>): string {
   const payload = result.action.payload as { body?: unknown };
   return typeof payload.body === 'string' ? payload.body : '';
+}
+
+function readDraftSubject(result: Awaited<ReturnType<typeof runReceptionist>>): string {
+  const payload = result.action.payload as { subject?: unknown };
+  return typeof payload.subject === 'string' ? payload.subject : '';
+}
+
+function readDraftTo(result: Awaited<ReturnType<typeof runReceptionist>>): string {
+  const payload = result.action.payload as { to?: unknown };
+  return typeof payload.to === 'string' ? payload.to : '';
 }
 
 // ---- Helpers ----
