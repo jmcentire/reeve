@@ -21,6 +21,11 @@ import {
   getApprenticeClient,
   type SkillStatus,
 } from '../../apprentice/index.js';
+import {
+  type Story,
+  correlateRecentStories,
+} from '../../chronicler/correlate.js';
+import { renderStory } from '../../chronicler/render.js';
 import { mapApprenticePhaseToReevePhase } from '../../hypervisor/phase.js';
 import type { TenantId } from '../../domain/types.js';
 import { logger } from '../../observability/logger.js';
@@ -33,12 +38,25 @@ export function operatorDashboardRoutes(): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
 
-    const skills = await loadTenantSkills(auth.tenantId);
+    const [skills, stories] = await Promise.all([
+      loadTenantSkills(auth.tenantId),
+      // Chronicler (#94) — recent stories from the event log,
+      // grouped by correlation_id and rendered as one-line
+      // headlines. minEventsPerStory=2 filters out singleton
+      // noise (lone webhook receipts that haven't escalated).
+      correlateRecentStories({ tenantId: auth.tenantId, limit: 200, minEventsPerStory: 2 }).catch(
+        (err) => {
+          logger.debug({ tenantId: auth.tenantId, err }, 'chronicler load failed for dashboard');
+          return [] as readonly Story[];
+        },
+      ),
+    ]);
     return c.html(
       <DashboardPage
         operatorName={auth.operator.displayName}
         skills={skills.skills}
         apprenticeReachable={skills.apprenticeReachable}
+        stories={stories.slice(0, 6)}
       />,
     );
   });
@@ -89,6 +107,7 @@ interface DashboardProps {
   readonly operatorName: string;
   readonly skills: readonly TenantSkill[];
   readonly apprenticeReachable: boolean;
+  readonly stories: readonly Story[];
 }
 
 const DashboardPage: FC<DashboardProps> = (props) => (
@@ -110,6 +129,8 @@ const DashboardPage: FC<DashboardProps> = (props) => (
           skills={props.skills}
           apprenticeReachable={props.apprenticeReachable}
         />
+
+        <RecentActivity stories={props.stories} />
 
         <div class="mt-8 flex gap-3">
           <a
@@ -236,3 +257,42 @@ function labelForPhase(p: ApprenticePhase): string {
       return 'autonomous';
   }
 }
+
+const RecentActivity: FC<{ readonly stories: readonly Story[] }> = ({ stories }) => {
+  if (stories.length === 0) {
+    return (
+      <section class="mt-8">
+        <h2 class="text-lg font-medium mb-3">Recent activity</h2>
+        <div class="rounded border border-stone-200 bg-white p-4 text-sm text-stone-600">
+          No multi-event conversations in the last 200 events. Activity shows up here once
+          customers start interacting and the agent begins drafting.
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section class="mt-8">
+      <h2 class="text-lg font-medium mb-3">Recent activity</h2>
+      <ul class="space-y-2">
+        {stories.map((s) => {
+          const r = renderStory(s);
+          return (
+            <li
+              key={s.correlationId ?? `${s.firstEventAt.toISOString()}`}
+              class="rounded border border-stone-200 bg-white p-3 text-sm"
+            >
+              <p class="font-medium">{r.headline}</p>
+              {r.details.length > 0 ? (
+                <ul class="mt-1 list-inside list-disc text-stone-600">
+                  {r.details.map((d, i) => (
+                    <li key={i}>{d}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+};
