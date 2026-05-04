@@ -52,6 +52,46 @@ local_model:
 # (b) apprentice gains pattern-based task registration. Tracked as
 # kindex watch (see #95 follow-ups).
 tasks:
+  - task_name: route_inbound_message
+    prompt_template: |
+      Reeve receptionist classifies an inbound customer message into
+      one of three response shapes. Output strict JSON with keys:
+      tool_name, reasoning. tool_name MUST be one of:
+      propose_email_reply, propose_sms_reply, flag_for_human_review.
+
+      Channel: {channel}
+      Inbound from: {inbound_from}
+      Body: {inbound_body}
+    input_schema:
+      - name: channel
+        type: string
+        required: true
+      - name: inbound_from
+        type: string
+        required: true
+      - name: inbound_body
+        type: string
+        required: true
+    output_schema:
+      - name: tool_name
+        type: string
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    evaluators:
+      - type: exact_match
+        match_fields:
+          - name: tool_name
+            weight: 1.0
+            case_sensitive: true
+    thresholds:
+      local_ready: 0.85
+      local_only: 0.95
+      degraded_threshold: 0.30
+    sampling_rate_initial: 1.0
+    min_training_examples: 100
+
   - task_name: send_email_reply
     prompt_template: |
       Reeve receptionist drafts an email reply to a customer's

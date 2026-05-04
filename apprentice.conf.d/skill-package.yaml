@@ -61,6 +61,74 @@ environments:
 skills:
   # ---- Receptionist ----
 
+  - name: route_inbound_message
+    description: >-
+      Receptionist's first-stage classifier. Given an inbound customer
+      message, picks which response shape the receptionist should
+      generate next: email reply, sms reply, or flag-for-human. The
+      drafting itself is a separate apprentice skill (per the chosen
+      tool_name); this skill is only the routing decision. See
+      docs/apprentice-tool-routing.md for the full decomposition
+      pattern. Forward-looking: reeve doesn't call this skill yet;
+      it is registered here so apprentice has the schema in place
+      when the receptionist refactor lands.
+    methods:
+      - name: run
+        kind: http
+        target: /v1/run
+        method: POST
+    inputs:
+      - name: tenant_id
+        type: string
+        required: true
+      - name: customer_id
+        type: string
+        required: false
+      - name: inbound_from
+        type: string
+        required: true
+      - name: inbound_subject
+        type: string
+        required: false
+      - name: inbound_body
+        type: string
+        required: true
+      - name: channel
+        type: string
+        required: true
+      - name: recent_timeline
+        type: array
+        required: false
+    outputs:
+      - name: tool_name
+        type: string
+        required: true
+      - name: reasoning
+        type: string
+        required: true
+    outcomes:
+      - name: route_correct
+        description: Operator approved an action whose action_type matches the chosen tool_name.
+        score: 1.0
+        success_when: feedback.name == 'accept'
+      - name: route_overridden
+        description: Operator's final action used a different tool than the receptionist routed to.
+        score: 0.0
+        success_when: feedback.name == 'edit'
+      - name: route_rejected
+        description: Operator rejected entirely. Route may or may not be wrong; treat as neutral.
+        score: 0.5
+        success_when: feedback.name == 'reject'
+    constraints:
+      - name: tenant_required
+        kind: hard
+        applies_to: [run]
+        expression: not_empty(input.tenant_id)
+      - name: non_empty_body
+        kind: hard
+        applies_to: [run]
+        expression: not_empty(input.inbound_body)
+
   - name: send_email_reply
     description: >-
       Receptionist drafts an email reply to a customer's inbound
