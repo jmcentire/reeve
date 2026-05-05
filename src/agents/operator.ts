@@ -20,6 +20,11 @@ import {
 } from '../domain/role-catalog.js';
 import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
 import {
+  type ToolGateMap,
+  filterToolsForRole,
+  isToolAllowedForRole,
+} from './role-gating.js';
+import {
   type ReviewClass,
   classifyAction,
   decideWithPolicies,
@@ -196,6 +201,39 @@ const OPERATOR_TOOLS: readonly AgentTool[] = [
   REFRESH_PRICING_SCRAPE_TOOL,
 ];
 
+// Per-tool permission gates. Each entry maps a tool name to the
+// predicate the role-gating layer consults before showing the tool to
+// the model OR before dispatching its execution. Tool names not in the
+// map default to `always_available` — but every tool in OPERATOR_TOOLS
+// IS in the map for explicitness; a contributor adding a new tool gets
+// a TS-shape signal that the gate is part of the contract.
+//
+// Categories:
+//   - Customer-data lookups + renders → see_customer_messages
+//     (bookkeeper / read_only don't see customer PII)
+//   - propose_tenant_policy → propose_policy (owner only)
+//   - refresh_pricing_scrape → propose_financial (owner + bookkeeper);
+//     it kicks off propose_pricing_model which is in
+//     FINANCIAL_ACTION_TYPES per src/domain/operator-authority.ts
+//   - find_eligible_operators ranks the tenant's own technicians; this
+//     is team data, not customer PII or policy or financials. Available
+//     to every role.
+const OPERATOR_TOOL_GATES: ToolGateMap = new Map([
+  [FIND_CUSTOMER_TOOL.name, 'see_customer_messages'],
+  [GET_TIMELINE_TOOL.name, 'see_customer_messages'],
+  [RENDER_CUSTOMER_PROFILE_TOOL.name, 'see_customer_messages'],
+  [PROPOSE_POLICY_TOOL.name, 'propose_policy'],
+  [FIND_ELIGIBLE_OPERATORS_TOOL.name, 'always_available'],
+  [REFRESH_PRICING_SCRAPE_TOOL.name, 'propose_financial'],
+]);
+
+// Exposed for tests + future agent surfaces that want to introspect
+// what a role can do (e.g., the role-catalog UI page surfacing
+// "owner has 6 tools, journeyman has 4"). Not a hot path.
+export function operatorToolsForRole(role: OperatorRole): readonly AgentTool[] {
+  return filterToolsForRole(OPERATOR_TOOLS, OPERATOR_TOOL_GATES, role);
+}
+
 const READ_TOOL_CATALOG: readonly CatalogToolSpec[] = [
   { kind: 'read', ...FIND_CUSTOMER_TOOL },
   { kind: 'read', ...GET_TIMELINE_TOOL },
@@ -226,14 +264,14 @@ const ACTION_CATALOG: readonly CatalogActionSpec[] = [
 registerRole({
   id: 'operator-facing',
   description:
-    'Talks with the operator. Synchronous chat for lookups (customers, timeline, eligible technicians) and configuration proposals. Mutating actions go through the same hypervisor as customer-facing roles — the operator approves their own proposals, which is the audit trail. Only owners can propose policy changes.',
+    'Talks with the operator. Synchronous chat for lookups (customers, timeline, eligible technicians) and configuration proposals. Mutating actions go through the same hypervisor as customer-facing roles — the operator approves their own proposals, which is the audit trail. Tool list is filtered per operator role; only owners see the propose_tenant_policy tool.',
   promptPath: 'src/agents/prompts/operator.md',
   tools: READ_TOOL_CATALOG,
   actions: ACTION_CATALOG,
   constraints: [
     {
       description:
-        "Only the tenant's owner role can propose policy changes (canProposePolicyChanges). Other operator roles' proposals are rejected before they reach the hypervisor.",
+        'Tool access is hard-gated per operator role (filterToolsForRole in src/agents/role-gating.ts). The model only receives tools its role is permitted to call; a dispatcher-side re-check rejects out-of-scope tool_use calls as defense in depth. Predicates live in src/domain/operator-authority.ts.',
       enforcement: 'role_permission',
     },
     {
@@ -345,11 +383,17 @@ async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOpera
   let proposedActionId: ActionId | null = null;
   let userText = transcript;
 
+  // Hard gate: filter the tool list to only those the operator's role
+  // is permitted to call. The model never sees tools outside its scope,
+  // so most jailbreaks are structurally impossible. The dispatcher
+  // check inside the loop is defense in depth.
+  const allowedTools = filterToolsForRole(OPERATOR_TOOLS, OPERATOR_TOOL_GATES, args.operatorRole);
+
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
     const result: AgentTurnResult = await args.transport.run({
       systemPrompt: prompt,
       userText,
-      tools: OPERATOR_TOOLS,
+      tools: allowedTools,
     });
 
     const toolUse = result.toolUses[0];
@@ -360,6 +404,33 @@ async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOpera
     }
 
     toolCallsMade += 1;
+
+    // Defense in depth: even though the model only saw `allowedTools`,
+    // re-check the chosen tool against the gate before dispatching. This
+    // catches the residual case where a model somehow names a tool
+    // outside its scope (Anthropic SDK leak, prompt-injection naming a
+    // tool from a tool description, etc.). Failure terminates the loop
+    // with a system chat turn explaining the rejection; the operator
+    // sees the message in chat, the security event lands in the warn
+    // log for post-mortem.
+    if (!isToolAllowedForRole(toolUse.toolName, OPERATOR_TOOL_GATES, args.operatorRole)) {
+      logger.warn(
+        {
+          tenantId: args.tenantId,
+          operatorId: args.operatorId,
+          operatorRole: args.operatorRole,
+          attemptedTool: toolUse.toolName,
+        },
+        'operator agent: rejected tool call out of role scope',
+      );
+      await appendChatTurn(args.tenantId, {
+        operatorId: args.operatorId,
+        role: 'system',
+        content: `Tool '${toolUse.toolName}' is not available to your role (${args.operatorRole}); the request was not executed.`,
+      });
+      lastAgentText = `That request needed a tool I'm not authorized to use for the ${args.operatorRole} role. Ask your account owner if this should change.`;
+      break;
+    }
 
     // Rendering tools terminate the loop: the agent's call is the
     // final answer. The chat UI will render the structured view.

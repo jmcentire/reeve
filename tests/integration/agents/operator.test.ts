@@ -424,7 +424,7 @@ describe('runOperatorTurn', () => {
     expect(view).toBeUndefined();
   });
 
-  it('refuses propose_tenant_policy when the proposer is not an owner', async () => {
+  it('refuses propose_tenant_policy when the proposer is not an owner (dispatcher hard-gate)', async () => {
     const tenant = await createTestTenant();
     // Bootstrap the owner so the unique-owner-per-tenant index is satisfied.
     await createOperator(tenant.id, {
@@ -438,6 +438,9 @@ describe('runOperatorTurn', () => {
       status: 'active',
       role: 'apprentice',
     });
+    // Stub returns the policy tool_use even though the apprentice's
+    // filtered tool list won't include it. Simulates a model jailbreak;
+    // the dispatcher's defense-in-depth gate must catch it.
     const transport = new ScriptedTransport([
       toolUseResponse('propose_tenant_policy', {
         key: 'no_sundays',
@@ -453,8 +456,15 @@ describe('runOperatorTurn', () => {
       operatorRole: apprentice.role,
       operatorMessage: 'stop booking Sundays',
     });
-    expect(result.agentTurn.content).toMatch(/owner role/);
+    // Hard-gate rejection: agent turn names the role and "not authorized";
+    // a system turn is appended explaining which tool was rejected.
+    expect(result.agentTurn.content).toMatch(/not authorized/i);
+    expect(result.agentTurn.content).toMatch(/apprentice/);
     expect(result.agentTurn.actionId).toBeNull();
+
+    const turns = await listChatTurns(tenant.id, apprentice.id, { direction: 'asc' });
+    const systemTurn = turns.find((t) => t.role === 'system');
+    expect(systemTurn?.content).toMatch(/propose_tenant_policy/);
 
     // No policy action was created.
     const { listPendingActions } = await import('../../../src/persistence/actions.js');
