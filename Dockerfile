@@ -20,6 +20,10 @@ RUN addgroup -S reeve && adduser -S reeve -G reeve
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+# First-party plugins are JSON-manifest packages bootstrapped at
+# server start. Without this, server.ts crashes on
+# bootstrapFirstPartyPlugins → ENOENT for /app/plugins.
+COPY plugins ./plugins
 USER reeve
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
