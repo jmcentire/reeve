@@ -29,6 +29,9 @@ export function publicProfileRoutes(config: PublicProfileRoutesConfig): Hono {
     const jsonLd = renderJsonLd({
       profile: found.profile,
       tenantName: found.tenantName,
+      hoursText: found.hoursText,
+      contactEmail: found.contactEmail,
+      contactPhone: found.contactPhone,
       baseUrl: config.baseUrl,
     });
     // Cache friendly: agents + crawlers get a clear signal that
@@ -39,6 +42,9 @@ export function publicProfileRoutes(config: PublicProfileRoutesConfig): Hono {
       <ProfilePage
         profile={found.profile}
         tenantName={found.tenantName}
+        hoursText={found.hoursText}
+        contactEmail={found.contactEmail}
+        contactPhone={found.contactPhone}
         baseUrl={config.baseUrl}
         jsonLd={jsonLd}
       />,
@@ -52,6 +58,9 @@ export function publicProfileRoutes(config: PublicProfileRoutesConfig): Hono {
     const body = renderLlmsTxt({
       profile: found.profile,
       tenantName: found.tenantName,
+      hoursText: found.hoursText,
+      contactEmail: found.contactEmail,
+      contactPhone: found.contactPhone,
       baseUrl: config.baseUrl,
     });
     c.header('Content-Type', 'text/plain; charset=utf-8');
@@ -69,11 +78,22 @@ export function publicProfileRoutes(config: PublicProfileRoutesConfig): Hono {
 interface ProfilePageProps {
   readonly profile: TenantPublicProfile;
   readonly tenantName: string;
+  readonly hoursText: string;
+  readonly contactEmail: string | null;
+  readonly contactPhone: string | null;
   readonly baseUrl: string;
   readonly jsonLd: string;
 }
 
-const ProfilePage: FC<ProfilePageProps> = ({ profile, tenantName, baseUrl, jsonLd }) => {
+const ProfilePage: FC<ProfilePageProps> = ({
+  profile,
+  tenantName,
+  hoursText,
+  contactEmail,
+  contactPhone,
+  baseUrl,
+  jsonLd,
+}) => {
   const canonicalUrl = `${baseUrl}/p/${profile.slug}`;
   const pageDescription =
     profile.tagline ||
@@ -138,10 +158,10 @@ const ProfilePage: FC<ProfilePageProps> = ({ profile, tenantName, baseUrl, jsonL
             </section>
           ) : null}
 
-          {profile.hoursText ? (
+          {hoursText ? (
             <section class="mb-8">
               <h2 class="text-lg font-medium mb-2">Hours</h2>
-              <p class="whitespace-pre-wrap text-stone-800">{profile.hoursText}</p>
+              <p class="whitespace-pre-wrap text-stone-800">{hoursText}</p>
             </section>
           ) : null}
 
@@ -159,21 +179,21 @@ const ProfilePage: FC<ProfilePageProps> = ({ profile, tenantName, baseUrl, jsonL
             </section>
           ) : null}
 
-          {profile.contactEmail || profile.contactPhone ? (
+          {contactEmail || contactPhone ? (
             <section class="mb-8">
               <h2 class="text-lg font-medium mb-2">Contact</h2>
               <ul class="text-stone-800">
-                {profile.contactPhone ? (
+                {contactPhone ? (
                   <li>
-                    <a href={`tel:${profile.contactPhone}`} class="underline">
-                      {profile.contactPhone}
+                    <a href={`tel:${contactPhone}`} class="underline">
+                      {contactPhone}
                     </a>
                   </li>
                 ) : null}
-                {profile.contactEmail ? (
+                {contactEmail ? (
                   <li>
-                    <a href={`mailto:${profile.contactEmail}`} class="underline">
-                      {profile.contactEmail}
+                    <a href={`mailto:${contactEmail}`} class="underline">
+                      {contactEmail}
                     </a>
                   </li>
                 ) : null}

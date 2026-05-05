@@ -24,7 +24,11 @@ import {
   upsertProfile,
   validateSlug,
 } from '../../persistence/tenant-public-profiles.js';
-import { getTenantById } from '../../persistence/tenants.js';
+import type { Tenant } from '../../domain/types.js';
+import {
+  getTenantById,
+  setTenantPublicContact,
+} from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
 
 export interface PublicProfileRoutesConfig {
@@ -50,6 +54,7 @@ export function operatorPublicProfileRoutes(
     return c.html(
       <ProfileEditPage
         profile={profile}
+        tenant={tenant}
         slugSeed={slugSeed}
         baseUrl={config.baseUrl}
       />,
@@ -70,6 +75,7 @@ export function operatorPublicProfileRoutes(
       return c.html(
         <EditFormSection
           profile={await getProfileByTenant(auth.tenantId)}
+          tenant={await getTenantById(auth.tenantId)}
           slugSeed={slug || rawSlug}
           baseUrl={config.baseUrl}
           banner={{ kind: 'error', text: slugErrorMessage(slugErr) }}
@@ -86,13 +92,21 @@ export function operatorPublicProfileRoutes(
     const contactPhone = nullable(form.get('contact_phone'));
 
     try {
+      // Two writes in sequence: page-specific authored content goes
+      // to tenant_public_profiles; canonical hours + contact go to
+      // tenants so any other surface (and the public render itself)
+      // sees the change immediately. If the tenant write fails after
+      // the profile write succeeded, the operator just resaves —
+      // the operations are idempotent.
       await upsertProfile(auth.tenantId, {
         slug,
         tagline,
         description,
-        hoursText,
         services,
         faqs,
+      });
+      await setTenantPublicContact(auth.tenantId, {
+        hoursText,
         contactEmail,
         contactPhone,
       });
@@ -101,6 +115,7 @@ export function operatorPublicProfileRoutes(
         return c.html(
           <EditFormSection
             profile={await getProfileByTenant(auth.tenantId)}
+            tenant={await getTenantById(auth.tenantId)}
             slugSeed={slug}
             baseUrl={config.baseUrl}
             banner={{
@@ -120,16 +135,21 @@ export function operatorPublicProfileRoutes(
       return c.html(
         <EditFormSection
           profile={await getProfileByTenant(auth.tenantId)}
+          tenant={await getTenantById(auth.tenantId)}
           slugSeed={slug}
           baseUrl={config.baseUrl}
           banner={{ kind: 'error', text: 'Could not save. Try again.' }}
         />,
       );
     }
-    const fresh = await getProfileByTenant(auth.tenantId);
+    const [freshProfile, freshTenant] = await Promise.all([
+      getProfileByTenant(auth.tenantId),
+      getTenantById(auth.tenantId),
+    ]);
     return c.html(
       <EditFormSection
-        profile={fresh}
+        profile={freshProfile}
+        tenant={freshTenant}
         slugSeed={slug}
         baseUrl={config.baseUrl}
         banner={{ kind: 'success', text: 'Saved.' }}
@@ -158,6 +178,7 @@ export function operatorPublicProfileRoutes(
       return c.html(
         <EditFormSection
           profile={await getProfileByTenant(auth.tenantId)}
+          tenant={await getTenantById(auth.tenantId)}
           slugSeed=""
           baseUrl={config.baseUrl}
           banner={{
@@ -167,11 +188,15 @@ export function operatorPublicProfileRoutes(
         />,
       );
     }
-    const fresh = await getProfileByTenant(auth.tenantId);
+    const [freshProfile, freshTenant] = await Promise.all([
+      getProfileByTenant(auth.tenantId),
+      getTenantById(auth.tenantId),
+    ]);
     return c.html(
       <EditFormSection
-        profile={fresh}
-        slugSeed={fresh?.slug ?? ''}
+        profile={freshProfile}
+        tenant={freshTenant}
+        slugSeed={freshProfile?.slug ?? ''}
         baseUrl={config.baseUrl}
         banner={{
           kind: 'success',
@@ -283,11 +308,12 @@ const NotPermitted: FC = () => (
 
 interface ProfileEditPageProps {
   readonly profile: TenantPublicProfile | null;
+  readonly tenant: Tenant | null;
   readonly slugSeed: string;
   readonly baseUrl: string;
 }
 
-const ProfileEditPage: FC<ProfileEditPageProps> = ({ profile, slugSeed, baseUrl }) => (
+const ProfileEditPage: FC<ProfileEditPageProps> = ({ profile, tenant, slugSeed, baseUrl }) => (
   <html lang="en">
     <head>
       <meta charSet="utf-8" />
@@ -310,7 +336,7 @@ const ProfileEditPage: FC<ProfileEditPageProps> = ({ profile, slugSeed, baseUrl 
           llms.txt). The page only goes live when you publish it; until then this is a draft.
         </p>
         <section id="public-profile-form">
-          <EditFormSection profile={profile} slugSeed={slugSeed} baseUrl={baseUrl} />
+          <EditFormSection profile={profile} tenant={tenant} slugSeed={slugSeed} baseUrl={baseUrl} />
         </section>
       </main>
     </body>
@@ -319,12 +345,13 @@ const ProfileEditPage: FC<ProfileEditPageProps> = ({ profile, slugSeed, baseUrl 
 
 interface EditFormProps {
   readonly profile: TenantPublicProfile | null;
+  readonly tenant: Tenant | null;
   readonly slugSeed: string;
   readonly baseUrl: string;
   readonly banner?: { readonly kind: 'success' | 'error'; readonly text: string };
 }
 
-const EditFormSection: FC<EditFormProps> = ({ profile, slugSeed, baseUrl, banner }) => {
+const EditFormSection: FC<EditFormProps> = ({ profile, tenant, slugSeed, baseUrl, banner }) => {
   const isPublished = profile?.isPublished ?? false;
   const slugValue = profile?.slug ?? slugSeed;
   const servicesValue =
@@ -407,10 +434,13 @@ const EditFormSection: FC<EditFormProps> = ({ profile, slugSeed, baseUrl, banner
           <input
             id="hours_text"
             name="hours_text"
-            value={profile?.hoursText ?? ''}
+            value={tenant?.hoursText ?? ''}
             class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
             placeholder="Mon-Fri 8am-5pm, Sat 9am-2pm"
           />
+          <p class="mt-1 text-xs text-stone-500">
+            Stored at the business level. Editing here updates anywhere reeve shows your hours.
+          </p>
         </div>
         <div>
           <label class="block text-sm font-medium" for="services">
@@ -456,7 +486,7 @@ const EditFormSection: FC<EditFormProps> = ({ profile, slugSeed, baseUrl, banner
               id="contact_email"
               name="contact_email"
               type="email"
-              value={profile?.contactEmail ?? ''}
+              value={tenant?.contactEmail ?? ''}
               class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
             />
           </div>
@@ -467,7 +497,7 @@ const EditFormSection: FC<EditFormProps> = ({ profile, slugSeed, baseUrl, banner
             <input
               id="contact_phone"
               name="contact_phone"
-              value={profile?.contactPhone ?? ''}
+              value={tenant?.contactPhone ?? ''}
               class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
             />
           </div>

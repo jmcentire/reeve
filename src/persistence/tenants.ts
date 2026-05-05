@@ -32,12 +32,15 @@ interface TenantRow {
   readonly timezone: string;
   readonly voice_mode: VoiceMode;
   readonly receptionist_voice_profile: ReceptionistVoiceProfileId;
+  readonly hours_text: string;
+  readonly contact_email: string | null;
+  readonly contact_phone: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
 
 const TENANT_COLS =
-  'id, name, status, timezone, voice_mode, receptionist_voice_profile, created_at, updated_at';
+  'id, name, status, timezone, voice_mode, receptionist_voice_profile, hours_text, contact_email, contact_phone, created_at, updated_at';
 
 function rowToTenant(row: TenantRow): Tenant {
   return {
@@ -47,6 +50,9 @@ function rowToTenant(row: TenantRow): Tenant {
     timezone: row.timezone,
     voiceMode: row.voice_mode,
     receptionistVoiceProfile: row.receptionist_voice_profile,
+    hoursText: row.hours_text,
+    contactEmail: row.contact_email,
+    contactPhone: row.contact_phone,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -136,6 +142,34 @@ export async function setTenantReceptionistVoiceProfile(
         WHERE id = $1
         RETURNING ${TENANT_COLS}`,
       [id, profile],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error(`tenant ${id} not found`);
+    return rowToTenant(row);
+  });
+}
+
+// Sets the canonical hours + contact info that the public profile
+// page (and any other surface that needs to show the operator's
+// public face) renders from. Called by the public-profile editor.
+// Pass null/empty to clear a field.
+export interface SetTenantPublicContactArgs {
+  readonly hoursText: string;
+  readonly contactEmail: string | null;
+  readonly contactPhone: string | null;
+}
+
+export async function setTenantPublicContact(
+  id: TenantId,
+  args: SetTenantPublicContactArgs,
+): Promise<Tenant> {
+  return withTenant(id, async (client) => {
+    const result = await client.query<TenantRow>(
+      `UPDATE tenants
+          SET hours_text = $2, contact_email = $3, contact_phone = $4
+        WHERE id = $1
+        RETURNING ${TENANT_COLS}`,
+      [id, args.hoursText, args.contactEmail, args.contactPhone],
     );
     const row = result.rows[0];
     if (!row) throw new Error(`tenant ${id} not found`);

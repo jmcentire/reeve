@@ -31,17 +31,15 @@ describe('upsertProfile', () => {
       slug: 'happy-path-slug',
       tagline: 'A tagline',
       description: 'About us.',
-      hoursText: 'Mon-Fri',
       services: [{ name: 'Drain', description: 'Same-day' }],
       faqs: [{ question: 'Q', answer: 'A' }],
-      contactEmail: 'contact@example.com',
-      contactPhone: '+1-555-555-1212',
     });
     expect(profile.slug).toBe('happy-path-slug');
     expect(profile.isPublished).toBe(false);
     expect(profile.services).toEqual([{ name: 'Drain', description: 'Same-day' }]);
     expect(profile.faqs).toEqual([{ question: 'Q', answer: 'A' }]);
-    expect(profile.contactEmail).toBe('contact@example.com');
+    // Hours + contact live on the tenants row now, not on the profile.
+    // Verified by the canonical-render tests in the e2e suite.
   });
 
   it('updates the existing profile in place (one row per tenant)', async () => {

@@ -1,5 +1,7 @@
 // Unit tests for the public-profile render helpers. Pure: no DB.
-// Verifies JSON-LD shape + llms.txt format.
+// Verifies JSON-LD shape + llms.txt format. Hours + contact come
+// from the canonical tenants row, joined in at render time, so
+// they're separate inputs to the render functions.
 
 import { describe, expect, it } from 'vitest';
 import { renderJsonLd, renderLlmsTxt } from '../../src/web/public/profile-render.ts';
@@ -13,11 +15,8 @@ function makeProfile(overrides: Partial<TenantPublicProfile> = {}): TenantPublic
     slug: 'bobs-plumbing',
     tagline: '',
     description: '',
-    hoursText: '',
     services: [],
     faqs: [],
-    contactEmail: null,
-    contactPhone: null,
     isPublished: true,
     createdAt: new Date('2026-05-05T00:00:00Z'),
     updatedAt: new Date('2026-05-05T00:00:00Z'),
@@ -25,12 +24,30 @@ function makeProfile(overrides: Partial<TenantPublicProfile> = {}): TenantPublic
   };
 }
 
+interface CanonicalContact {
+  hoursText: string;
+  contactEmail: string | null;
+  contactPhone: string | null;
+}
+
+const EMPTY_CONTACT: CanonicalContact = {
+  hoursText: '',
+  contactEmail: null,
+  contactPhone: null,
+};
+
 const BASE = 'https://reeve.tools';
 
 describe('renderJsonLd', () => {
   it('emits a single LocalBusiness when no services or faqs', () => {
-    const profile = makeProfile({ tagline: 'Plumbing in 60.', contactEmail: 'b@example.com' });
-    const ld = renderJsonLd({ profile, tenantName: "Bob's Plumbing", baseUrl: BASE });
+    const profile = makeProfile({ tagline: 'Plumbing in 60.' });
+    const ld = renderJsonLd({
+      profile,
+      tenantName: "Bob's Plumbing",
+      ...EMPTY_CONTACT,
+      contactEmail: 'b@example.com',
+      baseUrl: BASE,
+    });
     const parsed = JSON.parse(ld) as Record<string, unknown>;
     expect(parsed['@type']).toBe('LocalBusiness');
     expect(parsed.name).toBe("Bob's Plumbing");
@@ -47,7 +64,12 @@ describe('renderJsonLd', () => {
       ],
       faqs: [{ question: 'Emergency calls?', answer: 'Yes, until 9pm.' }],
     });
-    const ld = renderJsonLd({ profile, tenantName: 'A', baseUrl: BASE });
+    const ld = renderJsonLd({
+      profile,
+      tenantName: 'A',
+      ...EMPTY_CONTACT,
+      baseUrl: BASE,
+    });
     const parsed = JSON.parse(ld) as ReadonlyArray<Record<string, unknown>>;
     expect(Array.isArray(parsed)).toBe(true);
     const types = parsed.map((p) => p['@type']);
@@ -60,7 +82,12 @@ describe('renderJsonLd', () => {
     const profile = makeProfile({
       faqs: [{ question: 'Q1', answer: 'A1' }],
     });
-    const ld = renderJsonLd({ profile, tenantName: 'A', baseUrl: BASE });
+    const ld = renderJsonLd({
+      profile,
+      tenantName: 'A',
+      ...EMPTY_CONTACT,
+      baseUrl: BASE,
+    });
     const parsed = JSON.parse(ld) as ReadonlyArray<Record<string, unknown>>;
     const faqPage = parsed.find((p) => p['@type'] === 'FAQPage') as
       | { mainEntity: ReadonlyArray<Record<string, unknown>> }
@@ -78,15 +105,39 @@ describe('renderJsonLd', () => {
     const profile = makeProfile({
       services: [{ name: 'X', description: '' }],
     });
-    const ld = renderJsonLd({ profile, tenantName: 'A', baseUrl: BASE });
+    const ld = renderJsonLd({
+      profile,
+      tenantName: 'A',
+      ...EMPTY_CONTACT,
+      baseUrl: BASE,
+    });
     expect(ld).not.toContain('"description":""');
+  });
+
+  it('uses canonical hours from inputs (not from profile)', () => {
+    const profile = makeProfile();
+    const ld = renderJsonLd({
+      profile,
+      tenantName: 'A',
+      hoursText: 'Mon-Fri 8-5',
+      contactEmail: null,
+      contactPhone: null,
+      baseUrl: BASE,
+    });
+    const parsed = JSON.parse(ld) as Record<string, unknown>;
+    expect(parsed.openingHours).toBe('Mon-Fri 8-5');
   });
 });
 
 describe('renderLlmsTxt', () => {
   it('starts with H1 + tagline blockquote when tagline present', () => {
     const profile = makeProfile({ tagline: 'Plumbing in 60.' });
-    const txt = renderLlmsTxt({ profile, tenantName: "Bob's Plumbing", baseUrl: BASE });
+    const txt = renderLlmsTxt({
+      profile,
+      tenantName: "Bob's Plumbing",
+      ...EMPTY_CONTACT,
+      baseUrl: BASE,
+    });
     expect(txt.startsWith("# Bob's Plumbing\n")).toBe(true);
     expect(txt).toContain('> Plumbing in 60.');
     expect(txt).toContain(`URL: ${BASE}/p/bobs-plumbing`);
@@ -96,6 +147,7 @@ describe('renderLlmsTxt', () => {
     const empty = renderLlmsTxt({
       profile: makeProfile(),
       tenantName: 'A',
+      ...EMPTY_CONTACT,
       baseUrl: BASE,
     });
     expect(empty).not.toContain('## About');
@@ -112,7 +164,12 @@ describe('renderLlmsTxt', () => {
         { name: 'Heater', description: '' },
       ],
     });
-    const txt = renderLlmsTxt({ profile, tenantName: 'A', baseUrl: BASE });
+    const txt = renderLlmsTxt({
+      profile,
+      tenantName: 'A',
+      ...EMPTY_CONTACT,
+      baseUrl: BASE,
+    });
     expect(txt).toContain('## Services');
     expect(txt).toContain('- Drain: Same-day');
     expect(txt).toContain('- Heater\n');
@@ -125,7 +182,12 @@ describe('renderLlmsTxt', () => {
         { question: 'Q2', answer: 'A2' },
       ],
     });
-    const txt = renderLlmsTxt({ profile, tenantName: 'A', baseUrl: BASE });
+    const txt = renderLlmsTxt({
+      profile,
+      tenantName: 'A',
+      ...EMPTY_CONTACT,
+      baseUrl: BASE,
+    });
     expect(txt).toContain('### Q1');
     expect(txt).toContain('A1');
     expect(txt).toContain('### Q2');
@@ -133,8 +195,11 @@ describe('renderLlmsTxt', () => {
 
   it('renders Contact section only when at least one channel present', () => {
     const phoneOnly = renderLlmsTxt({
-      profile: makeProfile({ contactPhone: '+1-555-555-5555' }),
+      profile: makeProfile(),
       tenantName: 'A',
+      hoursText: '',
+      contactEmail: null,
+      contactPhone: '+1-555-555-5555',
       baseUrl: BASE,
     });
     expect(phoneOnly).toContain('## Contact');
@@ -142,10 +207,24 @@ describe('renderLlmsTxt', () => {
     expect(phoneOnly).not.toContain('Email:');
   });
 
+  it('renders Hours section from canonical hoursText input', () => {
+    const txt = renderLlmsTxt({
+      profile: makeProfile(),
+      tenantName: 'A',
+      hoursText: 'Mon-Sun 24/7',
+      contactEmail: null,
+      contactPhone: null,
+      baseUrl: BASE,
+    });
+    expect(txt).toContain('## Hours');
+    expect(txt).toContain('Mon-Sun 24/7');
+  });
+
   it('ends with a single trailing newline', () => {
     const txt = renderLlmsTxt({
       profile: makeProfile({ tagline: 'X' }),
       tenantName: 'A',
+      ...EMPTY_CONTACT,
       baseUrl: BASE,
     });
     expect(txt.endsWith('\n')).toBe(true);

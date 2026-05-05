@@ -43,6 +43,14 @@ export interface Tenant {
   readonly timezone: string;
   readonly voiceMode: VoiceMode;
   readonly receptionistVoiceProfile: ReceptionistVoiceProfileId;
+  // Canonical hours + contact info. The /p/:slug public profile
+  // renders these directly, and the operator edits them on the
+  // public-profile editor; storing them here means a hours change
+  // shows up on the public page on the very next render — no
+  // duplicated state to keep in sync.
+  readonly hoursText: string;
+  readonly contactEmail: string | null;
+  readonly contactPhone: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }

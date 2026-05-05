@@ -28,17 +28,19 @@ export interface PublicFaq {
   readonly answer: string;
 }
 
+// Hours + contact are NOT on this row anymore — they live on the
+// tenants table as canonical state, so a hours change anywhere in
+// reeve is reflected on /p/:slug on the next render. The render
+// helpers receive the canonical values via the joined Tenant
+// object (see PublicProfileWithTenant below).
 export interface TenantPublicProfile {
   readonly id: string;
   readonly tenantId: TenantId;
   readonly slug: string;
   readonly tagline: string;
   readonly description: string;
-  readonly hoursText: string;
   readonly services: readonly PublicService[];
   readonly faqs: readonly PublicFaq[];
-  readonly contactEmail: string | null;
-  readonly contactPhone: string | null;
   readonly isPublished: boolean;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -50,11 +52,8 @@ interface Row {
   readonly slug: string;
   readonly tagline: string;
   readonly description: string;
-  readonly hours_text: string;
   readonly services: unknown;
   readonly faqs: unknown;
-  readonly contact_email: string | null;
-  readonly contact_phone: string | null;
   readonly is_published: boolean;
   readonly created_at: Date;
   readonly updated_at: Date;
@@ -67,11 +66,8 @@ function rowTo(row: Row): TenantPublicProfile {
     slug: row.slug,
     tagline: row.tagline,
     description: row.description,
-    hoursText: row.hours_text,
     services: parseServices(row.services),
     faqs: parseFaqs(row.faqs),
-    contactEmail: row.contact_email,
-    contactPhone: row.contact_phone,
     isPublished: row.is_published,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -180,15 +176,36 @@ export function validateSlug(slug: string): SlugError | null {
 // Public read: by slug, only if published. Uses the auth pool
 // because the visitor has no tenant context. The is_published
 // filter is in the SQL so an unpublished row never leaves the
-// DB on the public path.
+// DB on the public path. Hours + contact are joined in from the
+// canonical tenants row, so changes anywhere in reeve flow
+// straight through to /p/:slug on the very next render.
+export interface PublishedProfileView {
+  readonly profile: TenantPublicProfile;
+  readonly tenantName: string;
+  readonly hoursText: string;
+  readonly contactEmail: string | null;
+  readonly contactPhone: string | null;
+}
+
 export async function getPublishedProfileBySlug(
   slug: string,
-): Promise<{ profile: TenantPublicProfile; tenantName: string } | null> {
+): Promise<PublishedProfileView | null> {
   const pool = getAuthPool();
-  const result = await pool.query<Row & { tenant_name: string }>(
-    `SELECT p.id, p.tenant_id, p.slug, p.tagline, p.description, p.hours_text,
-            p.services, p.faqs, p.contact_email, p.contact_phone, p.is_published,
-            p.created_at, p.updated_at, t.name AS tenant_name
+  const result = await pool.query<
+    Row & {
+      tenant_name: string;
+      tenant_hours_text: string;
+      tenant_contact_email: string | null;
+      tenant_contact_phone: string | null;
+    }
+  >(
+    `SELECT p.id, p.tenant_id, p.slug, p.tagline, p.description,
+            p.services, p.faqs, p.is_published,
+            p.created_at, p.updated_at,
+            t.name AS tenant_name,
+            t.hours_text AS tenant_hours_text,
+            t.contact_email AS tenant_contact_email,
+            t.contact_phone AS tenant_contact_phone
        FROM tenant_public_profiles p
        JOIN tenants t ON t.id = p.tenant_id
       WHERE p.slug = $1 AND p.is_published = true
@@ -197,7 +214,13 @@ export async function getPublishedProfileBySlug(
   );
   const row = result.rows[0];
   if (!row) return null;
-  return { profile: rowTo(row), tenantName: row.tenant_name };
+  return {
+    profile: rowTo(row),
+    tenantName: row.tenant_name,
+    hoursText: row.tenant_hours_text,
+    contactEmail: row.tenant_contact_email,
+    contactPhone: row.tenant_contact_phone,
+  };
 }
 
 // Owner read: by tenant. Returns null when no profile row exists
@@ -207,8 +230,8 @@ export async function getProfileByTenant(
 ): Promise<TenantPublicProfile | null> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<Row>(
-      `SELECT id, tenant_id, slug, tagline, description, hours_text,
-              services, faqs, contact_email, contact_phone, is_published,
+      `SELECT id, tenant_id, slug, tagline, description,
+              services, faqs, is_published,
               created_at, updated_at
          FROM tenant_public_profiles
         WHERE tenant_id = $1
@@ -228,11 +251,8 @@ export interface UpsertProfileArgs {
   readonly slug: string;
   readonly tagline?: string;
   readonly description?: string;
-  readonly hoursText?: string;
   readonly services?: readonly PublicService[];
   readonly faqs?: readonly PublicFaq[];
-  readonly contactEmail?: string | null;
-  readonly contactPhone?: string | null;
 }
 
 export class SlugTakenError extends Error {
@@ -250,32 +270,26 @@ export async function upsertProfile(
     try {
       const result = await client.query<Row>(
         `INSERT INTO tenant_public_profiles
-           (tenant_id, slug, tagline, description, hours_text,
-            services, faqs, contact_email, contact_phone, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, now())
+           (tenant_id, slug, tagline, description,
+            services, faqs, updated_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, now())
          ON CONFLICT (tenant_id) DO UPDATE SET
            slug = EXCLUDED.slug,
            tagline = EXCLUDED.tagline,
            description = EXCLUDED.description,
-           hours_text = EXCLUDED.hours_text,
            services = EXCLUDED.services,
            faqs = EXCLUDED.faqs,
-           contact_email = EXCLUDED.contact_email,
-           contact_phone = EXCLUDED.contact_phone,
            updated_at = now()
-         RETURNING id, tenant_id, slug, tagline, description, hours_text,
-                   services, faqs, contact_email, contact_phone, is_published,
+         RETURNING id, tenant_id, slug, tagline, description,
+                   services, faqs, is_published,
                    created_at, updated_at`,
         [
           tenantId,
           args.slug,
           args.tagline ?? '',
           args.description ?? '',
-          args.hoursText ?? '',
           JSON.stringify(args.services ?? []),
           JSON.stringify(args.faqs ?? []),
-          args.contactEmail ?? null,
-          args.contactPhone ?? null,
         ],
       );
       const row = result.rows[0];
@@ -309,8 +323,8 @@ export async function setProfilePublished(
       `UPDATE tenant_public_profiles
           SET is_published = $1, updated_at = now()
         WHERE tenant_id = $2
-        RETURNING id, tenant_id, slug, tagline, description, hours_text,
-                  services, faqs, contact_email, contact_phone, is_published,
+        RETURNING id, tenant_id, slug, tagline, description,
+                  services, faqs, is_published,
                   created_at, updated_at`,
       [isPublished, tenantId],
     );

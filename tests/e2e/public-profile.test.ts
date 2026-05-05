@@ -244,3 +244,51 @@ describe('GET /p/:slug for unknown slug', () => {
     expect(await res.text()).toContain('Not found');
   });
 });
+
+describe('Canonical-source freshness (staleness fix)', () => {
+  it('hours change made via setTenantPublicContact appears on /p/:slug on the next request', async () => {
+    const owner = await signUpAndAuthenticate('staleness-fix');
+    const mySlug = slug('stale');
+    // Save with initial hours.
+    await app.request('/operator/settings/public-profile', {
+      method: 'POST',
+      headers: { Cookie: owner.cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        slug: mySlug,
+        tagline: 'X',
+        hours_text: 'Mon-Fri 8-5',
+        contact_phone: '+1-555-001-0001',
+      }),
+    });
+    await app.request('/operator/settings/public-profile/publish', {
+      method: 'POST',
+      headers: { Cookie: owner.cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ action: 'publish' }),
+    });
+    const before = await app.request(`/p/${mySlug}`);
+    expect(await before.text()).toContain('Mon-Fri 8-5');
+
+    // Change hours canonically — bypass the public-profile editor
+    // entirely. This simulates any future surface (settings page,
+    // operator chat, etc.) updating tenant.hours_text.
+    const { setTenantPublicContact } = await import(
+      '../../src/persistence/tenants.js'
+    );
+    await setTenantPublicContact(owner.tenantId as never, {
+      hoursText: 'Mon-Sun 24/7',
+      contactEmail: null,
+      contactPhone: '+1-555-001-0001',
+    });
+
+    // /p/:slug reflects the change on the very next request — no
+    // re-edit to the public profile required.
+    const after = await app.request(`/p/${mySlug}`);
+    const html = await after.text();
+    expect(html).toContain('Mon-Sun 24/7');
+    expect(html).not.toContain('Mon-Fri 8-5');
+
+    // llms.txt mirrors it too.
+    const llms = await app.request(`/p/${mySlug}/llms.txt`);
+    expect(await llms.text()).toContain('Mon-Sun 24/7');
+  });
+});

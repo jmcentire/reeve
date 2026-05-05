@@ -341,10 +341,14 @@ async function finishLoginForOperator(args: {
       | 'direct_transactional'
       | 'boutique_personal'
       | 'formal_dispatch';
+    hours_text: string;
+    contact_email: string | null;
+    contact_phone: string | null;
     created_at: Date;
     updated_at: Date;
   }>(
     `SELECT id, name, status, timezone, voice_mode, receptionist_voice_profile,
+            hours_text, contact_email, contact_phone,
             created_at, updated_at
        FROM tenants WHERE id = $1`,
     [args.operator.tenantId],
@@ -361,6 +365,9 @@ async function finishLoginForOperator(args: {
     timezone: t.timezone,
     voiceMode: t.voice_mode,
     receptionistVoiceProfile: t.receptionist_voice_profile,
+    hoursText: t.hours_text,
+    contactEmail: t.contact_email,
+    contactPhone: t.contact_phone,
     createdAt: t.created_at,
     updatedAt: t.updated_at,
   };

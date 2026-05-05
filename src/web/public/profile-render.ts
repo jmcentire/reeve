@@ -16,6 +16,9 @@ import type {
 export interface RenderInputs {
   readonly profile: TenantPublicProfile;
   readonly tenantName: string;
+  readonly hoursText: string;
+  readonly contactEmail: string | null;
+  readonly contactPhone: string | null;
   readonly baseUrl: string;
 }
 
@@ -24,7 +27,7 @@ export interface RenderInputs {
 // =====================================================================
 
 export function renderJsonLd(inputs: RenderInputs): string {
-  const { profile, tenantName, baseUrl } = inputs;
+  const { profile, tenantName, hoursText, contactEmail, contactPhone, baseUrl } = inputs;
   const url = `${baseUrl}/p/${profile.slug}`;
 
   const localBusiness: Record<string, unknown> = {
@@ -36,13 +39,13 @@ export function renderJsonLd(inputs: RenderInputs): string {
   };
   if (profile.tagline) localBusiness.description = profile.tagline;
   if (profile.description) localBusiness.disambiguatingDescription = profile.description;
-  if (profile.contactEmail) localBusiness.email = profile.contactEmail;
-  if (profile.contactPhone) localBusiness.telephone = profile.contactPhone;
-  if (profile.hoursText) {
+  if (contactEmail) localBusiness.email = contactEmail;
+  if (contactPhone) localBusiness.telephone = contactPhone;
+  if (hoursText) {
     // openingHoursSpecification is the structured form; we omit
     // it at v0 because hours_text is free-form. Surface the
     // free-form text in `openingHours` (string is allowed).
-    localBusiness.openingHours = profile.hoursText;
+    localBusiness.openingHours = hoursText;
   }
 
   const services = profile.services.map((s) => ({
@@ -88,7 +91,7 @@ export function renderJsonLd(inputs: RenderInputs): string {
 // them. Free-form fields land verbatim; the rendering does no
 // re-formatting beyond joining + trimming.
 export function renderLlmsTxt(inputs: RenderInputs): string {
-  const { profile, tenantName, baseUrl } = inputs;
+  const { profile, tenantName, hoursText, contactEmail, contactPhone, baseUrl } = inputs;
   const url = `${baseUrl}/p/${profile.slug}`;
   const lines: string[] = [];
 
@@ -116,11 +119,11 @@ export function renderLlmsTxt(inputs: RenderInputs): string {
     }
   }
 
-  if (profile.hoursText) {
+  if (hoursText) {
     lines.push('');
     lines.push('## Hours');
     lines.push('');
-    lines.push(profile.hoursText);
+    lines.push(hoursText);
   }
 
   if (profile.faqs.length > 0) {
@@ -134,12 +137,12 @@ export function renderLlmsTxt(inputs: RenderInputs): string {
     }
   }
 
-  if (profile.contactEmail || profile.contactPhone) {
+  if (contactEmail || contactPhone) {
     lines.push('');
     lines.push('## Contact');
     lines.push('');
-    if (profile.contactPhone) lines.push(`- Phone: ${profile.contactPhone}`);
-    if (profile.contactEmail) lines.push(`- Email: ${profile.contactEmail}`);
+    if (contactPhone) lines.push(`- Phone: ${contactPhone}`);
+    if (contactEmail) lines.push(`- Email: ${contactEmail}`);
   }
 
   // Final newline — the convention is to have file end with newline.
