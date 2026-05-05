@@ -163,6 +163,12 @@ const DashboardPage: FC<DashboardProps> = (props) => (
           >
             Settings
           </a>
+          <a
+            href="/operator/team"
+            class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+          >
+            Team
+          </a>
         </div>
       </main>
     </body>

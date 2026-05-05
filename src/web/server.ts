@@ -41,7 +41,9 @@ import { customerRoutes } from './operator/customers.js';
 import { operatorDashboardRoutes } from './operator/dashboard.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
 import { rolesRoutes } from './operator/roles.js';
+import { acceptInviteRoutes } from './auth/accept-invite.js';
 import { settingsRoutes } from './operator/settings.js';
+import { teamRoutes } from './operator/team.js';
 import { ticketsRoutes } from './operator/tickets.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
@@ -210,6 +212,8 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', ticketsRoutes());
   app.route('/', auditChainRoutes());
   app.route('/', settingsRoutes());
+  app.route('/', teamRoutes({ emailSender, baseUrl }));
+  app.route('/', acceptInviteRoutes({ secureCookies, sessionMaxAgeMs: SESSION_MAX_AGE_MS }));
 
   // Marketing beta-interest form endpoint. Always-on (lead capture
   // is essential), with optional ingestion into the founder's
