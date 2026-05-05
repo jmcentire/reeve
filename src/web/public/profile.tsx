@@ -201,6 +201,15 @@ const ProfilePage: FC<ProfilePageProps> = ({
             </section>
           ) : null}
 
+          <section class="mb-8">
+            <a
+              class="inline-block rounded bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
+              href={`${baseUrl}/book/${profile.slug}`}
+            >
+              Request a booking
+            </a>
+          </section>
+
           <footer class="mt-12 text-xs text-stone-400">
             <a class="underline" href={`${canonicalUrl}/llms.txt`}>
               llms.txt

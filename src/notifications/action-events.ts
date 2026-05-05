@@ -21,6 +21,7 @@ const ACTION_TYPE_LABEL: Readonly<Record<string, string>> = {
   schedule_appointment: 'appointment',
   set_tenant_policy: 'policy change',
   propose_pricing_model: 'pricing-model proposal',
+  request_appointment: 'booking request',
 };
 
 function actionTypeLabel(actionType: string): string {

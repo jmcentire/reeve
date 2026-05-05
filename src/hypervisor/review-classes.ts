@@ -53,7 +53,14 @@ export type ActionType =
   | 'grant_capability'
   // Synthetic action emitted by any role when it cannot draft a useful
   // proposal. Always sensitive — by definition it needs a human.
-  | 'flag_for_human_review';
+  | 'flag_for_human_review'
+  // Customer-initiated booking request from the public /book/:slug
+  // surface. Distinct from book_appointment (the agent-emitted type
+  // for scheduling decisions). A stranger off the public web fills
+  // this in unauthenticated, so untrusted-input frame applies and
+  // the default review class is sensitive — always queues, never
+  // auto-ships even at Phase 3.
+  | 'request_appointment';
 
 // Default review class for each known action type. Per-payload upgrades
 // (e.g., a large quote → sensitive) layer on top in classifier.ts.
@@ -87,6 +94,7 @@ export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
   export_data: 'restricted',
   grant_capability: 'restricted',
   flag_for_human_review: 'sensitive',
+  request_appointment: 'sensitive',
 };
 
 // Fallback for unrecognized action types. Fail-safe: if the agent

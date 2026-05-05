@@ -216,6 +216,56 @@ export async function insertInboundVoice(
 // record "this message has been drafted, here's the action it produced."
 // Idempotent on a given (message, action) pair; the unique-via-PK message
 // row simply gets its action_id updated.
+export interface InsertInboundWebArgs {
+  readonly conversationId: ConversationId;
+  readonly customerId: CustomerId;
+  // Per-submission UUID. The simulacrum specifically required
+  // booking submissions to be per-submission scoped, not
+  // per-customer — each booking request is its own thread.
+  readonly externalId: string;
+  readonly externalVendor: string;
+  readonly bodyText: string;
+  readonly subject: string | null;
+  readonly receivedAt: Date;
+}
+
+// Inserts an inbound message that arrived via reeve's own public
+// web surface (e.g. a /book/:slug submission). Idempotent on
+// (tenant, vendor, externalId).
+export async function insertInboundWeb(
+  tenantId: TenantId,
+  args: InsertInboundWebArgs,
+): Promise<Message | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `INSERT INTO messages
+          (tenant_id, conversation_id, customer_id, direction, channel,
+           body, body_html, subject, external_id, external_vendor,
+           in_reply_to_external_id, received_at)
+       VALUES ($1, $2, $3, 'inbound', 'web',
+               $4, NULL, $5, $6, $7,
+               NULL, $8)
+       ON CONFLICT (tenant_id, external_vendor, external_id)
+         WHERE external_id IS NOT NULL DO NOTHING
+       RETURNING id, tenant_id, conversation_id, customer_id, direction, channel,
+                 body, body_html, subject, external_id, external_vendor,
+                 in_reply_to_external_id, received_at, created_at`,
+      [
+        tenantId,
+        args.conversationId,
+        args.customerId,
+        args.bodyText,
+        args.subject,
+        args.externalId,
+        args.externalVendor,
+        args.receivedAt,
+      ],
+    );
+    const row = result.rows[0];
+    return row ? rowToMessage(row) : null;
+  });
+}
+
 export async function linkMessageToAction(
   tenantId: TenantId,
   messageId: MessageId,

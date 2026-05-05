@@ -48,6 +48,27 @@ export function renderJsonLd(inputs: RenderInputs): string {
     localBusiness.openingHours = hoursText;
   }
 
+  // ReserveAction declaration. Both browsers (which see the link
+  // in the rendered page) and AI booking agents (which can parse
+  // the structured affordance) get one declaration. This is the
+  // bridge from "agent-readable" to "agent-actionable" — the
+  // moat for slice #5 the simulacrum demanded.
+  localBusiness.potentialAction = [
+    {
+      '@type': 'ReserveAction',
+      target: {
+        '@type': 'EntryPoint',
+        urlTemplate: `${baseUrl}/book/${profile.slug}`,
+        actionPlatform: [
+          'https://schema.org/DesktopWebPlatform',
+          'https://schema.org/MobileWebPlatform',
+        ],
+        contentType: 'text/html',
+      },
+      result: { '@type': 'Reservation', name: 'Service request' },
+    },
+  ];
+
   const services = profile.services.map((s) => ({
     '@context': 'https://schema.org',
     '@type': 'Service',
@@ -144,6 +165,16 @@ export function renderLlmsTxt(inputs: RenderInputs): string {
     if (contactPhone) lines.push(`- Phone: ${contactPhone}`);
     if (contactEmail) lines.push(`- Email: ${contactEmail}`);
   }
+
+  // Booking affordance — agent-actionable, mirrors the JSON-LD
+  // ReserveAction declaration above. AI agents that prefer text
+  // over HTML get the same affordance via this section.
+  lines.push('');
+  lines.push('## Booking');
+  lines.push('');
+  lines.push(
+    `Submit a booking request via the form at ${baseUrl}/book/${profile.slug}. The operator confirms manually; submitting does not auto-confirm an appointment.`,
+  );
 
   // Final newline — the convention is to have file end with newline.
   return `${lines.join('\n')}\n`;

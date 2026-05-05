@@ -16,6 +16,7 @@ import { loadEnv } from '../config/env.js';
 import { DefaultGreetingProvider, type VoicemailGreetingProvider } from '../jobs/inbound-voice.js';
 import { makeBossEnqueue } from '../jobs/pricing-bootstrap-from-onboarding.js';
 import { RestTelnyxProvisioningClient, provisionTenantNumber } from '../jobs/provision-tenant.js';
+import { createNotificationPublisher } from '../notifications/publisher.js';
 import { logger } from '../observability/logger.js';
 import { captureException, initSentry } from '../observability/sentry.js';
 import { getAuthPool } from '../persistence/auth-pool.js';
@@ -39,6 +40,7 @@ import { onboardingRoutes } from './onboarding/routes.js';
 import { analystRoutes } from './operator/analyst.js';
 import { auditChainRoutes } from './operator/audit-chain.js';
 import { operatorPublicProfileRoutes } from './operator/public-profile.js';
+import { publicBookingRoutes } from './public/booking.js';
 import { publicProfileRoutes } from './public/profile.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
@@ -219,6 +221,17 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', settingsRoutes());
   app.route('/', operatorPublicProfileRoutes({ baseUrl }));
   app.route('/', publicProfileRoutes({ baseUrl }));
+  // Public booking surface — wires the same EmailSender into a
+  // NotificationPublisher so the operator gets the action_needs_review
+  // notification per slice #3.
+  const bookingNotificationPublisher = createNotificationPublisher({
+    emailSender,
+    senderAddress: env.REEVE_MAGIC_LINK_FROM,
+  });
+  app.route(
+    '/',
+    publicBookingRoutes({ baseUrl, notifications: bookingNotificationPublisher }),
+  );
   app.route('/', teamRoutes({ emailSender, baseUrl }));
   app.route('/', acceptInviteRoutes({ secureCookies, sessionMaxAgeMs: SESSION_MAX_AGE_MS }));
 
