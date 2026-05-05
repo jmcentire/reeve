@@ -51,6 +51,7 @@ export function operatorDashboardRoutes(): Hono {
     return c.html(
       <DashboardPage
         operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
         skills={skills.skills}
         apprenticeReachable={skills.apprenticeReachable}
         stories={stories.slice(0, 6)}
@@ -102,6 +103,7 @@ async function loadTenantSkills(tenantId: TenantId): Promise<TenantSkillsResult>
 
 interface DashboardProps {
   readonly operatorName: string;
+  readonly operatorRole: import('../../domain/types.js').OperatorRole;
   readonly skills: readonly TenantSkill[];
   readonly apprenticeReachable: boolean;
   readonly stories: readonly Story[];
@@ -169,6 +171,14 @@ const DashboardPage: FC<DashboardProps> = (props) => (
           >
             Team
           </a>
+          {props.operatorRole === 'owner' || props.operatorRole === 'bookkeeper' ? (
+            <a
+              href="/operator/analyst"
+              class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+            >
+              Analyst
+            </a>
+          ) : null}
         </div>
       </main>
     </body>

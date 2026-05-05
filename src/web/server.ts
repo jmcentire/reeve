@@ -36,6 +36,7 @@ import { betaInterestRoutes } from './marketing/beta-interest.js';
 import { demoChatRoutes } from './marketing/demo-chat.js';
 import { requestLogMiddleware } from './middleware/request-log.js';
 import { onboardingRoutes } from './onboarding/routes.js';
+import { analystRoutes } from './operator/analyst.js';
 import { auditChainRoutes } from './operator/audit-chain.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
@@ -326,6 +327,8 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
       ...(pricingBootstrapEnqueue ? { pricingBootstrapEnqueue } : {}),
     }),
   );
+
+  app.route('/', analystRoutes({ transport: agentTransport }));
 
   app.route(
     '/',

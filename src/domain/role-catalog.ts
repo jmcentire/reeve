@@ -117,7 +117,8 @@ export type RoleId =
   | 'logistics'
   | 'pricing'
   | 'collections'
-  | 'summarizer';
+  | 'summarizer'
+  | 'business-analyst';
 
 export interface RoleDefinition {
   readonly id: RoleId;
