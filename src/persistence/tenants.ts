@@ -35,12 +35,13 @@ interface TenantRow {
   readonly hours_text: string;
   readonly contact_email: string | null;
   readonly contact_phone: string | null;
+  readonly vertical_id: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
 
 const TENANT_COLS =
-  'id, name, status, timezone, voice_mode, receptionist_voice_profile, hours_text, contact_email, contact_phone, created_at, updated_at';
+  'id, name, status, timezone, voice_mode, receptionist_voice_profile, hours_text, contact_email, contact_phone, vertical_id, created_at, updated_at';
 
 function rowToTenant(row: TenantRow): Tenant {
   return {
@@ -53,6 +54,7 @@ function rowToTenant(row: TenantRow): Tenant {
     hoursText: row.hours_text,
     contactEmail: row.contact_email,
     contactPhone: row.contact_phone,
+    verticalId: row.vertical_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

@@ -51,6 +51,11 @@ export interface Tenant {
   readonly hoursText: string;
   readonly contactEmail: string | null;
   readonly contactPhone: string | null;
+  // Operator's chosen vertical archetype id (from
+  // src/domain/vertical-catalog.ts). NULL until onboarding step 2
+  // records it. Drives public-profile seeding + future surfaces
+  // (receptionist tuning, analyst KPI defaults).
+  readonly verticalId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }

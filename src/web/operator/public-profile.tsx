@@ -12,11 +12,13 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
+import { getVertical } from '../../domain/vertical-catalog.js';
 import { logger } from '../../observability/logger.js';
 import {
   RESERVED_SLUGS,
   SlugTakenError,
   type TenantPublicProfile,
+  dismissOnboardingBanner,
   getProfileByTenant,
   normalizeSlug,
   setProfilePublished,
@@ -104,6 +106,9 @@ export function operatorPublicProfileRoutes(
         description,
         services,
         faqs,
+        // Explicit save dismisses the "drafted from your vertical"
+        // banner — the operator engaged with the draft.
+        dismissOnboardingBanner: true,
       });
       await setTenantPublicContact(auth.tenantId, {
         hoursText,
@@ -153,6 +158,27 @@ export function operatorPublicProfileRoutes(
         slugSeed={slug}
         baseUrl={config.baseUrl}
         banner={{ kind: 'success', text: 'Saved.' }}
+      />,
+    );
+  });
+
+  app.post('/operator/settings/public-profile/dismiss-banner', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    if (auth.operator.role !== 'owner') {
+      return c.html(<NotPermitted />, 403);
+    }
+    await dismissOnboardingBanner(auth.tenantId);
+    const [freshProfile, freshTenant] = await Promise.all([
+      getProfileByTenant(auth.tenantId),
+      getTenantById(auth.tenantId),
+    ]);
+    return c.html(
+      <EditFormSection
+        profile={freshProfile}
+        tenant={freshTenant}
+        slugSeed={freshProfile?.slug ?? ''}
+        baseUrl={config.baseUrl}
       />,
     );
   });
@@ -361,8 +387,45 @@ const EditFormSection: FC<EditFormProps> = ({ profile, tenant, slugSeed, baseUrl
   const faqsValue =
     profile?.faqs.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join('\n\n') ?? '';
   const reservedExample = Array.from(RESERVED_SLUGS).slice(0, 5).join(', ');
+  // Show the "drafted from your vertical" hint only when the
+  // operator has both a profile (it was seeded) and a vertical
+  // assigned, AND has not yet dismissed the banner.
+  const verticalArchetype = tenant?.verticalId ? getVertical(tenant.verticalId) ?? null : null;
+  const showOnboardingBanner =
+    profile !== null &&
+    !profile.onboardingBannerDismissed &&
+    verticalArchetype !== null;
   return (
     <div class="space-y-6">
+      {showOnboardingBanner ? (
+        <div class="rounded border border-amber-200 bg-amber-50 p-4 text-sm">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="font-medium text-amber-900">
+                Drafted from the {verticalArchetype.label} template.
+              </p>
+              <p class="mt-1 text-amber-800">
+                We pre-filled this page based on the business type you described during onboarding.
+                Edit anything that doesn't fit. Saving any change dismisses this hint.
+              </p>
+            </div>
+            <form
+              hx-post="/operator/settings/public-profile/dismiss-banner"
+              hx-target="#public-profile-form"
+              hx-swap="innerHTML"
+              class="shrink-0"
+            >
+              <button
+                type="submit"
+                aria-label="Dismiss this hint"
+                class="rounded border border-amber-300 bg-white px-2 py-1 text-xs text-amber-900 hover:bg-amber-100"
+              >
+                Dismiss
+              </button>
+            </form>
+          </div>
+        </div>
+      ) : null}
       {banner ? (
         <div
           class={

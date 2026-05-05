@@ -67,6 +67,11 @@ export interface VerticalShape {
   readonly regulated: boolean;
 }
 
+export interface VerticalFaq {
+  readonly question: string;
+  readonly answer: string;
+}
+
 export interface VerticalArchetype {
   // Snake_case identifier matching the value the onboarder records on
   // tenant_onboarding_state.step_data.vertical.
@@ -97,6 +102,14 @@ export interface VerticalArchetype {
   // human-readable statement; a real policy lands via the operator-
   // facing agent's propose_tenant_policy flow if accepted.
   readonly commonOperatorPolicies: readonly string[];
+  // Optional seed fields for the public-profile draft (see
+  // src/persistence/tenant-public-profile-seeder.ts). When absent,
+  // the seeder derives sensible defaults from the existing fields
+  // (label, description, typicalServices) plus a generic FAQ stub.
+  // Override per archetype when the prose merits something better.
+  readonly defaultTagline?: string;
+  readonly defaultDescription?: string;
+  readonly defaultFaqs?: readonly VerticalFaq[];
 }
 
 const archetypes = new Map<string, VerticalArchetype>();

@@ -42,6 +42,11 @@ export interface TenantPublicProfile {
   readonly services: readonly PublicService[];
   readonly faqs: readonly PublicFaq[];
   readonly isPublished: boolean;
+  // TRUE once the operator has dismissed (or implicitly resolved
+  // by saving) the "drafted from your vertical" onboarding banner.
+  // Replaces the original byte-equality logic for "is this still
+  // the seeded default?" — the simulacrum flagged that as fragile.
+  readonly onboardingBannerDismissed: boolean;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -55,6 +60,7 @@ interface Row {
   readonly services: unknown;
   readonly faqs: unknown;
   readonly is_published: boolean;
+  readonly onboarding_banner_dismissed: boolean;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
@@ -69,6 +75,7 @@ function rowTo(row: Row): TenantPublicProfile {
     services: parseServices(row.services),
     faqs: parseFaqs(row.faqs),
     isPublished: row.is_published,
+    onboardingBannerDismissed: row.onboarding_banner_dismissed,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -200,7 +207,7 @@ export async function getPublishedProfileBySlug(
     }
   >(
     `SELECT p.id, p.tenant_id, p.slug, p.tagline, p.description,
-            p.services, p.faqs, p.is_published,
+            p.services, p.faqs, p.is_published, p.onboarding_banner_dismissed,
             p.created_at, p.updated_at,
             t.name AS tenant_name,
             t.hours_text AS tenant_hours_text,
@@ -231,7 +238,7 @@ export async function getProfileByTenant(
   return withTenant(tenantId, async (client) => {
     const result = await client.query<Row>(
       `SELECT id, tenant_id, slug, tagline, description,
-              services, faqs, is_published,
+              services, faqs, is_published, onboarding_banner_dismissed,
               created_at, updated_at
          FROM tenant_public_profiles
         WHERE tenant_id = $1
@@ -253,6 +260,11 @@ export interface UpsertProfileArgs {
   readonly description?: string;
   readonly services?: readonly PublicService[];
   readonly faqs?: readonly PublicFaq[];
+  // When true, also marks onboarding_banner_dismissed=true so the
+  // "drafted from your vertical" hint disappears. Operator's
+  // explicit save sets this; the seeder does NOT (it leaves the
+  // banner visible until the operator engages with the draft).
+  readonly dismissOnboardingBanner?: boolean;
 }
 
 export class SlugTakenError extends Error {
@@ -268,20 +280,29 @@ export async function upsertProfile(
 ): Promise<TenantPublicProfile> {
   return withTenant(tenantId, async (client) => {
     try {
+      // The banner-dismissed flag is preserved across upserts unless
+      // the caller explicitly asks to dismiss. The seeder calls this
+      // without `dismissOnboardingBanner`, so the seeded row stays at
+      // its default FALSE; the operator's first explicit save passes
+      // `dismissOnboardingBanner: true` and flips it.
+      const dismissBanner = args.dismissOnboardingBanner === true;
       const result = await client.query<Row>(
         `INSERT INTO tenant_public_profiles
            (tenant_id, slug, tagline, description,
-            services, faqs, updated_at)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, now())
+            services, faqs, onboarding_banner_dismissed, updated_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, now())
          ON CONFLICT (tenant_id) DO UPDATE SET
            slug = EXCLUDED.slug,
            tagline = EXCLUDED.tagline,
            description = EXCLUDED.description,
            services = EXCLUDED.services,
            faqs = EXCLUDED.faqs,
+           onboarding_banner_dismissed =
+               tenant_public_profiles.onboarding_banner_dismissed
+                 OR EXCLUDED.onboarding_banner_dismissed,
            updated_at = now()
          RETURNING id, tenant_id, slug, tagline, description,
-                   services, faqs, is_published,
+                   services, faqs, is_published, onboarding_banner_dismissed,
                    created_at, updated_at`,
         [
           tenantId,
@@ -290,6 +311,7 @@ export async function upsertProfile(
           args.description ?? '',
           JSON.stringify(args.services ?? []),
           JSON.stringify(args.faqs ?? []),
+          dismissBanner,
         ],
       );
       const row = result.rows[0];
@@ -314,6 +336,27 @@ export async function upsertProfile(
   });
 }
 
+// Explicit dismissal — flipped by the operator clicking the
+// banner's close affordance. Idempotent. Returns null when no
+// profile row exists yet.
+export async function dismissOnboardingBanner(
+  tenantId: TenantId,
+): Promise<TenantPublicProfile | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `UPDATE tenant_public_profiles
+          SET onboarding_banner_dismissed = TRUE, updated_at = now()
+        WHERE tenant_id = $1
+        RETURNING id, tenant_id, slug, tagline, description,
+                  services, faqs, is_published, onboarding_banner_dismissed,
+                  created_at, updated_at`,
+      [tenantId],
+    );
+    const row = result.rows[0];
+    return row ? rowTo(row) : null;
+  });
+}
+
 export async function setProfilePublished(
   tenantId: TenantId,
   isPublished: boolean,
@@ -324,7 +367,7 @@ export async function setProfilePublished(
           SET is_published = $1, updated_at = now()
         WHERE tenant_id = $2
         RETURNING id, tenant_id, slug, tagline, description,
-                  services, faqs, is_published,
+                  services, faqs, is_published, onboarding_banner_dismissed,
                   created_at, updated_at`,
       [isPublished, tenantId],
     );

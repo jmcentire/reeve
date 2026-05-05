@@ -344,11 +344,12 @@ async function finishLoginForOperator(args: {
     hours_text: string;
     contact_email: string | null;
     contact_phone: string | null;
+    vertical_id: string | null;
     created_at: Date;
     updated_at: Date;
   }>(
     `SELECT id, name, status, timezone, voice_mode, receptionist_voice_profile,
-            hours_text, contact_email, contact_phone,
+            hours_text, contact_email, contact_phone, vertical_id,
             created_at, updated_at
        FROM tenants WHERE id = $1`,
     [args.operator.tenantId],
@@ -368,6 +369,7 @@ async function finishLoginForOperator(args: {
     hoursText: t.hours_text,
     contactEmail: t.contact_email,
     contactPhone: t.contact_phone,
+    verticalId: t.vertical_id,
     createdAt: t.created_at,
     updatedAt: t.updated_at,
   };

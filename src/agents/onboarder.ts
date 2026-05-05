@@ -623,6 +623,31 @@ async function recordServices(
     stepData,
     nextStep: next,
   });
+
+  // Persist the vertical canonically + seed a draft public profile.
+  // Best-effort: a failure here MUST NOT roll back the step. We log
+  // and continue — the operator already has a working onboarding
+  // flow without the seeded profile. Future support tickets can
+  // file these manually if they ever fire.
+  try {
+    const { setTenantVertical } = await import('../persistence/tenant-vertical.js');
+    const { seedPublicProfileFromVertical } = await import(
+      '../persistence/tenant-public-profile-seeder.js'
+    );
+    const verticalResult = await setTenantVertical(tenantId, vertical);
+    await seedPublicProfileFromVertical(tenantId, verticalResult.writtenId);
+  } catch (err) {
+    const { logger } = await import('../observability/logger.js');
+    logger.warn(
+      {
+        tenantId,
+        vertical,
+        err: err instanceof Error ? err.message : String(err),
+      },
+      'recordServices: vertical-template seeding failed; step 2 still completed',
+    );
+  }
+
   return {
     summary,
     payload: {

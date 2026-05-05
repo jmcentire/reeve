@@ -18,6 +18,7 @@ function makeProfile(overrides: Partial<TenantPublicProfile> = {}): TenantPublic
     services: [],
     faqs: [],
     isPublished: true,
+    onboardingBannerDismissed: true,
     createdAt: new Date('2026-05-05T00:00:00Z'),
     updatedAt: new Date('2026-05-05T00:00:00Z'),
     ...overrides,
