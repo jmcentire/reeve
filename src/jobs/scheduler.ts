@@ -15,6 +15,10 @@ import { ResendEmailSender } from '../adapters/email/resend.js';
 import { AnthropicTransport } from '../adapters/llm/anthropic.js';
 import { GoogleOauthProvider } from '../adapters/oauth/google.js';
 import { loadEnv } from '../config/env.js';
+import {
+  type NotificationPublisher,
+  createNotificationPublisher,
+} from '../notifications/publisher.js';
 import { logger } from '../observability/logger.js';
 import { getSignet } from '../signet/stub.js';
 import { draftPendingMessages } from './draft-inbound.js';
@@ -89,6 +93,16 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
         },
       };
 
+  // The same EmailSender feeds operator notifications. Whenever the
+  // draft cycle queues an action for review, the publisher fans out
+  // an action_needs_review notification (in_app + email per the
+  // operator's preferences).
+  const notifications: NotificationPublisher = createNotificationPublisher({
+    emailSender: morningEmailSender,
+    senderAddress: env.REEVE_MAGIC_LINK_FROM,
+  });
+  const baseUrl = env.REEVE_BASE_URL;
+
   boss = new PgBoss(env.DATABASE_URL);
   boss.on('error', (err) => {
     logger.error({ err }, 'pg-boss error');
@@ -134,7 +148,11 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await boss.work(DRAFT_CYCLE_NAME, async () => {
     const start = Date.now();
     try {
-      const result = await draftPendingMessages({ transport: agentTransport });
+      const result = await draftPendingMessages({
+        transport: agentTransport,
+        notifications,
+        baseUrl,
+      });
       logger.info({ ...result, duration_ms: Date.now() - start }, 'draft cycle complete');
     } catch (err) {
       logger.error({ err }, 'draft cycle failed at the top level');

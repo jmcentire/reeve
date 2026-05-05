@@ -26,6 +26,7 @@ import { getSignet } from '../signet/stub.js';
 import { R2Storage } from '../storage/r2.js';
 import type { ObjectStorage } from '../storage/r2.js';
 import { adminInjectRoutes, isInjectedFailure } from './admin/inject.js';
+import { acceptInviteRoutes } from './auth/accept-invite.js';
 import { type AuthFlows, createAuthFlows } from './auth/flows.js';
 import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
@@ -39,9 +40,9 @@ import { auditChainRoutes } from './operator/audit-chain.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
 import { operatorDashboardRoutes } from './operator/dashboard.js';
+import { notificationsRoutes } from './operator/notifications.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
 import { rolesRoutes } from './operator/roles.js';
-import { acceptInviteRoutes } from './auth/accept-invite.js';
 import { settingsRoutes } from './operator/settings.js';
 import { teamRoutes } from './operator/team.js';
 import { ticketsRoutes } from './operator/tickets.js';
@@ -211,6 +212,7 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', operatorDashboardRoutes());
   app.route('/', ticketsRoutes());
   app.route('/', auditChainRoutes());
+  app.route('/', notificationsRoutes());
   app.route('/', settingsRoutes());
   app.route('/', teamRoutes({ emailSender, baseUrl }));
   app.route('/', acceptInviteRoutes({ secureCookies, sessionMaxAgeMs: SESSION_MAX_AGE_MS }));
@@ -227,9 +229,7 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   const demoTenantId = options.demoChatTenantId ?? env.REEVE_DEMO_CHAT_TENANT_ID;
   const demoTransport =
     options.demoChatTransport ??
-    (env.ANTHROPIC_API_KEY
-      ? new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY })
-      : undefined);
+    (env.ANTHROPIC_API_KEY ? new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY }) : undefined);
   app.route(
     '/',
     demoChatRoutes({

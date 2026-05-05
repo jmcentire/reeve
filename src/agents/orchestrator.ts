@@ -8,6 +8,11 @@
 // per-tenant if we ever need to.
 
 import type { CustomerId, TenantId } from '../domain/types.js';
+import { publishActionNeedsReview } from '../notifications/action-events.js';
+import {
+  NOOP_NOTIFICATION_PUBLISHER,
+  type NotificationPublisher,
+} from '../notifications/publisher.js';
 import type { ConversationId } from '../persistence/conversations.js';
 import { type MessageId, linkMessageToAction } from '../persistence/messages.js';
 import { type ReceptionistRunResult, runReceptionist } from './receptionist.js';
@@ -24,6 +29,12 @@ export interface OrchestrateInboundEmailArgs {
   readonly customerDisplayName: string | null;
   readonly inboundSubject: string;
   readonly inboundBody: string;
+  // Optional. When provided, fires action_needs_review to every
+  // active operator whose role can decide on the resulting action's
+  // category. Defaults to a noop so existing callers (and the bulk
+  // of the test suite) don't need to thread it through.
+  readonly notifications?: NotificationPublisher;
+  readonly baseUrl?: string;
 }
 
 export type OrchestrateInboundEmailResult = ReceptionistRunResult;
@@ -56,7 +67,26 @@ export async function orchestrateInboundEmail(
   });
 
   await linkMessageToAction(args.tenantId, args.messageId, result.action.id);
+  await fireActionNeedsReview(args, result);
   return result;
+}
+
+async function fireActionNeedsReview(
+  args: {
+    readonly notifications?: NotificationPublisher;
+    readonly baseUrl?: string;
+    readonly tenantId: TenantId;
+  },
+  result: ReceptionistRunResult,
+): Promise<void> {
+  const publisher = args.notifications ?? NOOP_NOTIFICATION_PUBLISHER;
+  const baseUrl = args.baseUrl ?? '';
+  await publishActionNeedsReview({
+    publisher,
+    tenantId: args.tenantId,
+    action: result.action,
+    baseUrl,
+  });
 }
 
 export interface OrchestrateInboundSmsArgs {
@@ -69,6 +99,8 @@ export interface OrchestrateInboundSmsArgs {
   readonly customerPhone: string | null;
   readonly customerDisplayName: string | null;
   readonly inboundBody: string;
+  readonly notifications?: NotificationPublisher;
+  readonly baseUrl?: string;
 }
 
 export type OrchestrateInboundSmsResult = ReceptionistRunResult;
@@ -85,6 +117,8 @@ export interface OrchestrateInboundVoiceArgs {
   // The transcript. The operator-visible artifact is in messages.body;
   // the actual recording bytes live in R2 and are linked via voice_calls.
   readonly transcript: string;
+  readonly notifications?: NotificationPublisher;
+  readonly baseUrl?: string;
 }
 
 export type OrchestrateInboundVoiceResult = ReceptionistRunResult;
@@ -120,6 +154,7 @@ export async function orchestrateInboundVoice(
   });
 
   await linkMessageToAction(args.tenantId, args.messageId, result.action.id);
+  await fireActionNeedsReview(args, result);
   return result;
 }
 
@@ -153,5 +188,6 @@ export async function orchestrateInboundSms(
   });
 
   await linkMessageToAction(args.tenantId, args.messageId, result.action.id);
+  await fireActionNeedsReview(args, result);
   return result;
 }

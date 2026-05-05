@@ -18,16 +18,13 @@ import type { FC } from 'hono/jsx';
 import {
   ApprenticeError,
   type ApprenticePhase,
-  getApprenticeClient,
   type SkillStatus,
+  getApprenticeClient,
 } from '../../apprentice/index.js';
-import {
-  type Story,
-  correlateRecentStories,
-} from '../../chronicler/correlate.js';
+import { type Story, correlateRecentStories } from '../../chronicler/correlate.js';
 import { renderStory } from '../../chronicler/render.js';
-import { mapApprenticePhaseToReevePhase } from '../../hypervisor/phase.js';
 import type { TenantId } from '../../domain/types.js';
+import { mapApprenticePhaseToReevePhase } from '../../hypervisor/phase.js';
 import { logger } from '../../observability/logger.js';
 import { requireAuth } from '../auth/middleware.js';
 
@@ -120,15 +117,18 @@ const DashboardPage: FC<DashboardProps> = (props) => (
     </head>
     <body class="bg-stone-50 text-stone-900 font-sans">
       <main class="mx-auto max-w-3xl p-8">
-        <h1 class="text-2xl font-semibold mb-2">Good morning, {props.operatorName}.</h1>
-        <p class="text-stone-600 mb-6">
-          Here's how Reeve has been agreeing with you lately.
-        </p>
+        <header class="mb-6 flex items-baseline justify-between">
+          <h1 class="text-2xl font-semibold">Good morning, {props.operatorName}.</h1>
+          <div
+            id="dashboard-bell"
+            hx-get="/operator/notifications/bell"
+            hx-trigger="load, every 30s"
+            hx-swap="innerHTML"
+          />
+        </header>
+        <p class="text-stone-600 mb-6">Here's how Reeve has been agreeing with you lately.</p>
 
-        <SkillsTable
-          skills={props.skills}
-          apprenticeReachable={props.apprenticeReachable}
-        />
+        <SkillsTable skills={props.skills} apprenticeReachable={props.apprenticeReachable} />
 
         <RecentActivity stories={props.stories} />
 
@@ -184,9 +184,8 @@ const SkillsTable: FC<{
       <div class="bg-amber-50 border border-amber-200 rounded p-4 text-sm text-amber-900">
         <p class="font-medium mb-1">Phase tracking offline.</p>
         <p>
-          Reeve can't reach the apprentice service right now, so the
-          per-skill correlation table is empty. The review queue still
-          works the same — every action queues for your review. Phase
+          Reeve can't reach the apprentice service right now, so the per-skill correlation table is
+          empty. The review queue still works the same — every action queues for your review. Phase
           tracking will resume automatically when the service is back.
         </p>
       </div>
@@ -198,9 +197,8 @@ const SkillsTable: FC<{
       <div class="bg-stone-100 rounded p-4 text-sm text-stone-700">
         <p class="font-medium mb-1">No correlation data yet.</p>
         <p>
-          Once the receptionist has drafted a few actions and you've
-          approved or edited them, this table will fill in. Each
-          action class earns its own phase progression independently.
+          Once the receptionist has drafted a few actions and you've approved or edited them, this
+          table will fill in. Each action class earns its own phase progression independently.
         </p>
       </div>
     );
@@ -237,7 +235,9 @@ const SkillRow: FC<{ readonly skill: TenantSkill }> = ({ skill }) => {
       <td class="px-4 py-2">
         <PhaseBadge reevePhase={reevePhase} />
       </td>
-      <td class="px-4 py-2 font-mono text-xs text-stone-600">{labelForPhase(skill.status.phase)}</td>
+      <td class="px-4 py-2 font-mono text-xs text-stone-600">
+        {labelForPhase(skill.status.phase)}
+      </td>
     </tr>
   );
 };
@@ -250,9 +250,7 @@ const PhaseBadge: FC<{ readonly reevePhase: 1 | 2 | 3 }> = ({ reevePhase }) => {
       : reevePhase === 2
         ? 'bg-amber-100 text-amber-900'
         : 'bg-emerald-100 text-emerald-900';
-  return (
-    <span class={`inline-block px-2 py-0.5 rounded text-xs font-medium ${cls}`}>{label}</span>
-  );
+  return <span class={`inline-block px-2 py-0.5 rounded text-xs font-medium ${cls}`}>{label}</span>;
 };
 
 function labelForPhase(p: ApprenticePhase): string {
@@ -276,8 +274,8 @@ const RecentActivity: FC<{ readonly stories: readonly Story[] }> = ({ stories })
       <section class="mt-8">
         <h2 class="text-lg font-medium mb-3">Recent activity</h2>
         <div class="rounded border border-stone-200 bg-white p-4 text-sm text-stone-600">
-          No multi-event conversations in the last 200 events. Activity shows up here once
-          customers start interacting and the agent begins drafting.
+          No multi-event conversations in the last 200 events. Activity shows up here once customers
+          start interacting and the agent begins drafting.
         </div>
       </section>
     );

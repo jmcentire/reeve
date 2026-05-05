@@ -18,12 +18,19 @@ import {
   orchestrateInboundVoice,
 } from '../agents/orchestrator.js';
 import type { AgentTransport } from '../agents/runtime.js';
+import type { NotificationPublisher } from '../notifications/publisher.js';
 import { logger } from '../observability/logger.js';
 import { type MessageId, listInboundMessagesNeedingDraft } from '../persistence/messages.js';
 
 export interface DraftPendingMessagesArgs {
   readonly transport: AgentTransport;
   readonly limit?: number;
+  // Optional publisher for action_needs_review notifications. When
+  // omitted (e.g. some test fixtures), the orchestrator falls back
+  // to the noop publisher so existing callers keep working without
+  // having to thread a value through.
+  readonly notifications?: NotificationPublisher;
+  readonly baseUrl?: string;
 }
 
 export interface DraftPendingMessagesResult {
@@ -50,6 +57,8 @@ export async function draftPendingMessages(
       continue;
     }
     try {
+      const notif = args.notifications;
+      const baseUrl = args.baseUrl;
       if (msg.channel === 'sms') {
         await orchestrateInboundSms({
           transport: args.transport,
@@ -61,6 +70,8 @@ export async function draftPendingMessages(
           customerPhone: msg.customerPhone,
           customerDisplayName: msg.customerDisplayName,
           inboundBody: msg.body,
+          ...(notif ? { notifications: notif } : {}),
+          ...(baseUrl ? { baseUrl } : {}),
         });
       } else if (msg.channel === 'voice') {
         await orchestrateInboundVoice({
@@ -73,6 +84,8 @@ export async function draftPendingMessages(
           customerPhone: msg.customerPhone,
           customerDisplayName: msg.customerDisplayName,
           transcript: msg.body,
+          ...(notif ? { notifications: notif } : {}),
+          ...(baseUrl ? { baseUrl } : {}),
         });
       } else {
         await orchestrateInboundEmail({
@@ -86,6 +99,8 @@ export async function draftPendingMessages(
           customerDisplayName: msg.customerDisplayName,
           inboundSubject: msg.subject ?? '',
           inboundBody: msg.body,
+          ...(notif ? { notifications: notif } : {}),
+          ...(baseUrl ? { baseUrl } : {}),
         });
       }
       drafted += 1;
