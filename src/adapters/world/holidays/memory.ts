@@ -2,7 +2,7 @@
 // per (country, year) so holiday-dependent assertions are
 // deterministic and don't hit the live Nager.Date API.
 
-import type { HolidaysAdapter, PublicHoliday } from './interface.ts';
+import type { HolidaysAdapter, PublicHoliday } from './interface.js';
 
 export class MemoryHolidaysAdapter implements HolidaysAdapter {
   readonly #data = new Map<string, readonly PublicHoliday[]>();

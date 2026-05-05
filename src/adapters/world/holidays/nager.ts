@@ -9,7 +9,7 @@ import type {
   HolidaysAdapter,
   HolidayType,
   PublicHoliday,
-} from './interface.ts';
+} from './interface.js';
 
 const NAGER_BASE_URL = 'https://date.nager.at/api/v3';
 

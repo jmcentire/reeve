@@ -12,7 +12,7 @@
 // hello@reeve.tools)".
 
 import { logger } from '../../../observability/logger.js';
-import type { WeatherAdapter, WeatherForecast } from './interface.ts';
+import type { WeatherAdapter, WeatherForecast } from './interface.js';
 
 const NOAA_BASE = 'https://api.weather.gov';
 const USER_AGENT = 'ReeveBot/1.0 (https://reeve.tools; hello@reeve.tools)';

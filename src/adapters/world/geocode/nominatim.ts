@@ -12,7 +12,7 @@
 // the path; the receptionist + scheduler don't change.
 
 import { logger } from '../../../observability/logger.js';
-import type { GeocodeAdapter, GeocodeResult } from './interface.ts';
+import type { GeocodeAdapter, GeocodeResult } from './interface.js';
 
 const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org';
 const USER_AGENT = 'ReeveBot/1.0 (https://reeve.tools; hello@reeve.tools)';

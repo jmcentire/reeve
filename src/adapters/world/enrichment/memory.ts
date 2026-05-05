@@ -7,7 +7,7 @@ import type {
   CompanyEnrichment,
   EnrichmentAdapter,
   PersonEnrichment,
-} from './interface.ts';
+} from './interface.js';
 
 export class MemoryEnrichmentAdapter implements EnrichmentAdapter {
   readonly #byEmail = new Map<string, PersonEnrichment>();

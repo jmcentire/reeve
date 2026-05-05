@@ -10,7 +10,7 @@
 // edge-case regions can override via tenant settings — out of
 // scope for this v0.6 slice.
 
-import type { TimeZoneAdapter, TimeZoneInfo } from './interface.ts';
+import type { TimeZoneAdapter, TimeZoneInfo } from './interface.js';
 
 export class NodeTimeZoneAdapter implements TimeZoneAdapter {
   async fromIanaName(name: string): Promise<TimeZoneInfo> {

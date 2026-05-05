@@ -1,7 +1,7 @@
 // Memory timezone adapter. Tests inject a fixed (ianaName, nowLocal)
 // pair so timezone-dependent assertions are deterministic.
 
-import type { TimeZoneAdapter, TimeZoneInfo } from './interface.ts';
+import type { TimeZoneAdapter, TimeZoneInfo } from './interface.js';
 
 interface MemoryConfig {
   readonly defaultIana?: string;

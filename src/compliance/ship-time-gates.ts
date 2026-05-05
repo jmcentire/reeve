@@ -31,11 +31,11 @@
 import {
   HIPAA_COMPONENT_ID,
   detectPhiKeywords,
-} from './hipaa.ts';
-import { TCPA_COMPONENT_ID } from './tcpa.ts';
-import { isComponentActive } from '../persistence/tenant-compliance.ts';
-import { getPhoneConsent } from '../persistence/customer-phones.ts';
-import type { TenantId } from '../domain/types.ts';
+} from './hipaa.js';
+import { TCPA_COMPONENT_ID } from './tcpa.js';
+import { isComponentActive } from '../persistence/tenant-compliance.js';
+import { getPhoneConsent } from '../persistence/customer-phones.js';
+import type { TenantId } from '../domain/types.js';
 
 export interface ShipTimeGateInput {
   readonly tenantId: TenantId;

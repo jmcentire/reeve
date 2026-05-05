@@ -1,7 +1,7 @@
 // Memory weather adapter. Tests inject fixed forecasts per (lat,
 // lng, date) so weather-dependent assertions are deterministic.
 
-import type { WeatherAdapter, WeatherForecast } from './interface.ts';
+import type { WeatherAdapter, WeatherForecast } from './interface.js';
 
 export class MemoryWeatherAdapter implements WeatherAdapter {
   readonly #data = new Map<string, WeatherForecast>();

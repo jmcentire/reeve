@@ -18,7 +18,7 @@
 // `GET /v1/status`) is what this module wraps. All types here are
 // the wire shapes; the client in `client.ts` produces and consumes them.
 
-import type { TenantId } from '../domain/types.ts';
+import type { TenantId } from '../domain/types.js';
 
 // ---- Skill name / task name ----
 

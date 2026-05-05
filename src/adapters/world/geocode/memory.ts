@@ -1,7 +1,7 @@
 // Memory geocode adapter. Tests inject (address → result) mappings
 // so address-dependent assertions are deterministic.
 
-import type { GeocodeAdapter, GeocodeResult } from './interface.ts';
+import type { GeocodeAdapter, GeocodeResult } from './interface.js';
 
 export class MemoryGeocodeAdapter implements GeocodeAdapter {
   readonly #data = new Map<string, GeocodeResult>();
