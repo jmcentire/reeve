@@ -99,10 +99,18 @@ describe('draftPendingMessages cycle', () => {
         }),
       ),
     );
-    await draftPendingMessages({ transport });
+    const cycleResult = await draftPendingMessages({ transport });
 
     // Our tenant has exactly one pending action with the expected payload.
     const pending = await listPendingActions(tenant.id, { customerId: customer.customerId });
+    if (pending.length !== 1) {
+      // Diagnostic for kindex eaca0ccb5397 — surface the cycle's
+      // own report so we know whether the receptionist threw, was
+      // skipped, or wrote to the wrong tenant.
+      throw new Error(
+        `expected 1 pending action; got ${pending.length}. cycle result: ${JSON.stringify(cycleResult)}`,
+      );
+    }
     expect(pending).toHaveLength(1);
     expect(pending[0]?.actionType).toBe('send_email_reply');
     expect(pending[0]?.payload).toMatchObject({

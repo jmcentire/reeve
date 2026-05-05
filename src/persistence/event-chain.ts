@@ -82,7 +82,10 @@ export async function lockTenantChain(client: PgClient, tenantId: TenantId): Pro
 
 // Read the most recent chain head for the tenant. Returns null when
 // the tenant has no chained events yet (chain root, or pre-migration
-// rows only).
+// rows only). Orders by chain_seq (BIGSERIAL) for total monotonic
+// ordering — earlier we used (occurred_at DESC, id DESC), but
+// JavaScript's millisecond-precision timestamps caused non-
+// deterministic head selection under ties, leading to forked chains.
 export async function getChainHead(
   client: PgClient,
   _tenantId: TenantId,
@@ -94,7 +97,7 @@ export async function getChainHead(
     `SELECT this_hash
        FROM events
       WHERE this_hash <> ''
-      ORDER BY occurred_at DESC, id DESC
+      ORDER BY chain_seq DESC
       LIMIT 1`,
   );
   const row = result.rows[0];

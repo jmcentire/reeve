@@ -3,7 +3,9 @@
 // CI or local test runs.
 
 process.env.NODE_ENV = process.env.NODE_ENV ?? 'test';
-process.env.LOG_LEVEL = process.env.LOG_LEVEL ?? 'fatal';
+// 'warn' for tests so receptionist/orchestrator failure diagnostics
+// surface in vitest output without flooding success runs.
+process.env.LOG_LEVEL = process.env.LOG_LEVEL ?? 'warn';
 process.env.PORT = process.env.PORT ?? '8081';
 
 process.env.DATABASE_URL =

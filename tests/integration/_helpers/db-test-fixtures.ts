@@ -109,9 +109,51 @@ export async function cleanupTestTenants(): Promise<void> {
   }
 }
 
+// Module-level guard: truncate-all only runs once per Node process,
+// even when registerTestHooks is invoked from many test files.
+let globalTruncateRan = false;
+
+// Wipe every tenant-scoped table + the tenants table at the start of
+// the test process. Without this, tenants and rows from prior aborted
+// test runs (Ctrl+C during a test, killed processes, OOM) accumulate
+// in the test database. Cross-tenant cycle handlers like
+// draftPendingMessages and shipOutboundActions read with LIMIT 50;
+// 50 leftover rows from old runs can crowd out the new tenant's
+// inserts, producing flakes that look like "expected length 1 got 0"
+// (the cycle drafted, but for OTHER tenants' messages — kindex watch
+// eaca0ccb5397). Same root cause for the chain-verifier flake: leaked
+// events break chain integrity for verifiers that don't filter by
+// tenant beyond RLS.
+async function truncateAllOncePerProcess(): Promise<void> {
+  if (globalTruncateRan) return;
+  globalTruncateRan = true;
+  const childTables = await discoverTenantChildTables();
+  const pool = getCleanupPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SET LOCAL session_replication_role = 'replica'");
+    for (const table of childTables) {
+      await client.query(
+        `TRUNCATE TABLE ${client.escapeIdentifier(table)} RESTART IDENTITY CASCADE`,
+      );
+    }
+    await client.query('TRUNCATE TABLE tenants RESTART IDENTITY CASCADE');
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 // Each test file using these helpers should call this at top level.
 export function registerTestHooks(): void {
   beforeAll(async () => {
+    // First file in the run wipes the database clean. Subsequent
+    // files no-op because the truncate flag is set process-wide.
+    await truncateAllOncePerProcess();
     // Trigger pool initialization eagerly so connection failures show up
     // in the setup, not in the first test.
     const pool = getPool();

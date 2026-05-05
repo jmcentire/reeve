@@ -259,10 +259,12 @@ describe('onboarding HTTP', () => {
     const finalHtml = await res.text();
     expect(finalHtml).toMatch(/Phase 1 is on/);
 
-    // 6. After graduation, '/' should redirect to /operator/review-queue.
+    // 6. After graduation, '/' should redirect to /operator/dashboard
+    // (the morning-summary surface added in v0.5; the review queue is
+    // reachable from there).
     const home2 = await app.request('/', { headers: { Cookie: auth.cookie } });
     expect(home2.status).toBe(302);
-    expect(home2.headers.get('Location')).toBe('/operator/review-queue');
+    expect(home2.headers.get('Location')).toBe('/operator/dashboard');
 
     // 7. /onboarding should redirect to /operator/chat (already complete).
     const onboard2 = await app.request('/onboarding', { headers: { Cookie: auth.cookie } });

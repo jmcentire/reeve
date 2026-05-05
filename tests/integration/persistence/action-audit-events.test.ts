@@ -48,7 +48,7 @@ async function eventsForAction(
       `SELECT event_type, actor, payload, occurred_at
          FROM events
         WHERE payload->>'action_id' = $1
-        ORDER BY occurred_at ASC`,
+        ORDER BY chain_seq ASC`,
       [actionId],
     );
     return result.rows;

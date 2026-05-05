@@ -10,7 +10,25 @@ export default defineConfig({
     // this entire class of flakiness; the wall-clock cost is small.
     // (We tried per-project fileParallelism: false; vitest 3 ignores it
     // inside the projects array, so we set it at the top level.)
+    //
+    // singleFork is the second half of the same defense. Without it,
+    // vitest spawns multiple worker processes (default pool='threads'
+    // or 'forks'), and even with fileParallelism=false the workers
+    // cycle one file per worker. Each worker has its own pg pool —
+    // but they share the underlying database. Connection-singleton
+    // caches and per-worker advisory-lock waits across the same
+    // physical Postgres produce a ~50% flake rate on tests touching
+    // the events+actions persistence path (kindex watch
+    // eaca0ccb5397). singleFork=true keeps everything in a single
+    // Node process: one pg pool, deterministic state, no cross-worker
+    // confusion.
     fileParallelism: false,
+    pool: 'forks',
+    poolOptions: {
+      forks: {
+        singleFork: true,
+      },
+    },
     projects: [
       {
         test: {

@@ -89,9 +89,17 @@ describe('draftPendingMessages (sms channel)', () => {
     );
 
     // Cycle is cross-tenant; assert by tenant rather than global counts.
-    await draftPendingMessages({ transport });
+    const result = await draftPendingMessages({ transport });
 
     const actions = await listPendingActions(tenant.id);
+    if (actions.length !== 1) {
+      // Diagnostic for the kindex eaca0ccb5397 flake — when this
+      // assertion fails, the cycle's own report tells us whether the
+      // receptionist threw, was skipped, or wrote to the wrong tenant.
+      throw new Error(
+        `expected 1 action; got ${actions.length}. cycle result: ${JSON.stringify(result)}`,
+      );
+    }
     expect(actions).toHaveLength(1);
     expect(actions[0]?.actionType).toBe('send_sms_reply');
     expect(actions[0]?.payload).toEqual({

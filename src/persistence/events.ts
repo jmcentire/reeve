@@ -207,7 +207,7 @@ export async function listEvents(
               occurred_at, prev_hash, this_hash
          FROM events
          ${where}
-        ORDER BY occurred_at DESC
+        ORDER BY chain_seq DESC
         LIMIT $${params.length}`,
       params,
     );
