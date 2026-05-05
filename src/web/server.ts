@@ -38,6 +38,8 @@ import { requestLogMiddleware } from './middleware/request-log.js';
 import { onboardingRoutes } from './onboarding/routes.js';
 import { analystRoutes } from './operator/analyst.js';
 import { auditChainRoutes } from './operator/audit-chain.js';
+import { operatorPublicProfileRoutes } from './operator/public-profile.js';
+import { publicProfileRoutes } from './public/profile.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
 import { operatorDashboardRoutes } from './operator/dashboard.js';
@@ -215,6 +217,8 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', auditChainRoutes());
   app.route('/', notificationsRoutes());
   app.route('/', settingsRoutes());
+  app.route('/', operatorPublicProfileRoutes({ baseUrl }));
+  app.route('/', publicProfileRoutes({ baseUrl }));
   app.route('/', teamRoutes({ emailSender, baseUrl }));
   app.route('/', acceptInviteRoutes({ secureCookies, sessionMaxAgeMs: SESSION_MAX_AGE_MS }));
 

@@ -1,0 +1,327 @@
+// Persistence for tenant_public_profiles. The slug is the primary
+// public identifier — it leaves reeve.tools in URLs and gets
+// indexed by search engines + LLMs, so we treat it as immutable
+// once published (the app layer enforces this; the schema allows
+// edits to support pre-publish iteration).
+//
+// Public reads (the /p/:slug visitor path) use the privileged
+// auth pool: the visitor has no tenant context, and the slug is
+// the tenant identifier we look up by. We filter is_published=true
+// in the SQL so an unpublished slug 404s — it never returns the
+// row. Owner reads + writes use withTenant.
+//
+// Slug normalization: lowercased, kebab-case, [a-z0-9-]+. Reserved
+// words (admin, api, signup, etc.) rejected at the validate step
+// so a tenant cannot inadvertently shadow a reeve route.
+
+import type { TenantId } from '../domain/types.js';
+import { getAuthPool } from './auth-pool.js';
+import { withTenant } from './tenant-context.js';
+
+export interface PublicService {
+  readonly name: string;
+  readonly description: string;
+}
+
+export interface PublicFaq {
+  readonly question: string;
+  readonly answer: string;
+}
+
+export interface TenantPublicProfile {
+  readonly id: string;
+  readonly tenantId: TenantId;
+  readonly slug: string;
+  readonly tagline: string;
+  readonly description: string;
+  readonly hoursText: string;
+  readonly services: readonly PublicService[];
+  readonly faqs: readonly PublicFaq[];
+  readonly contactEmail: string | null;
+  readonly contactPhone: string | null;
+  readonly isPublished: boolean;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+interface Row {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly slug: string;
+  readonly tagline: string;
+  readonly description: string;
+  readonly hours_text: string;
+  readonly services: unknown;
+  readonly faqs: unknown;
+  readonly contact_email: string | null;
+  readonly contact_phone: string | null;
+  readonly is_published: boolean;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+}
+
+function rowTo(row: Row): TenantPublicProfile {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id as TenantId,
+    slug: row.slug,
+    tagline: row.tagline,
+    description: row.description,
+    hoursText: row.hours_text,
+    services: parseServices(row.services),
+    faqs: parseFaqs(row.faqs),
+    contactEmail: row.contact_email,
+    contactPhone: row.contact_phone,
+    isPublished: row.is_published,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function parseServices(v: unknown): readonly PublicService[] {
+  if (!Array.isArray(v)) return [];
+  const out: PublicService[] = [];
+  for (const x of v) {
+    if (x && typeof x === 'object') {
+      const o = x as Record<string, unknown>;
+      const name = typeof o.name === 'string' ? o.name : null;
+      const description = typeof o.description === 'string' ? o.description : '';
+      if (name && name.trim().length > 0) out.push({ name, description });
+    }
+  }
+  return out;
+}
+
+function parseFaqs(v: unknown): readonly PublicFaq[] {
+  if (!Array.isArray(v)) return [];
+  const out: PublicFaq[] = [];
+  for (const x of v) {
+    if (x && typeof x === 'object') {
+      const o = x as Record<string, unknown>;
+      const question = typeof o.question === 'string' ? o.question : null;
+      const answer = typeof o.answer === 'string' ? o.answer : '';
+      if (question && question.trim().length > 0) out.push({ question, answer });
+    }
+  }
+  return out;
+}
+
+// =====================================================================
+// Slug validation + normalization
+// =====================================================================
+
+// Reserved words: any path segment reeve already uses, plus
+// generic admin-y terms that an attacker / accidental
+// edge-case shouldn't be able to claim. The tenant's public
+// page lives at /p/:slug — the slug never collides with a
+// top-level route directly, but a future change could move
+// the public surface to {slug}.reeve.tools, at which point
+// these become real conflicts. Easier to reserve them now.
+export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
+  'admin',
+  'api',
+  'app',
+  'auth',
+  'beta',
+  'beta-interest',
+  'compliance',
+  'demo',
+  'demo-chat',
+  'health',
+  'login',
+  'logout',
+  'onboarding',
+  'operator',
+  'p',
+  'public',
+  'reeve',
+  'reeve-tools',
+  'roles',
+  'settings',
+  'signup',
+  'staging',
+  'static',
+  'webhook',
+  'webhooks',
+  'www',
+]);
+
+const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const MIN_SLUG_LEN = 3;
+const MAX_SLUG_LEN = 50;
+
+export function normalizeSlug(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+export type SlugError =
+  | { readonly kind: 'too_short'; readonly min: number }
+  | { readonly kind: 'too_long'; readonly max: number }
+  | { readonly kind: 'invalid_chars' }
+  | { readonly kind: 'reserved' };
+
+export function validateSlug(slug: string): SlugError | null {
+  if (slug.length < MIN_SLUG_LEN) return { kind: 'too_short', min: MIN_SLUG_LEN };
+  if (slug.length > MAX_SLUG_LEN) return { kind: 'too_long', max: MAX_SLUG_LEN };
+  if (!SLUG_PATTERN.test(slug)) return { kind: 'invalid_chars' };
+  if (RESERVED_SLUGS.has(slug)) return { kind: 'reserved' };
+  return null;
+}
+
+// =====================================================================
+// Reads
+// =====================================================================
+
+// Public read: by slug, only if published. Uses the auth pool
+// because the visitor has no tenant context. The is_published
+// filter is in the SQL so an unpublished row never leaves the
+// DB on the public path.
+export async function getPublishedProfileBySlug(
+  slug: string,
+): Promise<{ profile: TenantPublicProfile; tenantName: string } | null> {
+  const pool = getAuthPool();
+  const result = await pool.query<Row & { tenant_name: string }>(
+    `SELECT p.id, p.tenant_id, p.slug, p.tagline, p.description, p.hours_text,
+            p.services, p.faqs, p.contact_email, p.contact_phone, p.is_published,
+            p.created_at, p.updated_at, t.name AS tenant_name
+       FROM tenant_public_profiles p
+       JOIN tenants t ON t.id = p.tenant_id
+      WHERE p.slug = $1 AND p.is_published = true
+      LIMIT 1`,
+    [slug],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return { profile: rowTo(row), tenantName: row.tenant_name };
+}
+
+// Owner read: by tenant. Returns null when no profile row exists
+// yet (operator hasn't visited the editor).
+export async function getProfileByTenant(
+  tenantId: TenantId,
+): Promise<TenantPublicProfile | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `SELECT id, tenant_id, slug, tagline, description, hours_text,
+              services, faqs, contact_email, contact_phone, is_published,
+              created_at, updated_at
+         FROM tenant_public_profiles
+        WHERE tenant_id = $1
+        LIMIT 1`,
+      [tenantId],
+    );
+    const row = result.rows[0];
+    return row ? rowTo(row) : null;
+  });
+}
+
+// =====================================================================
+// Writes
+// =====================================================================
+
+export interface UpsertProfileArgs {
+  readonly slug: string;
+  readonly tagline?: string;
+  readonly description?: string;
+  readonly hoursText?: string;
+  readonly services?: readonly PublicService[];
+  readonly faqs?: readonly PublicFaq[];
+  readonly contactEmail?: string | null;
+  readonly contactPhone?: string | null;
+}
+
+export class SlugTakenError extends Error {
+  constructor(slug: string) {
+    super(`slug '${slug}' is already taken`);
+    this.name = 'SlugTakenError';
+  }
+}
+
+export async function upsertProfile(
+  tenantId: TenantId,
+  args: UpsertProfileArgs,
+): Promise<TenantPublicProfile> {
+  return withTenant(tenantId, async (client) => {
+    try {
+      const result = await client.query<Row>(
+        `INSERT INTO tenant_public_profiles
+           (tenant_id, slug, tagline, description, hours_text,
+            services, faqs, contact_email, contact_phone, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, now())
+         ON CONFLICT (tenant_id) DO UPDATE SET
+           slug = EXCLUDED.slug,
+           tagline = EXCLUDED.tagline,
+           description = EXCLUDED.description,
+           hours_text = EXCLUDED.hours_text,
+           services = EXCLUDED.services,
+           faqs = EXCLUDED.faqs,
+           contact_email = EXCLUDED.contact_email,
+           contact_phone = EXCLUDED.contact_phone,
+           updated_at = now()
+         RETURNING id, tenant_id, slug, tagline, description, hours_text,
+                   services, faqs, contact_email, contact_phone, is_published,
+                   created_at, updated_at`,
+        [
+          tenantId,
+          args.slug,
+          args.tagline ?? '',
+          args.description ?? '',
+          args.hoursText ?? '',
+          JSON.stringify(args.services ?? []),
+          JSON.stringify(args.faqs ?? []),
+          args.contactEmail ?? null,
+          args.contactPhone ?? null,
+        ],
+      );
+      const row = result.rows[0];
+      if (!row) throw new Error('upsert tenant_public_profile returned no row');
+      return rowTo(row);
+    } catch (err) {
+      // 23505 = unique_violation. Two ways this fires here: a slug
+      // collision against another tenant (the slug-unique index) or
+      // a re-entrant tenant-id collision (impossible given the
+      // ON CONFLICT). The second is structurally guarded against;
+      // the first is the user-facing error we want to translate.
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        (err as { code?: string }).code === '23505'
+      ) {
+        throw new SlugTakenError(args.slug);
+      }
+      throw err;
+    }
+  });
+}
+
+export async function setProfilePublished(
+  tenantId: TenantId,
+  isPublished: boolean,
+): Promise<TenantPublicProfile> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `UPDATE tenant_public_profiles
+          SET is_published = $1, updated_at = now()
+        WHERE tenant_id = $2
+        RETURNING id, tenant_id, slug, tagline, description, hours_text,
+                  services, faqs, contact_email, contact_phone, is_published,
+                  created_at, updated_at`,
+      [isPublished, tenantId],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error(`no public profile exists for tenant ${tenantId}`);
+    return rowTo(row);
+  });
+}
+
+// Default slug suggestion derived from a tenant's display name.
+// Operator can edit; this is just the seed.
+export function suggestSlug(tenantName: string): string {
+  return normalizeSlug(tenantName).slice(0, MAX_SLUG_LEN);
+}

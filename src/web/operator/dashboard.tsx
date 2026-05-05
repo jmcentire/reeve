@@ -179,6 +179,14 @@ const DashboardPage: FC<DashboardProps> = (props) => (
               Analyst
             </a>
           ) : null}
+          {props.operatorRole === 'owner' ? (
+            <a
+              href="/operator/settings/public-profile"
+              class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+            >
+              Public profile
+            </a>
+          ) : null}
         </div>
       </main>
     </body>
