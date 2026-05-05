@@ -208,6 +208,21 @@ async function loadReceptionistPrompt(tenantId: TenantId): Promise<string> {
   return `${staticPart}\n\n${voice}\n`;
 }
 
+// Exposed so the apprentice-routed receptionist (#97) can reuse the
+// same prompt construction the Claude tool-use path uses. Returns the
+// fully-resolved system prompt with `{{operator_name}}` substituted —
+// drop-in for whatever apprentice's prompt_template needs as
+// `system_prompt`. The parity matters: without it, the apprentice
+// path drafts at lower quality than the Claude baseline because its
+// prompt templates are deliberately bare to keep the YAML readable.
+export async function buildReceptionistSystemPrompt(args: {
+  readonly tenantId: TenantId;
+  readonly operatorBusinessName: string;
+}): Promise<string> {
+  const raw = await loadReceptionistPrompt(args.tenantId);
+  return raw.replace('{{operator_name}}', args.operatorBusinessName);
+}
+
 export interface ReceptionistInput {
   readonly tenantId: TenantId;
   readonly operatorBusinessName: string;

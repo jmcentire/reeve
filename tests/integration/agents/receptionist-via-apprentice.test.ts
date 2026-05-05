@@ -138,6 +138,22 @@ describe('runReceptionistViaApprentice — happy path', () => {
     expect(apprentice.calls[0]?.task_name.endsWith(':route_inbound_message')).toBe(true);
     expect(apprentice.calls[1]?.task_name.endsWith(':send_email_reply')).toBe(true);
 
+    // Both calls must carry the rich receptionist system prompt — this
+    // is what closes the prompt-parity gap with the Claude tool-use
+    // path. Without it, apprentice's bare YAML templates produce
+    // lower-quality drafts. The same prompt string is passed to both
+    // calls (constructed once per inbound).
+    const routeInput = apprentice.calls[0]?.input as Record<string, unknown>;
+    const draftInput = apprentice.calls[1]?.input as Record<string, unknown>;
+    expect(typeof routeInput.system_prompt).toBe('string');
+    expect((routeInput.system_prompt as string).length).toBeGreaterThan(500);
+    expect(routeInput.system_prompt).toContain('Customer-service defaults');
+    expect(routeInput.system_prompt).toContain('Voice profile');
+    // Operator name substituted in.
+    expect(routeInput.system_prompt).toContain(input.operatorBusinessName);
+    // Same string reused across both calls.
+    expect(draftInput.system_prompt).toBe(routeInput.system_prompt);
+
     // Action shows up in the operator's pending queue, just like a
     // Claude-tool-use draft would.
     const pending = await listPendingActions(tenantId, { customerId: input.customerId });

@@ -69,9 +69,10 @@ skills:
       drafting itself is a separate apprentice skill (per the chosen
       tool_name); this skill is only the routing decision. See
       docs/apprentice-tool-routing.md for the full decomposition
-      pattern. Forward-looking: reeve doesn't call this skill yet;
-      it is registered here so apprentice has the schema in place
-      when the receptionist refactor lands.
+      pattern. Reeve passes the rich receptionist system prompt
+      (base + sane defaults + tenant voice profile) as `system_prompt`
+      so the routing decision sees the same operator-judgment context
+      the Claude tool-use path sees.
     methods:
       - name: run
         kind: http
@@ -84,6 +85,10 @@ skills:
       - name: customer_id
         type: string
         required: false
+      - name: system_prompt
+        type: string
+        required: true
+        modality: text
       - name: inbound_from
         type: string
         required: true
@@ -133,7 +138,10 @@ skills:
     description: >-
       Receptionist drafts an email reply to a customer's inbound
       message. Operator approves, edits, or rejects from the review
-      queue.
+      queue. Reeve passes the rich receptionist system prompt
+      (base + sane defaults + tenant voice profile) as `system_prompt`
+      so the drafting matches the Claude tool-use path's depth and
+      respects the per-tenant voice selection.
     methods:
       - name: run
         kind: http
@@ -148,6 +156,10 @@ skills:
       - name: customer_id
         type: string
         required: false
+        modality: text
+      - name: system_prompt
+        type: string
+        required: true
         modality: text
       - name: inbound_from
         type: string
@@ -232,7 +244,9 @@ skills:
       Receptionist drafts an SMS reply. Same shape as send_email_reply
       but with no subject line. Voice (transcribed voicemail) reuses
       this skill — operator's reply to a voicemail is typically a
-      text or callback, not a recorded audio.
+      text or callback, not a recorded audio. Reeve passes the rich
+      receptionist system prompt as `system_prompt` for prompt parity
+      with the Claude tool-use path.
     methods:
       - name: run
         kind: http
@@ -246,6 +260,9 @@ skills:
       - name: customer_id
         type: string
         required: false
+      - name: system_prompt
+        type: string
+        required: true
       - name: inbound_from
         type: string
         required: true

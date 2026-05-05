@@ -49,7 +49,11 @@ import {
   ApprenticeError,
   skillNameFor,
 } from '../apprentice/index.js';
-import type { ReceptionistInput, ReceptionistRunResult } from './receptionist.js';
+import {
+  buildReceptionistSystemPrompt,
+  type ReceptionistInput,
+  type ReceptionistRunResult,
+} from './receptionist.js';
 
 const ALLOWED_TOOL_NAMES = new Set([
   'propose_email_reply',
@@ -75,6 +79,16 @@ async function runReceptionistViaApprenticeInner(
 ): Promise<ReceptionistRunResult> {
   const { apprentice, input } = args;
 
+  // Build the rich receptionist system prompt once per inbound and
+  // pass it to both apprentice calls. This is what closes the prompt-
+  // parity gap with the Claude tool-use path — without it, apprentice's
+  // bare YAML templates produce lower-quality drafts. Constructing
+  // once means the second call (drafting) reuses the string in memory.
+  const systemPrompt = await buildReceptionistSystemPrompt({
+    tenantId: input.tenantId,
+    operatorBusinessName: input.operatorBusinessName,
+  });
+
   // Step 1 — route. Apprentice classifies the inbound into one of
   // three response shapes. When the call fails (timeout, transport
   // down, malformed response), persist as flag_for_human_review
@@ -87,6 +101,7 @@ async function runReceptionistViaApprenticeInner(
       input: {
         tenant_id: input.tenantId,
         customer_id: input.customerId,
+        system_prompt: systemPrompt,
         inbound_from: input.inboundFrom,
         inbound_subject: input.inboundSubject,
         inbound_body: input.inboundBody,
@@ -137,6 +152,7 @@ async function runReceptionistViaApprenticeInner(
       input: {
         tenant_id: input.tenantId,
         customer_id: input.customerId,
+        system_prompt: systemPrompt,
         inbound_from: input.inboundFrom,
         inbound_subject: input.inboundSubject,
         inbound_body: input.inboundBody,
