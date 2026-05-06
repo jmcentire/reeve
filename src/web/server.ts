@@ -21,7 +21,12 @@ import { makeBossEnqueue } from '../jobs/pricing-bootstrap-from-onboarding.js';
 import { RestTelnyxProvisioningClient, provisionTenantNumber } from '../jobs/provision-tenant.js';
 import { createNotificationPublisher } from '../notifications/publisher.js';
 import { logger } from '../observability/logger.js';
+import {
+  isScramForceReadonly,
+  registerReeveKillConditions,
+} from '../observability/scram/client.js';
 import { captureException, initSentry } from '../observability/sentry.js';
+import { runContinuousSmoke } from '../observability/smoke-watch.js';
 import { installStackAdapters } from '../observability/stack-adapters.js';
 import { recordComponentHealth, runAggregatorOnce } from '../observability/stack-health/index.js';
 import { getAuthPool } from '../persistence/auth-pool.js';
@@ -41,6 +46,7 @@ import { stripeRoutes } from './auth/stripe-routes.js';
 import { betaInterestRoutes } from './marketing/beta-interest.js';
 import { demoChatRoutes } from './marketing/demo-chat.js';
 import { requestLogMiddleware } from './middleware/request-log.js';
+import { scramReadonlyMiddleware } from './middleware/scram-readonly.js';
 import { onboardingRoutes } from './onboarding/routes.js';
 import { analystRoutes } from './operator/analyst.js';
 import { auditChainRoutes } from './operator/audit-chain.js';
@@ -137,6 +143,9 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // sessionMiddleware comes after so the request log can pick up
   // tenant context from auth when present.
   app.use('*', requestLogMiddleware);
+  // scram-readonly runs before session so the 503 fires fast — no
+  // point looking up the operator if we're going to refuse the write.
+  app.use('*', scramReadonlyMiddleware);
   app.use('*', sessionMiddleware);
 
   // Liveness: process is up. Always 200 unless the runtime is broken
@@ -386,6 +395,7 @@ await bootstrapFirstPartyPlugins();
 if (env.NODE_ENV !== 'test') {
   registerOperationalDefaults();
   startStackHealthAggregator();
+  startContinuousSmoke();
 }
 
 export const app = buildApp();
@@ -395,6 +405,18 @@ function registerOperationalDefaults(): void {
   registerBatonEventContract();
   registerDefaultCanaryThresholds();
   registerDefaultAlarms();
+  // Scram kill-condition registration is best-effort: succeeds if
+  // SCRAM_HTTP_URL is set + scram is reachable; logs+continues if not.
+  // Auto-fire predicates are deferred to scram ADR-002; V1 conditions
+  // are manual-fire only.
+  void registerReeveKillConditions();
+  // SCRAM_FORCE_READONLY warning so operators see boot mode in logs.
+  if (isScramForceReadonly()) {
+    logger.warn(
+      { scram_force_readonly: true },
+      'boot: SCRAM_FORCE_READONLY active — all mutating routes return 503',
+    );
+  }
 }
 
 function startStackHealthAggregator(): void {
@@ -411,6 +433,30 @@ function startStackHealthAggregator(): void {
 
   void run();
   const timer = setInterval(() => void run(), 10_000);
+  timer.unref();
+}
+
+// Continuous smoke poller. Runs the same /smoke/* checks every 5 min
+// in-process. Defensive against silent regressions when no external
+// uptime monitor is wired (Baton's reeve-smoke.yaml polls these
+// when Baton is deployed; this is the "before Baton" insurance).
+function startContinuousSmoke(): void {
+  const run = async () => {
+    try {
+      await runContinuousSmoke();
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        'smoke-watch.run_failed',
+      );
+    }
+  };
+
+  // First run after 30s so the registry-populated check has time to
+  // see the registries register.
+  const initialDelay = setTimeout(() => void run(), 30_000);
+  initialDelay.unref();
+  const timer = setInterval(() => void run(), 5 * 60_000);
   timer.unref();
 }
 

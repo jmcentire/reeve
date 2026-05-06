@@ -137,6 +137,34 @@ const envSchema = z.object({
   // stay on the Claude path until apprentice's per-skill confidence
   // is observed to match or exceed it.
   REEVE_RECEPTIONIST_VIA_APPRENTICE: z.enum(['true', 'false']).optional(),
+
+  // Stack-component HTTP integrations. Each is optional — the client
+  // gracefully no-ops when unset, logging once at boot. Set in Fly
+  // secrets when the upstream service is deployed; the integration
+  // lights up automatically.
+  //
+  // VIGIL: anomaly forensic + dismiss API. Operator dashboard fetches
+  //   /v1/anomalies?tenant_id=... to surface drift. See ~/Code/vigil.
+  VIGIL_HTTP_URL: z.string().url().optional(),
+  // CHRONICLER: event collection + story assembly. Reeve POSTs
+  //   correlated events to /v1/events for cross-component story
+  //   assembly. See ~/Code/chronicler.
+  CHRONICLER_HTTP_URL: z.string().url().optional(),
+  CHRONICLER_API_KEY: z.string().optional(),
+  // TESSERA: tamper-evident audit hash chain. Every Reeve event
+  //   gets shipped to Tessera as an independent integrity channel.
+  //   See ~/Code/tessera.
+  TESSERA_HTTP_URL: z.string().url().optional(),
+  TESSERA_API_KEY: z.string().optional(),
+  // SCRAM: emergency kill-switch coordinator. Reeve registers its
+  //   kill conditions and queries readonly state. See ~/Code/scram.
+  SCRAM_HTTP_URL: z.string().url().optional(),
+  SCRAM_API_KEY: z.string().optional(),
+  // Boot-only emergency override per scram ADR-001. When set to '1'
+  // at process start, Reeve refuses all writes and serves 503 on
+  // mutating routes. Cached at module import — runtime changes are
+  // ignored. Use to recover from a bad release without redeploying.
+  SCRAM_FORCE_READONLY: z.enum(['1', '0']).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -26,7 +26,12 @@ import { renderStory } from '../../chronicler/render.js';
 import type { TenantId } from '../../domain/types.js';
 import { mapApprenticePhaseToReevePhase } from '../../hypervisor/phase.js';
 import { logger } from '../../observability/logger.js';
+import { type VigilAnomaly, listVigilAnomalies } from '../../observability/vigil/client.js';
 import { requireAuth } from '../auth/middleware.js';
+
+type VigilSection =
+  | { readonly status: 'ok'; readonly anomalies: readonly VigilAnomaly[] }
+  | { readonly status: 'unreachable'; readonly reason: string };
 
 export function operatorDashboardRoutes(): Hono {
   const app = new Hono();
@@ -35,7 +40,7 @@ export function operatorDashboardRoutes(): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
 
-    const [skills, stories] = await Promise.all([
+    const [skills, stories, vigilResult] = await Promise.all([
       loadTenantSkills(auth.tenantId),
       // Chronicler (#94) — recent stories from the event log,
       // grouped by correlation_id and rendered as one-line
@@ -47,7 +52,16 @@ export function operatorDashboardRoutes(): Hono {
           return [] as readonly Story[];
         },
       ),
+      // Vigil — off-path anomaly detection. Surfaces drift in
+      // operation rates (e.g., LLM timeouts spiking 15x baseline).
+      // Graceful degrade when vigil isn't configured/reachable;
+      // dashboard shows a hint instead of failing.
+      listVigilAnomalies({ tenantId: auth.tenantId, since: '24h', limit: 10 }),
     ]);
+    const vigilSection: VigilSection =
+      vigilResult.status === 'ok'
+        ? { status: 'ok', anomalies: vigilResult.anomalies }
+        : { status: 'unreachable', reason: vigilResult.reason };
     return c.html(
       <DashboardPage
         operatorName={auth.operator.displayName}
@@ -55,6 +69,7 @@ export function operatorDashboardRoutes(): Hono {
         skills={skills.skills}
         apprenticeReachable={skills.apprenticeReachable}
         stories={stories.slice(0, 6)}
+        vigil={vigilSection}
       />,
     );
   });
@@ -107,6 +122,7 @@ interface DashboardProps {
   readonly skills: readonly TenantSkill[];
   readonly apprenticeReachable: boolean;
   readonly stories: readonly Story[];
+  readonly vigil: VigilSection;
 }
 
 const DashboardPage: FC<DashboardProps> = (props) => (
@@ -133,6 +149,8 @@ const DashboardPage: FC<DashboardProps> = (props) => (
         <SkillsTable skills={props.skills} apprenticeReachable={props.apprenticeReachable} />
 
         <RecentActivity stories={props.stories} />
+
+        <Anomalies vigil={props.vigil} />
 
         <div class="mt-8 flex gap-3">
           <a
@@ -285,6 +303,52 @@ function labelForPhase(p: ApprenticePhase): string {
       return 'autonomous';
   }
 }
+
+const Anomalies: FC<{ readonly vigil: VigilSection }> = ({ vigil }) => {
+  if (vigil.status === 'unreachable') {
+    return (
+      <section class="mt-8">
+        <h2 class="text-lg font-medium mb-3">Anomaly detection</h2>
+        <div class="rounded border border-stone-200 bg-white p-4 text-sm text-stone-600">
+          Vigil isn't configured for this deployment yet. When it is, drift in operation rates
+          (e.g., a sudden spike in LLM timeouts or webhook failures) shows up here.
+        </div>
+      </section>
+    );
+  }
+  if (vigil.anomalies.length === 0) {
+    return (
+      <section class="mt-8">
+        <h2 class="text-lg font-medium mb-3">Anomaly detection</h2>
+        <div class="rounded border border-stone-200 bg-white p-4 text-sm text-stone-600">
+          No anomalies detected in the last 24 hours.
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section class="mt-8">
+      <h2 class="text-lg font-medium mb-3">Anomaly detection</h2>
+      <ul class="space-y-2">
+        {vigil.anomalies.map((a) => (
+          <li key={a.id} class="rounded border border-amber-300 bg-amber-50 p-3 text-sm">
+            <p class="font-medium">
+              {a.component}.{a.op}
+            </p>
+            <p class="text-stone-700">
+              Observed {a.observed_value.toFixed(1)} in {a.observed_window} (baseline p95 ={' '}
+              {a.baseline_value.toFixed(1)} over {a.baseline_window}) — {a.multiplier.toFixed(1)}×
+              baseline.
+            </p>
+            <p class="text-stone-500 text-xs mt-1">
+              detected {new Date(a.detected_at).toLocaleString()}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+};
 
 const RecentActivity: FC<{ readonly stories: readonly Story[] }> = ({ stories }) => {
   if (stories.length === 0) {

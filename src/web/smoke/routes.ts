@@ -5,7 +5,11 @@
 // in the request log and Sentry.
 //
 // The endpoints are NOT for liveness/readiness — those are at /health/*.
-// Smoke is "the deployed code can do its job," not "the process is up."
+// Smoke is "the deployed code can do its job," not "the process is up.".
+//
+// The pure check functions (auditChainIntactCheck, etc.) are exported
+// so the in-process continuous-smoke poller (src/observability/smoke-watch.ts)
+// can run them on a cron without going through HTTP.
 //
 // Baton config: see docs/production-stability/baton-smoke-config.md.
 
@@ -19,7 +23,7 @@ import { getAuthPool } from '../../persistence/auth-pool.js';
 import { countRecentViolations } from '../../persistence/contract-violations.js';
 import { countByStatus } from '../../persistence/operation-manifest.js';
 
-type SmokeBody = {
+export type SmokeBody = {
   readonly status: 'ok' | 'degraded';
   readonly check: string;
   readonly detail?: Readonly<Record<string, unknown>>;
@@ -33,7 +37,7 @@ type SmokeBody = {
 //
 // Per-tenant hash chain INTEGRITY verification belongs in slice-6 alarms
 // (alarms can use tenant-scoped queries; smoke cannot).
-async function auditChainIntact(c: Context): Promise<Response> {
+export async function auditChainIntactCheck(): Promise<SmokeBody> {
   const REQUIRED_COLUMNS = ['id', 'tenant_id', 'prev_hash', 'this_hash', 'chain_seq'];
   try {
     const pool = getAuthPool();
@@ -44,31 +48,28 @@ async function auditChainIntact(c: Context): Promise<Response> {
     const have = new Set(r.rows.map((row) => row.column_name));
     const missing = REQUIRED_COLUMNS.filter((c) => !have.has(c));
     const ok = missing.length === 0;
-    const body: SmokeBody = {
+    return {
       status: ok ? 'ok' : 'degraded',
       check: 'audit-chain-intact',
       detail: { missing_columns: missing },
     };
-    if (!ok) {
-      logger.error({ check: 'audit-chain-intact', missing }, 'smoke.failed');
-      return c.json(body, 503);
-    }
-    return c.json(body);
   } catch (err) {
-    const detail = { error: err instanceof Error ? err.message : String(err) };
-    logger.error({ check: 'audit-chain-intact', ...detail }, 'smoke.error');
-    return c.json({ status: 'degraded', check: 'audit-chain-intact', detail }, 503);
+    return {
+      status: 'degraded',
+      check: 'audit-chain-intact',
+      detail: { error: err instanceof Error ? err.message : String(err) },
+    };
   }
 }
 
 // Smoke 2: stack-mode visibility. The system mode aggregator must be
 // running (system_mode singleton not stale) and report a non-emergency
 // mode. A stale singleton or emergency-readonly is a 503.
-async function stackModeNominal(c: Context): Promise<Response> {
+export async function stackModeNominalCheck(): Promise<SmokeBody> {
   try {
     const mode = await getSystemMode();
     const isOk = !mode.stale && mode.mode !== 'emergency-readonly' && mode.mode !== 'manual-only';
-    const body: SmokeBody = {
+    return {
       status: isOk ? 'ok' : 'degraded',
       check: 'stack-mode-nominal',
       detail: {
@@ -78,58 +79,47 @@ async function stackModeNominal(c: Context): Promise<Response> {
         derived_by: mode.derivedBy,
       },
     };
-    if (!isOk) {
-      logger.warn({ check: 'stack-mode-nominal', ...body.detail }, 'smoke.failed');
-      return c.json(body, 503);
-    }
-    return c.json(body);
   } catch (err) {
-    const detail = { error: err instanceof Error ? err.message : String(err) };
-    logger.error({ check: 'stack-mode-nominal', ...detail }, 'smoke.error');
-    return c.json({ status: 'degraded', check: 'stack-mode-nominal', detail }, 503);
+    return {
+      status: 'degraded',
+      check: 'stack-mode-nominal',
+      detail: { error: err instanceof Error ? err.message : String(err) },
+    };
   }
 }
 
 // Smoke 3: registries are populated. A deploy where slice-5 thresholds
 // or slice-6 alarms are empty is a misconfiguration — bail before traffic.
-async function registriesPopulated(c: Context): Promise<Response> {
+export async function registriesPopulatedCheck(): Promise<SmokeBody> {
   const thresholdCount = listCanaryThresholds().length;
   const alarmCount = listAlarms().length;
   const isOk = thresholdCount > 0 && alarmCount > 0;
-  const body: SmokeBody = {
+  return {
     status: isOk ? 'ok' : 'degraded',
     check: 'registries-populated',
     detail: { canary_thresholds: thresholdCount, alarms: alarmCount },
   };
-  if (!isOk) {
-    logger.error({ check: 'registries-populated', ...body.detail }, 'smoke.failed');
-    return c.json(body, 503);
-  }
-  return c.json(body);
 }
 
 // Smoke 4: operation_manifest doesn't have an unbounded quarantine
 // queue. If quarantined rows pile up, recovery is broken — a deploy
 // shouldn't promote.
-async function manifestQuarantineBounded(c: Context): Promise<Response> {
+export async function manifestQuarantineBoundedCheck(): Promise<SmokeBody> {
   const QUARANTINE_THRESHOLD = 10;
   try {
     const count = await countByStatus('quarantined');
     const ok = count < QUARANTINE_THRESHOLD;
-    const body: SmokeBody = {
+    return {
       status: ok ? 'ok' : 'degraded',
       check: 'manifest-quarantine-bounded',
       detail: { quarantined_count: count, threshold: QUARANTINE_THRESHOLD },
     };
-    if (!ok) {
-      logger.warn({ check: 'manifest-quarantine-bounded', count }, 'smoke.failed');
-      return c.json(body, 503);
-    }
-    return c.json(body);
   } catch (err) {
-    const detail = { error: err instanceof Error ? err.message : String(err) };
-    logger.error({ check: 'manifest-quarantine-bounded', ...detail }, 'smoke.error');
-    return c.json({ status: 'degraded', check: 'manifest-quarantine-bounded', detail }, 503);
+    return {
+      status: 'degraded',
+      check: 'manifest-quarantine-bounded',
+      detail: { error: err instanceof Error ? err.message : String(err) },
+    };
   }
 }
 
@@ -137,15 +127,10 @@ async function manifestQuarantineBounded(c: Context): Promise<Response> {
 // Catches "covenant is firing too much" cases that individual
 // budget-exhausted alarms might miss because each individual
 // contract is below its own threshold but the aggregate is high.
-async function contractViolationsBounded(c: Context): Promise<Response> {
+export async function contractViolationsBoundedCheck(): Promise<SmokeBody> {
   const TOTAL_THRESHOLD_PER_HOUR = 50;
   try {
     const env = process.env.NODE_ENV === 'production' ? 'prod' : 'staging';
-    // Aggregate across all contracts; query by checking the union of
-    // recent violations. countRecentViolations is per-contract; for
-    // the aggregate we'd need a different query. V1: take known
-    // contracts (covenant has only the Baton egress contract today;
-    // expand as more contracts register).
     const batonShape = await countRecentViolations({
       contractId: 'reeve.baton.event.shape',
       environment: env,
@@ -153,29 +138,39 @@ async function contractViolationsBounded(c: Context): Promise<Response> {
     });
     const total = batonShape;
     const ok = total < TOTAL_THRESHOLD_PER_HOUR;
-    const body: SmokeBody = {
+    return {
       status: ok ? 'ok' : 'degraded',
       check: 'contract-violations-bounded',
       detail: { total_per_hour: total, threshold: TOTAL_THRESHOLD_PER_HOUR, env },
     };
-    if (!ok) {
-      logger.warn({ check: 'contract-violations-bounded', total }, 'smoke.failed');
+  } catch (err) {
+    return {
+      status: 'degraded',
+      check: 'contract-violations-bounded',
+      detail: { error: err instanceof Error ? err.message : String(err) },
+    };
+  }
+}
+
+// Wrap a pure check into a Hono handler. Logs degraded results and
+// returns 503; healthy returns 200.
+function asHandler(check: () => Promise<SmokeBody>): (c: Context) => Promise<Response> {
+  return async (c: Context) => {
+    const body = await check();
+    if (body.status !== 'ok') {
+      logger.warn({ check: body.check, ...(body.detail ?? {}) }, 'smoke.failed');
       return c.json(body, 503);
     }
     return c.json(body);
-  } catch (err) {
-    const detail = { error: err instanceof Error ? err.message : String(err) };
-    logger.error({ check: 'contract-violations-bounded', ...detail }, 'smoke.error');
-    return c.json({ status: 'degraded', check: 'contract-violations-bounded', detail }, 503);
-  }
+  };
 }
 
 export function smokeRoutes(): Hono {
   const app = new Hono();
-  app.get('/audit-chain-intact', auditChainIntact);
-  app.get('/stack-mode-nominal', stackModeNominal);
-  app.get('/registries-populated', registriesPopulated);
-  app.get('/manifest-quarantine-bounded', manifestQuarantineBounded);
-  app.get('/contract-violations-bounded', contractViolationsBounded);
+  app.get('/audit-chain-intact', asHandler(auditChainIntactCheck));
+  app.get('/stack-mode-nominal', asHandler(stackModeNominalCheck));
+  app.get('/registries-populated', asHandler(registriesPopulatedCheck));
+  app.get('/manifest-quarantine-bounded', asHandler(manifestQuarantineBoundedCheck));
+  app.get('/contract-violations-bounded', asHandler(contractViolationsBoundedCheck));
   return app;
 }
