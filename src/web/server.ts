@@ -12,6 +12,8 @@ import { StripeConnectAdapter } from '../adapters/payments/stripe-connect.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
 import { TelnyxAdapter } from '../adapters/telephony/telnyx.js';
 import type { AgentTransport } from '../agents/runtime.js';
+import { registerDefaultAlarms } from '../alarms/index.js';
+import { registerDefaultCanaryThresholds } from '../canary/index.js';
 import { loadEnv } from '../config/env.js';
 import { DefaultGreetingProvider, type VoicemailGreetingProvider } from '../jobs/inbound-voice.js';
 import { makeBossEnqueue } from '../jobs/pricing-bootstrap-from-onboarding.js';
@@ -19,7 +21,7 @@ import { RestTelnyxProvisioningClient, provisionTenantNumber } from '../jobs/pro
 import { createNotificationPublisher } from '../notifications/publisher.js';
 import { logger } from '../observability/logger.js';
 import { captureException, initSentry } from '../observability/sentry.js';
-import { recordComponentHealth } from '../observability/stack-health/index.js';
+import { recordComponentHealth, runAggregatorOnce } from '../observability/stack-health/index.js';
 import { getAuthPool } from '../persistence/auth-pool.js';
 import { getOnboardingState } from '../persistence/tenant-onboarding.js';
 import { getTenantById } from '../persistence/tenants.js';
@@ -379,7 +381,34 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
 const { bootstrapFirstPartyPlugins } = await import('../plugins/bootstrap.js');
 await bootstrapFirstPartyPlugins();
 
+if (env.NODE_ENV !== 'test') {
+  registerOperationalDefaults();
+  startStackHealthAggregator();
+}
+
 export const app = buildApp();
+
+function registerOperationalDefaults(): void {
+  registerDefaultCanaryThresholds();
+  registerDefaultAlarms();
+}
+
+function startStackHealthAggregator(): void {
+  const run = async () => {
+    try {
+      await runAggregatorOnce();
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        'stack-health.aggregator_failed',
+      );
+    }
+  };
+
+  void run();
+  const timer = setInterval(() => void run(), 10_000);
+  timer.unref();
+}
 
 function defaultOauthProviders(env: ReturnType<typeof loadEnv>): readonly OauthProvider[] {
   const providers: OauthProvider[] = [];
