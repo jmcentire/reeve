@@ -6,6 +6,7 @@
 import { actionCategoriesVisibleToRole, actionCategoryFor } from '../domain/operator-authority.js';
 import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
 import type { ReviewClass } from '../hypervisor/index.js';
+import { mirrorPendingActionToWitness } from '../observability/witness/mirror.js';
 import { getAuthPool } from './auth-pool.js';
 import type { ConversationId } from './conversations.js';
 import { emitEventIn } from './events.js';
@@ -172,6 +173,15 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
         conversation_id: action.conversationId,
       },
     });
+    return action;
+  }).then((action) => {
+    // Phase 2F: dual-write pending actions into @stack/witness.
+    // Fire-and-forget — witness failure must not poison the action
+    // lifecycle. Operators can still resolve via the legacy review
+    // queue if witness is unavailable.
+    if (action.disposition === 'pending') {
+      void mirrorPendingActionToWitness(action);
+    }
     return action;
   });
 }
