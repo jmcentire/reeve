@@ -21,6 +21,7 @@ import {
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { getPool } from '../../../src/persistence/pool.js';
 import {
+  readSystemMode,
   recordComponentHealthRow,
   writeSystemMode,
 } from '../../../src/persistence/stack-health.js';
@@ -123,6 +124,33 @@ describe('runAggregatorOnce — cooldown holds upgrade', () => {
     });
     expect(r.newMode).toBe('safe');
     expect(r.cooldownActive).toBe(false);
+  });
+
+  it('held upgrade preserves the original derived_at so cooldown can expire', async () => {
+    const seededAt = new Date(Date.now() - 5_000);
+    await writeSystemMode({
+      mode: 'manual-only',
+      stackState: { baton: 'unreachable', tessera: 'unreachable' },
+      derivedBy: 'test-seed',
+      derivedAt: seededAt,
+    });
+    await recordComponentHealth('baton', 'healthy');
+    await recordComponentHealth('tessera', 'healthy');
+
+    const held = await runAggregatorOnce({
+      cooldownMs: 30_000,
+      now: new Date(seededAt.getTime() + 10_000),
+    });
+    expect(held.newMode).toBe('manual-only');
+    expect(held.cooldownActive).toBe(true);
+    expect((await readSystemMode())?.derivedAt.toISOString()).toBe(seededAt.toISOString());
+
+    const released = await runAggregatorOnce({
+      cooldownMs: 30_000,
+      now: new Date(seededAt.getTime() + 31_000),
+    });
+    expect(released.newMode).toBe('safe');
+    expect(released.cooldownActive).toBe(false);
   });
 });
 

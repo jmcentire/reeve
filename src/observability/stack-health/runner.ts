@@ -52,6 +52,7 @@ export async function runAggregatorOnce(opts?: {
     mode,
     stackState,
     derivedBy: getAggregatorId(),
+    ...(cooldownActive && previous ? { derivedAt: previous.derivedAt } : {}),
   });
   __test_clearSystemModeCache();
 

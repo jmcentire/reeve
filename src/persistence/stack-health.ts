@@ -95,17 +95,18 @@ export async function writeSystemMode(args: {
   mode: DegradedMode;
   stackState: StackState;
   derivedBy: string;
+  derivedAt?: Date;
 }): Promise<void> {
   const pool = getPool();
   await pool.query(
     `INSERT INTO system_mode (id, mode, stack_state, derived_at, derived_by)
-       VALUES ('current', $1, $2::jsonb, now(), $3)
+       VALUES ('current', $1, $2::jsonb, COALESCE($4::timestamptz, now()), $3)
      ON CONFLICT (id) DO UPDATE
        SET mode = EXCLUDED.mode,
            stack_state = EXCLUDED.stack_state,
            derived_at = EXCLUDED.derived_at,
            derived_by = EXCLUDED.derived_by`,
-    [args.mode, JSON.stringify(args.stackState), args.derivedBy],
+    [args.mode, JSON.stringify(args.stackState), args.derivedBy, args.derivedAt ?? null],
   );
 }
 
