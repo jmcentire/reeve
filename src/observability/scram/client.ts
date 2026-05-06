@@ -22,18 +22,19 @@ import { loadEnv } from '../../config/env.js';
 import { logger } from '../logger.js';
 
 export type ScramKillAction =
-  | 'process_exit'
-  | 'rollback_to_checkpoint'
-  | 'circuit_break'
-  | 'tenant_quarantine'
-  | 'global_readonly';
+  | 'process-exit'
+  | 'rollback-to-checkpoint'
+  | 'circuit-break-component'
+  | 'tenant-quarantine'
+  | 'global-readonly';
 
 export type ScramCondition = {
   readonly id: string;
-  readonly owner: string;
+  readonly registered_by: string;
   readonly action: ScramKillAction;
   readonly description: string;
   readonly auto_fire: boolean;
+  readonly live?: boolean;
   readonly requires_two_person?: boolean;
   readonly created_at?: string;
 };
@@ -51,6 +52,21 @@ function warnOnceUnconfigured(): void {
     { component: 'scram' },
     'scram.unconfigured: SCRAM_HTTP_URL unset; kill-switch registration is a no-op',
   );
+}
+
+export function toScramConditionPayload(condition: ScramCondition): Record<string, unknown> {
+  return {
+    id: condition.id,
+    description: condition.description,
+    action: {
+      kind: condition.action,
+      config: {},
+    },
+    auto_fire: condition.auto_fire,
+    requires_two_person: condition.requires_two_person ?? false,
+    live: condition.live ?? false,
+    registered_by: condition.registered_by,
+  };
 }
 
 // Boot-only emergency override. Cached at module import per ADR-001 —
@@ -96,7 +112,7 @@ export async function registerScramCondition(
           method: 'POST',
           signal,
           headers,
-          body: JSON.stringify(condition),
+          body: JSON.stringify(toScramConditionPayload(condition)),
         });
         if (!res.ok) {
           return {
@@ -122,16 +138,16 @@ export async function registerScramCondition(
 export const REEVE_KILL_CONDITIONS: readonly ScramCondition[] = [
   {
     id: 'reeve.cross-tenant-lateral-movement',
-    owner: 'reeve',
-    action: 'tenant_quarantine',
+    registered_by: 'reeve',
+    action: 'tenant-quarantine',
     description:
       'A tenant_id mismatch between the active session and a row being read or written. Indicates either a bug in withTenant() or active exfiltration; quarantine the tenant immediately.',
     auto_fire: false, // V2: ADR-002 HTTP trigger-URL predicate
   },
   {
     id: 'reeve.audit-chain-integrity-break',
-    owner: 'reeve',
-    action: 'global_readonly',
+    registered_by: 'reeve',
+    action: 'global-readonly',
     description:
       'events.this_hash != sha256(events.prev_hash || row payload) for any row. Indicates audit-log tampering; flip the system to readonly while a human investigates.',
     auto_fire: false,
@@ -139,8 +155,8 @@ export const REEVE_KILL_CONDITIONS: readonly ScramCondition[] = [
   },
   {
     id: 'reeve.emergency-readonly-on-pg-down',
-    owner: 'reeve',
-    action: 'global_readonly',
+    registered_by: 'reeve',
+    action: 'global-readonly',
     description:
       "Postgres unreachable for more than 60 seconds. Reeve can't write events without pg; serve reads from cache, refuse mutations.",
     auto_fire: false,
