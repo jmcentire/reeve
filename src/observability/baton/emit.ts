@@ -18,6 +18,7 @@ import { BudgetExceededError } from '../aegis/errors.js';
 import { withResourceBudget } from '../aegis/index.js';
 import { logger } from '../logger.js';
 import { parkForReconcile, registerOperation } from '../operations/index.js';
+import { recordComponentHealth } from '../stack-health/index.js';
 import {
   type BatonClient,
   BatonClientError,
@@ -118,7 +119,10 @@ export async function emitToBaton(event: BatonEvent, opts: EmitOptions): Promise
       async (signal) => opts.client.emit(event, signal),
     );
     // Sync success — no manifest row written. This is the happy path
-    // and the bulk of emits.
+    // and the bulk of emits. Record passive observation: baton is
+    // healthy from this instance's perspective. Awaited so a stuck
+    // observation write surfaces (sim Q5 fix).
+    await recordComponentHealth('baton', 'healthy');
     return;
   } catch (err) {
     if (err instanceof BatonClientError) {
@@ -142,6 +146,20 @@ export async function emitToBaton(event: BatonEvent, opts: EmitOptions): Promise
       err instanceof BatonNetworkError ||
       err instanceof BatonServerError
     ) {
+      // Passive observation: baton is unreachable (network err) or
+      // backpressured (5xx) or slow past budget. The state machine
+      // aggregator will pick this up on its next cycle.
+      const observedState =
+        err instanceof BatonNetworkError
+          ? 'unreachable'
+          : err instanceof BatonServerError
+            ? 'backpressured'
+            : 'lagging';
+      await recordComponentHealth(
+        'baton',
+        observedState,
+        err instanceof Error ? err.message : String(err),
+      );
       logger.warn(
         {
           eventType: event.event_type,

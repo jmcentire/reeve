@@ -19,6 +19,7 @@ import { RestTelnyxProvisioningClient, provisionTenantNumber } from '../jobs/pro
 import { createNotificationPublisher } from '../notifications/publisher.js';
 import { logger } from '../observability/logger.js';
 import { captureException, initSentry } from '../observability/sentry.js';
+import { recordComponentHealth } from '../observability/stack-health/index.js';
 import { getAuthPool } from '../persistence/auth-pool.js';
 import { getOnboardingState } from '../persistence/tenant-onboarding.js';
 import { getTenantById } from '../persistence/tenants.js';
@@ -522,6 +523,16 @@ async function pingDatabase(): Promise<boolean> {
 async function readinessHandler(c: Context) {
   const injected = isInjectedFailure('health.db_unreachable');
   const dbOk = injected ? false : await pingDatabase();
+
+  // Slice 0.5 — passive observation. Each readiness probe doubles as a
+  // pg health heartbeat for the state machine aggregator. Awaited so a
+  // dead pg-write surfaces as a logged error rather than a fire-and-
+  // forget loss. Don't observe an injected failure — that's a rehearsal
+  // and shouldn't taint real component_health rows.
+  if (!injected) {
+    await recordComponentHealth('pg', dbOk ? 'healthy' : 'unreachable');
+  }
+
   const body = {
     status: dbOk ? 'ok' : 'degraded',
     version: process.env.npm_package_version ?? '0.0.0',
