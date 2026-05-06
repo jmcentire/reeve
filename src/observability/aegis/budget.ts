@@ -16,6 +16,7 @@
 // timing is emitted at the structured logger.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { recordTraceEntry } from '../../tracing/sampling.js';
 import { logger } from '../logger.js';
 import { AegisConfigError, BudgetExceededError, FallbackFailedError } from './errors.js';
 import { type Tags, type WrapArgs, resourceClassRank } from './types.js';
@@ -53,16 +54,24 @@ export async function withResourceBudget<T>(
     return await tagsContext.run(args.tags, async () => {
       try {
         const result = await fn(ac.signal);
+        const elapsedOk = performance.now() - t0;
         logger.info(
           {
             component: args.tags.component,
             op: args.tags.op,
             tenantId: args.tags.tenantId,
-            elapsedMs: Math.round(performance.now() - t0),
+            elapsedMs: Math.round(elapsedOk),
             primaryResourceClass: args.primaryResourceClass,
           },
           'aegis.ok',
         );
+        recordTraceEntry({
+          component: args.tags.component,
+          op: args.tags.op,
+          elapsedMs: elapsedOk,
+          outcome: 'ok',
+          ...(args.tags.tenantId !== undefined ? { tenantId: args.tags.tenantId } : {}),
+        });
         return result;
       } catch (err) {
         const elapsed = performance.now() - t0;
@@ -90,6 +99,13 @@ export async function withResourceBudget<T>(
                 },
                 'aegis.fallback_used',
               );
+              recordTraceEntry({
+                component: args.tags.component,
+                op: args.tags.op,
+                elapsedMs: elapsed,
+                outcome: 'fallback',
+                ...(args.tags.tenantId !== undefined ? { tenantId: args.tags.tenantId } : {}),
+              });
               return fbResult;
             } catch (fbErr) {
               logger.error(
@@ -118,6 +134,13 @@ export async function withResourceBudget<T>(
             },
             'aegis.budget_exceeded',
           );
+          recordTraceEntry({
+            component: args.tags.component,
+            op: args.tags.op,
+            elapsedMs: elapsed,
+            outcome: 'budget_exceeded',
+            ...(args.tags.tenantId !== undefined ? { tenantId: args.tags.tenantId } : {}),
+          });
           throw new BudgetExceededError(args.budget, elapsed, args.tags);
         }
 

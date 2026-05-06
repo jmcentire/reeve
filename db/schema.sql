@@ -193,6 +193,19 @@ ALTER TABLE ONLY public.actions FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: alarm_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.alarm_state (
+    alarm_id text NOT NULL,
+    fired_at timestamp with time zone DEFAULT now() NOT NULL,
+    cleared_at timestamp with time zone,
+    last_observed_value text,
+    last_fired_by text
+);
+
+
+--
 -- Name: auth_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1349,6 +1362,23 @@ COMMENT ON TABLE public.tickets IS 'Operator-managed work items that are not act
 
 
 --
+-- Name: trace_samples; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.trace_samples (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid,
+    op text NOT NULL,
+    correlation_id text,
+    outcome text NOT NULL,
+    elapsed_ms integer NOT NULL,
+    entries jsonb DEFAULT '[]'::jsonb NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: vendors; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1408,6 +1438,14 @@ ALTER TABLE ONLY public.events ALTER COLUMN chain_seq SET DEFAULT nextval('publi
 
 ALTER TABLE ONLY public.actions
     ADD CONSTRAINT actions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: alarm_state alarm_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.alarm_state
+    ADD CONSTRAINT alarm_state_pkey PRIMARY KEY (alarm_id);
 
 
 --
@@ -1947,6 +1985,14 @@ ALTER TABLE ONLY public.tickets
 
 
 --
+-- Name: trace_samples trace_samples_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.trace_samples
+    ADD CONSTRAINT trace_samples_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: vendors vendors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1995,6 +2041,13 @@ CREATE INDEX actions_tenant_disposition_idx ON public.actions USING btree (tenan
 --
 
 CREATE INDEX actions_tenant_pending_idx ON public.actions USING btree (tenant_id, created_at DESC) WHERE (disposition = 'pending'::text);
+
+
+--
+-- Name: alarm_state_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX alarm_state_active_idx ON public.alarm_state USING btree (alarm_id) WHERE (cleared_at IS NULL);
 
 
 --
@@ -2730,6 +2783,20 @@ CREATE INDEX tickets_tenant_owner_open_idx ON public.tickets USING btree (tenant
 --
 
 CREATE INDEX tickets_tenant_status_idx ON public.tickets USING btree (tenant_id, status, due_date, created_at DESC);
+
+
+--
+-- Name: trace_samples_op_outcome_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX trace_samples_op_outcome_idx ON public.trace_samples USING btree (op, outcome, ended_at DESC);
+
+
+--
+-- Name: trace_samples_tenant_time_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX trace_samples_tenant_time_idx ON public.trace_samples USING btree (tenant_id, ended_at DESC);
 
 
 --
@@ -3739,6 +3806,14 @@ ALTER TABLE ONLY public.tickets
 
 
 --
+-- Name: trace_samples trace_samples_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.trace_samples
+    ADD CONSTRAINT trace_samples_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE SET NULL;
+
+
+--
 -- Name: vendors vendors_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4404,4 +4479,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260505050000'),
     ('20260506035800'),
     ('20260506050051'),
-    ('20260506051358');
+    ('20260506051358'),
+    ('20260506053531'),
+    ('20260506053857');
