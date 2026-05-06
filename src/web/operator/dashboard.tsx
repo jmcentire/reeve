@@ -205,6 +205,14 @@ const DashboardPage: FC<DashboardProps> = (props) => (
               Public profile
             </a>
           ) : null}
+          {props.operatorRole === 'owner' ? (
+            <a
+              href="/operator/integrations"
+              class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+            >
+              Integrations
+            </a>
+          ) : null}
         </div>
       </main>
     </body>

@@ -55,6 +55,7 @@ import { auditChainRoutes } from './operator/audit-chain.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
 import { operatorDashboardRoutes } from './operator/dashboard.js';
+import { integrationsRoutes } from './operator/integrations.js';
 import { notificationsRoutes } from './operator/notifications.js';
 import { operatorPublicProfileRoutes } from './operator/public-profile.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
@@ -65,6 +66,7 @@ import { ticketsRoutes } from './operator/tickets.js';
 import { publicBookingRoutes } from './public/booking.js';
 import { publicProfileRoutes } from './public/profile.js';
 import { smokeRoutes } from './smoke/routes.js';
+import { housecallProWebhookRoutes } from './webhooks/housecallpro.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
 const env = loadEnv();
@@ -243,6 +245,10 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // /v1/about + /about — version-drift surface for stack-smoke's
   // make stack-versions. Same shape as baton's /v1/about.
   app.route('/', aboutRoutes());
+  // FSM operator integrations (Housecall Pro Connect flow + status).
+  app.route('/', integrationsRoutes({ signet }));
+  // FSM webhook (per-tenant URL: /webhooks/housecallpro/:tenant_id).
+  app.route('/', housecallProWebhookRoutes({ signet }));
   // Public booking surface — wires the same EmailSender into a
   // NotificationPublisher so the operator gets the action_needs_review
   // notification per slice #3.

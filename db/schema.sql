@@ -705,6 +705,59 @@ ALTER TABLE ONLY public.external_payments FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: fsm_connections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fsm_connections (
+    tenant_id uuid NOT NULL,
+    fsm_provider text NOT NULL,
+    auth_mode text NOT NULL,
+    webhook_secret_hint text,
+    connected_by uuid,
+    connected_at timestamp with time zone DEFAULT now() NOT NULL,
+    disconnected_at timestamp with time zone,
+    active boolean DEFAULT true NOT NULL,
+    CONSTRAINT fsm_connections_auth_mode_check CHECK ((auth_mode = ANY (ARRAY['api_key'::text, 'oauth_bearer'::text]))),
+    CONSTRAINT fsm_connections_fsm_provider_check CHECK ((fsm_provider = ANY (ARRAY['housecallpro'::text, 'jobber'::text])))
+);
+
+
+--
+-- Name: fsm_customers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fsm_customers (
+    reeve_customer_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    fsm_provider text NOT NULL,
+    fsm_customer_id text NOT NULL,
+    last_synced_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT fsm_customers_fsm_provider_check CHECK ((fsm_provider = ANY (ARRAY['housecallpro'::text, 'jobber'::text])))
+);
+
+
+--
+-- Name: fsm_jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fsm_jobs (
+    reeve_booking_id uuid,
+    tenant_id uuid NOT NULL,
+    fsm_provider text NOT NULL,
+    fsm_job_id text NOT NULL,
+    last_synced_at timestamp with time zone,
+    sync_status text DEFAULT 'pending'::text NOT NULL,
+    last_status text,
+    last_sync_error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT fsm_jobs_fsm_provider_check CHECK ((fsm_provider = ANY (ARRAY['housecallpro'::text, 'jobber'::text]))),
+    CONSTRAINT fsm_jobs_sync_status_check CHECK ((sync_status = ANY (ARRAY['pending'::text, 'synced'::text, 'failed'::text, 'reconciled'::text])))
+);
+
+
+--
 -- Name: imported_external_records; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1692,6 +1745,30 @@ ALTER TABLE ONLY public.external_payments
 
 
 --
+-- Name: fsm_connections fsm_connections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fsm_connections
+    ADD CONSTRAINT fsm_connections_pkey PRIMARY KEY (tenant_id);
+
+
+--
+-- Name: fsm_customers fsm_customers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fsm_customers
+    ADD CONSTRAINT fsm_customers_pkey PRIMARY KEY (tenant_id, fsm_provider, fsm_customer_id);
+
+
+--
+-- Name: fsm_jobs fsm_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fsm_jobs
+    ADD CONSTRAINT fsm_jobs_pkey PRIMARY KEY (tenant_id, fsm_provider, fsm_job_id);
+
+
+--
 -- Name: imported_external_records imported_external_records_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2476,6 +2553,27 @@ CREATE INDEX external_payments_validity_idx ON public.external_payments USING bt
 --
 
 CREATE INDEX idx_events_chronicler_unshipped ON public.events USING btree (occurred_at) WHERE (chronicler_shipped_at IS NULL);
+
+
+--
+-- Name: idx_fsm_customers_reeve; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_fsm_customers_reeve ON public.fsm_customers USING btree (tenant_id, reeve_customer_id);
+
+
+--
+-- Name: idx_fsm_jobs_pending_sync; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_fsm_jobs_pending_sync ON public.fsm_jobs USING btree (tenant_id, created_at) WHERE (sync_status = ANY (ARRAY['pending'::text, 'failed'::text]));
+
+
+--
+-- Name: idx_fsm_jobs_reeve_booking; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_fsm_jobs_reeve_booking ON public.fsm_jobs USING btree (tenant_id, reeve_booking_id) WHERE (reeve_booking_id IS NOT NULL);
 
 
 --
@@ -3429,6 +3527,22 @@ ALTER TABLE ONLY public.external_payments
 
 
 --
+-- Name: fsm_customers fsm_customers_reeve_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fsm_customers
+    ADD CONSTRAINT fsm_customers_reeve_customer_id_fkey FOREIGN KEY (reeve_customer_id) REFERENCES public.customers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: fsm_jobs fsm_jobs_reeve_booking_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fsm_jobs
+    ADD CONSTRAINT fsm_jobs_reeve_booking_id_fkey FOREIGN KEY (reeve_booking_id) REFERENCES public.bookings(id) ON DELETE SET NULL;
+
+
+--
 -- Name: imported_external_records imported_external_records_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4015,6 +4129,45 @@ ALTER TABLE public.external_invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.external_payments ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: fsm_connections; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fsm_connections ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: fsm_connections fsm_connections_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY fsm_connections_tenant_isolation ON public.fsm_connections USING ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid));
+
+
+--
+-- Name: fsm_customers; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fsm_customers ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: fsm_customers fsm_customers_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY fsm_customers_tenant_isolation ON public.fsm_customers USING ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid));
+
+
+--
+-- Name: fsm_jobs; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fsm_jobs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: fsm_jobs fsm_jobs_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY fsm_jobs_tenant_isolation ON public.fsm_jobs USING ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid));
+
+
+--
 -- Name: imported_external_records; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -4554,4 +4707,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260506053531'),
     ('20260506053857'),
     ('20260506133113'),
-    ('20260506140000');
+    ('20260506140000'),
+    ('20260506172348');
