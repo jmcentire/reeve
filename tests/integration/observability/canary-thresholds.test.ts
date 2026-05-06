@@ -12,6 +12,7 @@
 //      with payload.thresholds.length === N.
 //   9. Default declarations register at least 3 endpoints with distinct ids.
 
+import { __test_clearContractRegistry } from '@stack/covenant';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   CanaryThresholdValidationError,
@@ -22,7 +23,6 @@ import {
   registerCanaryThreshold,
   registerDefaultCanaryThresholds,
 } from '../../../src/canary/index.js';
-import { __test_clearContractRegistry } from '../../../src/covenant/index.js';
 import {
   MemoryBatonClient,
   __test_resetBatonEmitRegistration,

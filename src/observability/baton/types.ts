@@ -1,4 +1,7 @@
-// Baton client types. Slice 3 of the production-stability roadmap.
+// Baton client types. The schema + version constants now live in
+// @stack/covenant; the BatonClient transport contract + the Network/
+// Server/Client error classes stay Reeve-local because they describe
+// Reeve's HTTP boundary with a specific Baton instance.
 //
 // The contract Baton owes Reeve (per ~/Code/baton, when that lands as a
 // real service):
@@ -14,47 +17,14 @@
 // a non-backward-compatible way. Old reconcilers that see a version they
 // don't recognize quarantine the row (they DO NOT attempt to parse).
 
-import { z } from 'zod';
+import type { BatonEvent } from '@stack/covenant/contracts/reeve-baton-event.contract';
 
-// Latest schema version this codebase emits + understands. Bump when
-// adding non-backward-compatible fields. Recovery code reads
-// payload.schema_version BEFORE attempting to parse the event body.
-export const CURRENT_BATON_SCHEMA_VERSION = 1 as const;
-
-// Zod schema covenant uses to validate events before emit. Keep in sync
-// with the BatonEvent type below.
-export const BatonEventSchema = z.object({
-  event_id: z.string().uuid('event_id must be a UUID').min(1, 'event_id is required'),
-  schema_version: z.number().int().min(1),
-  event_type: z
-    .string()
-    .min(1, 'event_type is required')
-    .regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/, 'event_type must be dotted lowercase'),
-  occurred_at: z
-    .string()
-    .datetime({ offset: true, message: 'occurred_at must be an ISO 8601 timestamp' }),
-  payload: z.record(z.unknown()),
-});
-
-export type BatonEvent = {
-  // UUIDv4 generated at the call site of emitToBaton. Baton dedupes by
-  // this value. Replays MUST use the same event_id; never regenerate.
-  readonly event_id: string;
-  // Schema version of the BatonEvent shape itself. NOT the payload's
-  // domain version. Required for reconciler safety: a reconciler running
-  // older code than the writer reads this BEFORE parsing payload, and
-  // quarantines if it doesn't recognize the version.
-  readonly schema_version: number;
-  // What the event represents. Free-form per Baton's catalog (e.g.,
-  // 'reeve.action.shipped', 'reeve.alarm.fired').
-  readonly event_type: string;
-  // ISO timestamp at which the event semantically occurred. May be
-  // earlier than the actual emit time when replaying.
-  readonly occurred_at: string;
-  // Domain payload. Baton stores opaquely; consumers (canary auto-promote,
-  // alarm response handlers) interpret per event_type.
-  readonly payload: Readonly<Record<string, unknown>>;
-};
+export {
+  BATON_EVENT_CONTRACT_ID,
+  type BatonEvent,
+  BatonEventSchema,
+  CURRENT_BATON_SCHEMA_VERSION,
+} from '@stack/covenant/contracts/reeve-baton-event.contract';
 
 export type BatonEmitResult = {
   readonly accepted: boolean;

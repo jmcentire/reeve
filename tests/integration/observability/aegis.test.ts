@@ -18,14 +18,14 @@
 //   7. Wrap-time validation: fallback.resourceClass cannot outrank primary's.
 //   8. Nested budgets: a tighter parent budget aborts the child.
 
-import { describe, expect, it } from 'vitest';
 import {
   AegisConfigError,
   BudgetExceededError,
   FallbackFailedError,
   getAegisTags,
   withResourceBudget,
-} from '../../../src/observability/aegis/index.js';
+} from '@stack/aegis';
+import { describe, expect, it } from 'vitest';
 
 const SLACK_MS = 200;
 

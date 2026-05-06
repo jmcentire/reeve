@@ -1,7 +1,7 @@
 // Unit tests for aegis types. Pure type-shape and rank ordering — no I/O.
 
+import { type ResourceClass, resourceClassRank } from '@stack/aegis';
 import { describe, expect, it } from 'vitest';
-import { type ResourceClass, resourceClassRank } from '../../src/observability/aegis/types.js';
 
 describe('resourceClassRank', () => {
   it('ranks mem-sample cheapest', () => {

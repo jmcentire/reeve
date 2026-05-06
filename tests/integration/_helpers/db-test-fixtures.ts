@@ -12,6 +12,7 @@ import pg from 'pg';
 import { afterEach, beforeAll } from 'vitest';
 import type { Tenant, TenantId } from '../../../src/domain/types.js';
 import { tenantId as toTenantId } from '../../../src/domain/types.js';
+import { installStackAdapters } from '../../../src/observability/stack-adapters.js';
 import { closePool, getPool } from '../../../src/persistence/pool.js';
 import { createTenant } from '../../../src/persistence/tenants.js';
 
@@ -151,6 +152,10 @@ async function truncateAllOncePerProcess(): Promise<void> {
 // Each test file using these helpers should call this at top level.
 export function registerTestHooks(): void {
   beforeAll(async () => {
+    // Wire @stack/aegis + @stack/covenant adapters into Reeve so
+    // validate() and withResourceBudget() behave the same as in
+    // production. Idempotent — safe to call from every test file.
+    installStackAdapters();
     // First file in the run wipes the database clean. Subsequent
     // files no-op because the truncate flag is set process-wide.
     await truncateAllOncePerProcess();

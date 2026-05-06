@@ -18,7 +18,7 @@
 // real-time pushes; cache violations in a Reeve table for forensic
 // queries; correlate with tenant_id from the violation payload.
 
-import { withResourceBudget } from '../aegis/index.js';
+import { withResourceBudget } from '@stack/aegis';
 import type { BatonClient } from './types.js';
 
 export type TaintViolationCount = {

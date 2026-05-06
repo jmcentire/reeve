@@ -14,9 +14,9 @@
 // the version is unknown, the recovery strategy quarantines (sim's
 // "old reconciler, new schema_version" scenario).
 
-import { validate } from '../../covenant/index.js';
-import { BudgetExceededError } from '../aegis/errors.js';
-import { withResourceBudget } from '../aegis/index.js';
+import { BudgetExceededError } from '@stack/aegis';
+import { withResourceBudget } from '@stack/aegis';
+import { validate } from '@stack/covenant';
 import { logger } from '../logger.js';
 import { parkForReconcile, registerOperation } from '../operations/index.js';
 import { recordComponentHealth } from '../stack-health/index.js';

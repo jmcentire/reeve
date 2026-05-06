@@ -10,13 +10,13 @@
 // which routes to flag_for_human_review.
 
 import Anthropic from '@anthropic-ai/sdk';
+import { withResourceBudget } from '@stack/aegis';
 import type {
   AgentToolUse,
   AgentTransport,
   AgentTurnArgs,
   AgentTurnResult,
 } from '../../agents/runtime.js';
-import { withResourceBudget } from '../../observability/aegis/index.js';
 
 export interface AnthropicTransportConfig {
   readonly apiKey: string;

@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { registerBatonEventContract } from '@stack/covenant/contracts/reeve-baton-event.contract';
 import { type Context, Hono } from 'hono';
 import PgBoss from 'pg-boss';
 import type { EmailSender } from '../adapters/email/interface.js';
@@ -21,6 +22,7 @@ import { RestTelnyxProvisioningClient, provisionTenantNumber } from '../jobs/pro
 import { createNotificationPublisher } from '../notifications/publisher.js';
 import { logger } from '../observability/logger.js';
 import { captureException, initSentry } from '../observability/sentry.js';
+import { installStackAdapters } from '../observability/stack-adapters.js';
 import { recordComponentHealth, runAggregatorOnce } from '../observability/stack-health/index.js';
 import { getAuthPool } from '../persistence/auth-pool.js';
 import { getOnboardingState } from '../persistence/tenant-onboarding.js';
@@ -389,6 +391,8 @@ if (env.NODE_ENV !== 'test') {
 export const app = buildApp();
 
 function registerOperationalDefaults(): void {
+  installStackAdapters();
+  registerBatonEventContract();
   registerDefaultCanaryThresholds();
   registerDefaultAlarms();
 }

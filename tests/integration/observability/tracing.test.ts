@@ -12,8 +12,8 @@
 //   6. Persistence failure does not bubble to caller.
 //   7. querySampledTraces filters by tenantId / op / outcome.
 
+import { withResourceBudget } from '@stack/aegis';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { withResourceBudget } from '../../../src/observability/aegis/index.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { getPool } from '../../../src/persistence/pool.js';
 import {

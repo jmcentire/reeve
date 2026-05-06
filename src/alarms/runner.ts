@@ -2,8 +2,8 @@
 // dispatch action if tripped (state-based: suppress while currently
 // firing; re-fire only after clear + cooldown). Sim-vetted V1.
 
-import { BudgetExceededError } from '../observability/aegis/errors.js';
-import { withResourceBudget } from '../observability/aegis/index.js';
+import { BudgetExceededError } from '@stack/aegis';
+import { withResourceBudget } from '@stack/aegis';
 import { logger } from '../observability/logger.js';
 import { isCurrentlyFiring, tryClaimFire, tryMarkCleared } from '../persistence/alarm-state.js';
 import { dispatchAction } from './dispatch.js';

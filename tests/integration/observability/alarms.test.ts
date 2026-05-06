@@ -12,6 +12,7 @@
 //      without dispatching.
 //   7. dispatch with action 'emit-baton' calls the configured client.
 
+import { __test_clearContractRegistry } from '@stack/covenant';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   __test_clearAlarmRegistry,
@@ -20,7 +21,6 @@ import {
   runAllAlarmsOnce,
   setAlarmBatonClient,
 } from '../../../src/alarms/index.js';
-import { __test_clearContractRegistry } from '../../../src/covenant/index.js';
 import {
   MemoryBatonClient,
   __test_resetBatonEmitRegistration,

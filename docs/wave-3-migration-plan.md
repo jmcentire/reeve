@@ -1,7 +1,9 @@
 # Wave 3 Migration Plan — Reeve adopts extracted stack libraries
 
-**Status:** ready to execute when all 5 component extractions complete
-(aegis, covenant, vigil, scram, witness).
+**Status:** E1 SHIPPED 2026-05-06. covenant + aegis are now consumed
+from `@stack/covenant` and `@stack/aegis` (git+https tags v0.1.1).
+Witness, vigil, scram still tracked as forward-looking integrations
+(see E2/E3 below).
 
 **Why batched:** half-migrating Reeve while staging is live risks
 incomplete dependency states. Cut all 5 in one commit; verify; deploy
@@ -9,11 +11,11 @@ together.
 
 ## Pre-requisites
 
-- [ ] aegis at github.com/jmcentire/aegis (Wave 1)
-- [x] covenant at github.com/jmcentire/covenant (Wave 1; v0.1.0)
-- [x] vigil at github.com/jmcentire/vigil (Wave 1; v0.1.0)
-- [ ] scram at github.com/jmcentire/scram (Wave 2)
-- [ ] witness at github.com/jmcentire/witness (Wave 2)
+- [x] aegis at github.com/jmcentire/aegis (Wave 1; v0.1.1 flattened)
+- [x] covenant at github.com/jmcentire/covenant (Wave 1; v0.1.1 flattened)
+- [x] vigil at github.com/jmcentire/vigil (Wave 1; v0.1.0 — Python only, no Reeve npm consumption)
+- [x] scram at github.com/jmcentire/scram (Wave 2; v0.1.0 — Python only)
+- [x] witness at github.com/jmcentire/witness (Wave 2; v0.1.1 flattened)
 
 ## E1 — covenant import migration
 

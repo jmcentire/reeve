@@ -12,14 +12,14 @@
 //      flips budgetExhausted=true; 5th does not.
 //   8. Different env yields independent budget counts (windowed by env).
 
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { z } from 'zod';
 import {
   __test_clearContractRegistry,
   __test_setEnv,
   registerContract,
   validate,
-} from '../../../src/covenant/index.js';
+} from '@stack/covenant';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { countRecentViolations } from '../../../src/persistence/contract-violations.js';
 import { getPool } from '../../../src/persistence/pool.js';
