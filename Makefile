@@ -9,6 +9,7 @@ export DATABASE_URL
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
         verify build hooks-install \
         preflight containment-probe pre-deploy \
+        ledger-publish ledger-publish-dry-run \
         migrate migrate-create migrate-status migrate-rollback psql \
         deploy-staging clean docker-up docker-down
 
@@ -27,6 +28,8 @@ help:
 	@echo "  lint-fix           Auto-fix lint issues"
 	@echo "  type-check         Run TypeScript type checker"
 	@echo "  build              Compile TypeScript to dist/"
+	@echo "  ledger-publish     Publish ledger-schemas/ to Ledger + Baton"
+	@echo "  ledger-publish-dry-run  Verify Ledger + Baton generated files are current"
 	@echo "  migrate            Apply pending DB migrations"
 	@echo "  migrate-create     Create a new migration (NAME=...)"
 	@echo "  migrate-status     Show migration status"
@@ -60,8 +63,14 @@ containment-probe:
 	@DATABASE_URL="$(TEST_DATABASE_URL)" npx tsx scripts/containment-probe.ts
 
 # Composite gate run before any deploy. Fails fast if the environment is bad.
-pre-deploy: preflight verify
+pre-deploy: preflight ledger-publish-dry-run verify
 	@echo "Pre-deploy gate clean. Safe to deploy."
+
+ledger-publish:
+	@ops/scripts/ledger-publish.sh
+
+ledger-publish-dry-run:
+	@ops/scripts/ledger-publish.sh --dry-run
 
 dev:
 	npm run dev
