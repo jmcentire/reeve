@@ -8,10 +8,12 @@
 //   - @stack/covenant: CovenantLogger → Reeve's pino logger
 
 import { setLogger, setViolationStore } from '@stack/covenant';
+import { setStore as setWitnessStore } from '@stack/witness';
 import type { TenantId } from '../domain/types.js';
 import { countRecentViolations, insertViolation } from '../persistence/contract-violations.js';
 import { installAegisObserver } from './aegis-observer.js';
 import { logger } from './logger.js';
+import { reevePgWitnessStore } from './witness/store.js';
 
 let installed = false;
 
@@ -34,6 +36,10 @@ export function installStackAdapters(): void {
     countRecent: countRecentViolations,
   });
   setLogger(logger);
+  // @stack/witness: pg-backed DecisionStore so witness decisions
+  // persist across Reeve restarts and can be queried by the operator
+  // review queue UI.
+  setWitnessStore(reevePgWitnessStore);
   installed = true;
 }
 

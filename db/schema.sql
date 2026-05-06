@@ -1427,6 +1427,40 @@ ALTER TABLE ONLY public.voice_calls FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: witness_decisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.witness_decisions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    kind text NOT NULL,
+    input jsonb NOT NULL,
+    response_shape jsonb NOT NULL,
+    authorized_roles text[] NOT NULL,
+    surfaces text[] NOT NULL,
+    context_hash text,
+    requires_two_person boolean DEFAULT false NOT NULL,
+    timeout_at timestamp with time zone NOT NULL,
+    ack_at timestamp with time zone,
+    ack_surface text,
+    ack_operator text,
+    fallback_fired_at timestamp with time zone,
+    first_operator text,
+    first_at timestamp with time zone,
+    first_rationale text,
+    first_answer jsonb,
+    second_operator text,
+    second_at timestamp with time zone,
+    second_rationale text,
+    second_answer jsonb,
+    status text DEFAULT 'open'::text NOT NULL,
+    closed_reason text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    closed_at timestamp with time zone,
+    CONSTRAINT witness_decisions_status_check CHECK ((status = ANY (ARRAY['open'::text, 'approved'::text, 'rejected'::text, 'cancelled'::text, 'timeout'::text, 'context_changed'::text])))
+);
+
+
+--
 -- Name: events chain_seq; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -2007,6 +2041,14 @@ ALTER TABLE ONLY public.vendors
 
 ALTER TABLE ONLY public.voice_calls
     ADD CONSTRAINT voice_calls_pkey PRIMARY KEY (tenant_id, external_call_id);
+
+
+--
+-- Name: witness_decisions witness_decisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.witness_decisions
+    ADD CONSTRAINT witness_decisions_pkey PRIMARY KEY (id);
 
 
 --
@@ -2826,6 +2868,27 @@ CREATE INDEX voice_calls_conversation_idx ON public.voice_calls USING btree (ten
 --
 
 CREATE INDEX voice_calls_customer_idx ON public.voice_calls USING btree (tenant_id, customer_id);
+
+
+--
+-- Name: witness_decisions_awaiting_second_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX witness_decisions_awaiting_second_idx ON public.witness_decisions USING btree (kind, first_at DESC) WHERE ((status = 'open'::text) AND (first_operator IS NOT NULL));
+
+
+--
+-- Name: witness_decisions_kind_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX witness_decisions_kind_idx ON public.witness_decisions USING btree (kind, created_at DESC);
+
+
+--
+-- Name: witness_decisions_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX witness_decisions_open_idx ON public.witness_decisions USING btree (status, timeout_at) WHERE (status = 'open'::text);
 
 
 --
@@ -4490,4 +4553,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260506051358'),
     ('20260506053531'),
     ('20260506053857'),
-    ('20260506133113');
+    ('20260506133113'),
+    ('20260506140000');
