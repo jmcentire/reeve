@@ -9,9 +9,11 @@ its job correctly."
 
 | Endpoint | Check | 503 means |
 |----------|-------|-----------|
-| `GET /smoke/audit-chain-intact` | Last 10 events' hash chain links correctly | Tessera diverged; investigate |
-| `GET /smoke/stack-mode-nominal` | system_mode is fresh + non-emergency | Slice-0.5 aggregator stale, OR cluster is in manual-only / emergency-readonly |
+| `GET /smoke/audit-chain-intact` | events table schema sanity (RLS-safe) | Migration didn't run; rolled back partial |
+| `GET /smoke/stack-mode-nominal` | system_mode is fresh + non-emergency | Slice-0.5 aggregator stale, OR cluster in manual-only / emergency-readonly |
 | `GET /smoke/registries-populated` | Slice-5 thresholds and slice-6 alarms have entries | Misconfiguration — registries not initialized at startup |
+| `GET /smoke/manifest-quarantine-bounded` | < 10 rows quarantined in operation_manifest | Recovery broken; manual triage needed |
+| `GET /smoke/contract-violations-bounded` | < 50 covenant violations per hour | Egress contracts firing too often; aggregate signal |
 
 Each endpoint returns:
 ```json

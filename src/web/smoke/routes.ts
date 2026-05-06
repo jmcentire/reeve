@@ -16,6 +16,8 @@ import { listCanaryThresholds } from '../../canary/index.js';
 import { logger } from '../../observability/logger.js';
 import { getSystemMode } from '../../observability/stack-health/index.js';
 import { getAuthPool } from '../../persistence/auth-pool.js';
+import { countRecentViolations } from '../../persistence/contract-violations.js';
+import { countByStatus } from '../../persistence/operation-manifest.js';
 
 type SmokeBody = {
   readonly status: 'ok' | 'degraded';
@@ -106,10 +108,74 @@ async function registriesPopulated(c: Context): Promise<Response> {
   return c.json(body);
 }
 
+// Smoke 4: operation_manifest doesn't have an unbounded quarantine
+// queue. If quarantined rows pile up, recovery is broken — a deploy
+// shouldn't promote.
+async function manifestQuarantineBounded(c: Context): Promise<Response> {
+  const QUARANTINE_THRESHOLD = 10;
+  try {
+    const count = await countByStatus('quarantined');
+    const ok = count < QUARANTINE_THRESHOLD;
+    const body: SmokeBody = {
+      status: ok ? 'ok' : 'degraded',
+      check: 'manifest-quarantine-bounded',
+      detail: { quarantined_count: count, threshold: QUARANTINE_THRESHOLD },
+    };
+    if (!ok) {
+      logger.warn({ check: 'manifest-quarantine-bounded', count }, 'smoke.failed');
+      return c.json(body, 503);
+    }
+    return c.json(body);
+  } catch (err) {
+    const detail = { error: err instanceof Error ? err.message : String(err) };
+    logger.error({ check: 'manifest-quarantine-bounded', ...detail }, 'smoke.error');
+    return c.json({ status: 'degraded', check: 'manifest-quarantine-bounded', detail }, 503);
+  }
+}
+
+// Smoke 5: contract violation rate is bounded across all contracts.
+// Catches "covenant is firing too much" cases that individual
+// budget-exhausted alarms might miss because each individual
+// contract is below its own threshold but the aggregate is high.
+async function contractViolationsBounded(c: Context): Promise<Response> {
+  const TOTAL_THRESHOLD_PER_HOUR = 50;
+  try {
+    const env = process.env.NODE_ENV === 'production' ? 'prod' : 'staging';
+    // Aggregate across all contracts; query by checking the union of
+    // recent violations. countRecentViolations is per-contract; for
+    // the aggregate we'd need a different query. V1: take known
+    // contracts (covenant has only the Baton egress contract today;
+    // expand as more contracts register).
+    const batonShape = await countRecentViolations({
+      contractId: 'reeve.baton.event.shape',
+      environment: env,
+      windowMs: 60 * 60_000,
+    });
+    const total = batonShape;
+    const ok = total < TOTAL_THRESHOLD_PER_HOUR;
+    const body: SmokeBody = {
+      status: ok ? 'ok' : 'degraded',
+      check: 'contract-violations-bounded',
+      detail: { total_per_hour: total, threshold: TOTAL_THRESHOLD_PER_HOUR, env },
+    };
+    if (!ok) {
+      logger.warn({ check: 'contract-violations-bounded', total }, 'smoke.failed');
+      return c.json(body, 503);
+    }
+    return c.json(body);
+  } catch (err) {
+    const detail = { error: err instanceof Error ? err.message : String(err) };
+    logger.error({ check: 'contract-violations-bounded', ...detail }, 'smoke.error');
+    return c.json({ status: 'degraded', check: 'contract-violations-bounded', detail }, 503);
+  }
+}
+
 export function smokeRoutes(): Hono {
   const app = new Hono();
   app.get('/audit-chain-intact', auditChainIntact);
   app.get('/stack-mode-nominal', stackModeNominal);
   app.get('/registries-populated', registriesPopulated);
+  app.get('/manifest-quarantine-bounded', manifestQuarantineBounded);
+  app.get('/contract-violations-bounded', contractViolationsBounded);
   return app;
 }

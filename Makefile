@@ -66,6 +66,11 @@ containment-probe:
 pre-deploy: preflight ledger-publish-dry-run verify
 	@echo "Pre-deploy gate clean. Safe to deploy."
 
+# Operational ping of the Exemplar stack from Reeve's POV. Hits each
+# component's health endpoint, reports status. STACK_ENV=local|staging|prod.
+stack-status:
+	@./scripts/stack-status.sh
+
 ledger-publish:
 	@ops/scripts/ledger-publish.sh
 
