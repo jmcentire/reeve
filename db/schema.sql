@@ -532,7 +532,8 @@ CREATE TABLE public.events (
     occurred_at timestamp with time zone DEFAULT now() NOT NULL,
     prev_hash text,
     this_hash text DEFAULT ''::text NOT NULL,
-    chain_seq bigint NOT NULL
+    chain_seq bigint NOT NULL,
+    chronicler_shipped_at timestamp with time zone
 );
 
 ALTER TABLE ONLY public.events FORCE ROW LEVEL SECURITY;
@@ -2426,6 +2427,13 @@ CREATE INDEX external_payments_external_customer_idx ON public.external_payments
 --
 
 CREATE INDEX external_payments_validity_idx ON public.external_payments USING btree (tenant_id, external_vendor, external_id, valid_from DESC);
+
+
+--
+-- Name: idx_events_chronicler_unshipped; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_events_chronicler_unshipped ON public.events USING btree (occurred_at) WHERE (chronicler_shipped_at IS NULL);
 
 
 --
@@ -4481,4 +4489,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260506050051'),
     ('20260506051358'),
     ('20260506053531'),
-    ('20260506053857');
+    ('20260506053857'),
+    ('20260506133113');

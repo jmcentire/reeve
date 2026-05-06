@@ -31,12 +31,14 @@ import {
   type PricingBootstrapJobData,
   runPricingBootstrapJob,
 } from './pricing-bootstrap-from-onboarding.js';
+import { shipEventsToChronicler } from './ship-to-chronicler.js';
 
 const GMAIL_CYCLE_NAME = 'reeve.poll-gmail-all-tenants';
 const CALENDAR_CYCLE_NAME = 'reeve.poll-calendar-all-tenants';
 const OUTBOUND_CYCLE_NAME = 'reeve.ship-outbound-actions';
 const DRAFT_CYCLE_NAME = 'reeve.draft-pending-messages';
 const MORNING_SUMMARY_CYCLE_NAME = 'reeve.morning-summary';
+const CHRONICLER_SHIP_CYCLE_NAME = 'reeve.ship-to-chronicler';
 const DEFAULT_CRON = '* * * * *'; // every minute
 // Morning summary fires at the top of each quarter hour. Tenant-local
 // 6 AM lands in the 06:00–06:14 window for everyone, regardless of
@@ -52,6 +54,8 @@ export interface StartSchedulerOptions {
   readonly calendarCron?: string;
   // Override the outbound cron (tests). Default: every minute.
   readonly outboundCron?: string;
+  // Override the chronicler-shipper cron (tests). Default: every minute.
+  readonly chroniclerShipCron?: string;
   // Override the draft cron (tests). Default: every minute.
   readonly draftCron?: string;
   // Override the morning-summary cron (tests). Default: every 15 minutes.
@@ -196,18 +200,35 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     }
   });
 
+  // Chronicler shipper: every 60s, batch un-shipped events to the
+  // canonical Chronicler webhook. No-ops when CHRONICLER_HTTP_URL is
+  // unset; resumes when configured.
+  await boss.work(CHRONICLER_SHIP_CYCLE_NAME, async () => {
+    try {
+      const result = await shipEventsToChronicler();
+      if (result.attempted > 0) {
+        logger.info({ ...result }, 'chronicler-shipper.cycle_complete');
+      }
+    } catch (err) {
+      logger.error({ err }, 'chronicler-shipper cycle failed');
+      throw err;
+    }
+  });
+
   const gmailCron = options.gmailCron ?? DEFAULT_CRON;
   const calendarCron = options.calendarCron ?? DEFAULT_CRON;
   const outboundCron = options.outboundCron ?? DEFAULT_CRON;
   const draftCron = options.draftCron ?? DEFAULT_CRON;
   const morningSummaryCron = options.morningSummaryCron ?? MORNING_SUMMARY_CRON;
+  const chroniclerShipCron = options.chroniclerShipCron ?? DEFAULT_CRON;
   await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
   await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
   await boss.schedule(OUTBOUND_CYCLE_NAME, outboundCron);
   await boss.schedule(DRAFT_CYCLE_NAME, draftCron);
   await boss.schedule(MORNING_SUMMARY_CYCLE_NAME, morningSummaryCron);
+  await boss.schedule(CHRONICLER_SHIP_CYCLE_NAME, chroniclerShipCron);
   logger.info(
-    { gmailCron, calendarCron, outboundCron, draftCron, morningSummaryCron },
+    { gmailCron, calendarCron, outboundCron, draftCron, morningSummaryCron, chroniclerShipCron },
     'scheduler started; all cycles armed',
   );
 }
