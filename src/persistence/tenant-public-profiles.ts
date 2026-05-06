@@ -232,9 +232,7 @@ export async function getPublishedProfileBySlug(
 
 // Owner read: by tenant. Returns null when no profile row exists
 // yet (operator hasn't visited the editor).
-export async function getProfileByTenant(
-  tenantId: TenantId,
-): Promise<TenantPublicProfile | null> {
+export async function getProfileByTenant(tenantId: TenantId): Promise<TenantPublicProfile | null> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<Row>(
       `SELECT id, tenant_id, slug, tagline, description,

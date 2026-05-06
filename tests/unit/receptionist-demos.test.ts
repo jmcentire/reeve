@@ -62,8 +62,8 @@ describe('receptionist few-shot demonstrations in prompt', () => {
 
   it('renders a demonstrations block before the inbound when supplied', async () => {
     const demo: Demonstration = {
-      draftInput: { subject: 'Re: drain', body: "Bob will be there at 2." },
-      finalOutput: { subject: 'Re: drain', body: "Hey Jane—heading your way at 2pm. Bob" },
+      draftInput: { subject: 'Re: drain', body: 'Bob will be there at 2.' },
+      finalOutput: { subject: 'Re: drain', body: 'Hey Jane—heading your way at 2pm. Bob' },
       disposition: 'edited',
       decidedAt: new Date('2026-04-01T12:00:00Z'),
     };

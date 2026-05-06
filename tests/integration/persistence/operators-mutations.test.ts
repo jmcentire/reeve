@@ -4,6 +4,8 @@
 // management surface depends on.
 
 import { afterAll, describe, expect, it } from 'vitest';
+import { operatorId as toOperatorId } from '../../../src/domain/types.js';
+import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import {
   CannotChangeOwnerRoleError,
   CannotDeactivateSoleOwnerError,
@@ -16,9 +18,11 @@ import {
   setOperatorRole,
   transferOwnership,
 } from '../../../src/persistence/operators.js';
-import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
-import { closeAllPools, createTestTenant, registerTestHooks } from '../_helpers/db-test-fixtures.js';
-import { operatorId as toOperatorId } from '../../../src/domain/types.js';
+import {
+  closeAllPools,
+  createTestTenant,
+  registerTestHooks,
+} from '../_helpers/db-test-fixtures.js';
 
 registerTestHooks();
 

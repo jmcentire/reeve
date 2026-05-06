@@ -12,8 +12,8 @@
 //   forward path. Apprentice can train on operator transition
 //   patterns the same way it trains on action dispositions.
 
-import type { ActionId } from './actions.js';
 import type { CustomerId, OperatorId, TenantId } from '../domain/types.js';
+import type { ActionId } from './actions.js';
 import { appendEvent } from './events.js';
 import { withTenant } from './tenant-context.js';
 
@@ -107,10 +107,7 @@ export interface CreateTicketArgs {
   readonly proposedByActionId?: ActionId;
 }
 
-export async function createTicket(
-  tenantId: TenantId,
-  args: CreateTicketArgs,
-): Promise<Ticket> {
+export async function createTicket(tenantId: TenantId, args: CreateTicketArgs): Promise<Ticket> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<TicketRow>(
       `INSERT INTO tickets (
@@ -151,10 +148,7 @@ export async function createTicket(
   });
 }
 
-export async function getTicketById(
-  tenantId: TenantId,
-  id: TicketId,
-): Promise<Ticket | null> {
+export async function getTicketById(tenantId: TenantId, id: TicketId): Promise<Ticket | null> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<TicketRow>(
       `SELECT ${SELECT_COLUMNS} FROM tickets WHERE id = $1`,
@@ -238,13 +232,7 @@ export async function updateTicketStatus(
               updated_at = now()
         WHERE id = $5
         RETURNING ${SELECT_COLUMNS}`,
-      [
-        args.status,
-        completedAt,
-        cancelledAt,
-        args.cancellationReason ?? null,
-        id,
-      ],
+      [args.status, completedAt, cancelledAt, args.cancellationReason ?? null, id],
     );
     const row = result.rows[0];
     if (!row) throw new Error(`updateTicketStatus: ticket ${id} not found in tenant ${tenantId}`);

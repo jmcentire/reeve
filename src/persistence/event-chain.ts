@@ -86,10 +86,7 @@ export async function lockTenantChain(client: PgClient, tenantId: TenantId): Pro
 // ordering — earlier we used (occurred_at DESC, id DESC), but
 // JavaScript's millisecond-precision timestamps caused non-
 // deterministic head selection under ties, leading to forked chains.
-export async function getChainHead(
-  client: PgClient,
-  _tenantId: TenantId,
-): Promise<string | null> {
+export async function getChainHead(client: PgClient, _tenantId: TenantId): Promise<string | null> {
   // RLS scopes the query to the current tenant via app.current_tenant_id;
   // _tenantId is taken as evidence that the caller has set tenant
   // context (and is unused in the SQL itself).
@@ -189,7 +186,8 @@ export async function verifyEventChain(tenantId: TenantId): Promise<VerifyChainR
         chainedEvents: 0,
         preChainEvents,
         tamperedAtEventId: chainedById.values().next().value?.id ?? null,
-        tamperedReason: 'no chain root: every chained event has a prev_hash but no event has prev_hash=NULL',
+        tamperedReason:
+          'no chain root: every chained event has a prev_hash but no event has prev_hash=NULL',
       };
     }
 

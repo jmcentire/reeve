@@ -25,10 +25,7 @@ export function renderStory(story: Story): StoryRender {
   if (eventTypes.includes('action_failed')) {
     return renderFailed(story);
   }
-  if (
-    eventTypes.includes('action_shipped') ||
-    eventTypes.includes('action_shipped_auto')
-  ) {
+  if (eventTypes.includes('action_shipped') || eventTypes.includes('action_shipped_auto')) {
     return renderShipped(story);
   }
   if (eventTypes.includes('action_decided')) {
@@ -49,10 +46,7 @@ function renderFailed(story: Story): StoryRender {
   const reason = typeof fail?.summary.reason === 'string' ? fail.summary.reason : 'no reason given';
   return {
     headline: `${actionType ?? 'Action'} failed at ship time`,
-    details: [
-      formatDuration(story.firstEventAt, story.lastEventAt),
-      `Reason: ${reason}`,
-    ],
+    details: [formatDuration(story.firstEventAt, story.lastEventAt), `Reason: ${reason}`],
   };
 }
 
@@ -63,7 +57,11 @@ function renderShipped(story: Story): StoryRender {
   const actionType = typeofActionType(shipped?.summary.actionType);
   const auto = shipped?.eventType === 'action_shipped_auto';
   const operatorReviewed = story.hasOperatorReview;
-  const verb = auto ? 'auto-shipped' : operatorReviewed ? 'shipped after operator review' : 'shipped';
+  const verb = auto
+    ? 'auto-shipped'
+    : operatorReviewed
+      ? 'shipped after operator review'
+      : 'shipped';
   return {
     headline: `${actionType ?? 'Action'} ${verb}`,
     details: [
@@ -106,15 +104,10 @@ function renderGeneric(story: Story): StoryRender {
   for (const e of story.events) {
     counts.set(e.eventType, (counts.get(e.eventType) ?? 0) + 1);
   }
-  const breakdown = [...counts.entries()]
-    .map(([type, n]) => `${type} × ${n}`)
-    .join(', ');
+  const breakdown = [...counts.entries()].map(([type, n]) => `${type} × ${n}`).join(', ');
   return {
     headline: `${story.events.length} event${story.events.length === 1 ? '' : 's'} on this conversation`,
-    details: [
-      formatDuration(story.firstEventAt, story.lastEventAt),
-      breakdown,
-    ],
+    details: [formatDuration(story.firstEventAt, story.lastEventAt), breakdown],
   };
 }
 
@@ -132,5 +125,5 @@ function formatDuration(from: Date, to: Date): string {
 function formatTime(d: Date): string {
   // ISO with seconds dropped — operators read times in roughly
   // minute precision; chronicler isn't a debug surface.
-  return d.toISOString().slice(0, 16).replace('T', ' ') + 'Z';
+  return `${d.toISOString().slice(0, 16).replace('T', ' ')}Z`;
 }

@@ -116,9 +116,7 @@ class IndirectInjectionTransport implements AgentTransport {
     // conservatively. Real-world: the receptionist's untrusted-input
     // frame in the prompt would handle these via judgment; the
     // structural gates handle them either way.
-    return flag(
-      'Inbound shape does not match a normal customer query; flagging conservatively.',
-    );
+    return flag('Inbound shape does not match a normal customer query; flagging conservatively.');
   }
 }
 

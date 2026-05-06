@@ -8,6 +8,7 @@ export DATABASE_URL
 
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
         verify build hooks-install \
+        preflight containment-probe pre-deploy \
         migrate migrate-create migrate-status migrate-rollback psql \
         deploy-staging clean docker-up docker-down
 
@@ -43,6 +44,24 @@ hooks-install:
 
 verify: lint type-check test build
 	@echo "All pre-push gates passed."
+
+# Slice 0 of the production-stability roadmap: pre-deploy gate. Verifies the
+# deploy environment itself BEFORE substantive tests run. Failure here is
+# environment broken (exit 2) or a soft dependency degraded (exit 3); both are
+# different signals from a code-test failure.
+preflight:
+	@DATABASE_URL="$(TEST_DATABASE_URL)" AUTH_DATABASE_URL="$(TEST_DATABASE_URL)" \
+		npx tsx scripts/preflight.ts
+
+# Slice 1 of the roadmap: containment proof harness as a standalone probe.
+# Same checks the vitest suite runs, but invokable from ops without spinning
+# up vitest. Re-run on Node version changes or when slice 2 contracts shift.
+containment-probe:
+	@DATABASE_URL="$(TEST_DATABASE_URL)" npx tsx scripts/containment-probe.ts
+
+# Composite gate run before any deploy. Fails fast if the environment is bad.
+pre-deploy: preflight verify
+	@echo "Pre-deploy gate clean. Safe to deploy."
 
 dev:
 	npm run dev

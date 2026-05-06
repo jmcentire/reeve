@@ -81,10 +81,7 @@ describe('runAnalystTurn — happy path', () => {
       question: 'How big is the review queue?',
     });
     expect(result.analysis.answer).toBe('Queue is empty (0 pending actions).');
-    expect(result.analysis.toolsCalled).toEqual([
-      'query_review_queue_depth',
-      'save_analysis',
-    ]);
+    expect(result.analysis.toolsCalled).toEqual(['query_review_queue_depth', 'save_analysis']);
     expect(result.analysis.structuredData).toEqual({ total_pending: 0 });
     expect(result.analysis.tokensIn).toBe(130);
     expect(result.analysis.tokensOut).toBe(30);
@@ -191,9 +188,7 @@ describe('cross-tenant isolation', () => {
     });
     const t = new ScriptedTransport();
     t.responses.push({
-      toolUses: [
-        { toolName: 'save_analysis', input: { answer: 'a-answer' } },
-      ],
+      toolUses: [{ toolName: 'save_analysis', input: { answer: 'a-answer' } }],
       text: null,
       stopReason: 'tool_use',
       usage: { inputTokens: 1, outputTokens: 1 },
@@ -209,8 +204,6 @@ describe('cross-tenant isolation', () => {
     // Tenant B: no rows.
     expect((await listBusinessAnalyses(b.id)).length).toBe(0);
     // Belt-and-suspenders: B's owner can also list (RLS filter).
-    expect(
-      (await listBusinessAnalyses(b.id, { askedByOperatorId: ownerB.id })).length,
-    ).toBe(0);
+    expect((await listBusinessAnalyses(b.id, { askedByOperatorId: ownerB.id })).length).toBe(0);
   });
 });

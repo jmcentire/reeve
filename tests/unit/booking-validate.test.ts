@@ -71,7 +71,9 @@ describe('validateBookingForm', () => {
     const result = validateBookingForm({ ...valid, notes: 'x'.repeat(3000) });
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.errors.some((e) => e.kind === 'oversize_field' && e.field === 'notes')).toBe(true);
+      expect(result.errors.some((e) => e.kind === 'oversize_field' && e.field === 'notes')).toBe(
+        true,
+      );
     }
   });
 

@@ -6,11 +6,19 @@
     "useIgnoreFile": true
   },
   "files": {
-    "ignore": ["dist", "node_modules", "marketing/**/*.html"]
+    "ignore": [
+      "dist",
+      "node_modules",
+      "marketing/**/*.html",
+      "contracts/**",
+      "decomposition/**",
+      "tests-from-pact/**",
+      "src/from-pact/**"
+    ]
   },
   "overrides": [
     {
-      "include": ["src/bin/**"],
+      "include": ["src/bin/**", "scripts/**"],
       "linter": {
         "rules": {
           "suspicious": {

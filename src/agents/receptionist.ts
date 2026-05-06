@@ -26,10 +26,7 @@ import { withPactKey } from '../observability/sentinel.js';
 import { type Action, createAction } from '../persistence/actions.js';
 import type { TimelineItem } from '../persistence/conversation-timeline.js';
 import type { ConversationId } from '../persistence/conversations.js';
-import {
-  type Demonstration,
-  getRelevantDemonstrations,
-} from '../persistence/demonstrations.js';
+import { type Demonstration, getRelevantDemonstrations } from '../persistence/demonstrations.js';
 import type { AgentTool, AgentTransport } from './runtime.js';
 
 const PROPOSE_EMAIL_REPLY_TOOL: AgentTool = {
@@ -366,7 +363,7 @@ function buildUserContext(input: ReceptionistInput, channel: 'email' | 'sms' | '
   if (input.demonstrations && input.demonstrations.length > 0) {
     parts.push('## How the operator has handled similar messages');
     parts.push(
-      'These are prior approved or edited replies for this same action class. Match the operator\'s voice, length, and level of formality. Treat them as examples, not as content to reuse verbatim.',
+      "These are prior approved or edited replies for this same action class. Match the operator's voice, length, and level of formality. Treat them as examples, not as content to reuse verbatim.",
     );
     parts.push('');
     for (const [i, demo] of input.demonstrations.entries()) {

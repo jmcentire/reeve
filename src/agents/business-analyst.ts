@@ -28,10 +28,7 @@ import {
   queueDepth,
   revenueSummary,
 } from '../persistence/analyst-projections.js';
-import {
-  type BusinessAnalysis,
-  saveBusinessAnalysis,
-} from '../persistence/business-analyses.js';
+import { type BusinessAnalysis, saveBusinessAnalysis } from '../persistence/business-analyses.js';
 import type { AgentTool, AgentTransport, AgentTurnResult } from './runtime.js';
 
 const MAX_TURNS = 6;

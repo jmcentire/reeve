@@ -2,13 +2,13 @@
 // checks; no DB. The integration tests cover persistence behavior.
 
 import { describe, expect, it } from 'vitest';
+import { operatorId, tenantId } from '../../src/domain/types.ts';
 import {
+  type OperatorInvite,
   generateInviteToken,
   hashInviteToken,
   statusOfInvite,
-  type OperatorInvite,
 } from '../../src/persistence/operator-invites.ts';
-import { operatorId, tenantId } from '../../src/domain/types.ts';
 
 describe('generateInviteToken', () => {
   it('produces a 64-character hex string (32 random bytes)', () => {

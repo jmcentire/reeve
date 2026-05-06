@@ -5,16 +5,12 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryEmailSender } from '../../src/adapters/email/memory.js';
-import type {
-  AgentTransport,
-  AgentTurnArgs,
-  AgentTurnResult,
-} from '../../src/agents/runtime.js';
+import type { AgentTransport, AgentTurnArgs, AgentTurnResult } from '../../src/agents/runtime.js';
 import { closeAuthPool } from '../../src/persistence/auth-pool.js';
 import { lookupOperatorByEmail } from '../../src/persistence/operators.js';
 import {
-  upsertProfile,
   setProfilePublished,
+  upsertProfile,
 } from '../../src/persistence/tenant-public-profiles.js';
 import { setTenantPublicContact } from '../../src/persistence/tenants.js';
 import { createAuthFlows } from '../../src/web/auth/flows.js';
@@ -69,8 +65,7 @@ beforeEach(() => {
 const uniq = (label: string) =>
   `${label}-${Math.random().toString(36).slice(2, 10)}@example.invalid`;
 
-const slug = (label: string) =>
-  `${label}-${Math.random().toString(36).slice(2, 8)}`.toLowerCase();
+const slug = (label: string) => `${label}-${Math.random().toString(36).slice(2, 8)}`.toLowerCase();
 
 interface PublishedAuth {
   readonly cookie: string;

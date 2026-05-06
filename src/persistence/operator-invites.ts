@@ -12,12 +12,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import type {
-  Operator,
-  OperatorId,
-  OperatorRole,
-  TenantId,
-} from '../domain/types.js';
+import type { Operator, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
 import { operatorId as toOperatorId, tenantId as toTenantId } from '../domain/types.js';
 import { getAuthPool } from './auth-pool.js';
 import { withTenant } from './tenant-context.js';
@@ -161,14 +156,7 @@ export async function createInvite(
            (tenant_id, email, role, display_name, invited_by, token_hash)
          VALUES ($1, lower($2), $3, $4, $5, $6)
          RETURNING ${INVITE_COLUMNS}`,
-        [
-          tenantId,
-          input.email,
-          input.role,
-          input.displayName ?? null,
-          input.invitedBy,
-          tokenHash,
-        ],
+        [tenantId, input.email, input.role, input.displayName ?? null, input.invitedBy, tokenHash],
       );
       const row = result.rows[0];
       if (!row) throw new Error('insert operator_invite returned no row');

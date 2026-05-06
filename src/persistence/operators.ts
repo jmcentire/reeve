@@ -166,14 +166,16 @@ export async function lookupOperatorByEmail(email: string): Promise<Operator | n
 
 export class CannotChangeOwnerRoleError extends Error {
   constructor() {
-    super("the owner role cannot be changed via setOperatorRole; use transferOwnership instead");
+    super('the owner role cannot be changed via setOperatorRole; use transferOwnership instead');
     this.name = 'CannotChangeOwnerRoleError';
   }
 }
 
 export class CannotPromoteToOwnerError extends Error {
   constructor() {
-    super("operators cannot be promoted to 'owner' via setOperatorRole; use transferOwnership instead");
+    super(
+      "operators cannot be promoted to 'owner' via setOperatorRole; use transferOwnership instead",
+    );
     this.name = 'CannotPromoteToOwnerError';
   }
 }
@@ -318,7 +320,9 @@ export async function transferOwnership(
         throw new OperatorNotFoundError(args.currentOwnerId);
       }
       if (currentRow.role !== 'owner' || currentRow.status !== 'active') {
-        throw new TransferOwnershipMismatchError('the current owner is no longer active or not an owner');
+        throw new TransferOwnershipMismatchError(
+          'the current owner is no longer active or not an owner',
+        );
       }
 
       const targetResult = await client.query<OperatorRow>(

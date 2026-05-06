@@ -66,9 +66,9 @@ const ChainPage: FC<{ readonly operatorName: string }> = ({ operatorName }) => (
       <main class="mx-auto max-w-2xl p-8">
         <h1 class="text-2xl font-semibold">Audit chain</h1>
         <p class="mt-1 text-sm text-stone-600">
-          Signed in as {operatorName}. Every event written to the audit log records the SHA-256
-          hash of its predecessor and its own hash. The verifier walks the chain and recomputes;
-          any mismatch flags tampering.
+          Signed in as {operatorName}. Every event written to the audit log records the SHA-256 hash
+          of its predecessor and its own hash. The verifier walks the chain and recomputes; any
+          mismatch flags tampering.
         </p>
         <div class="mt-6">
           <button

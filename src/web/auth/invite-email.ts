@@ -65,7 +65,7 @@ export function renderInviteText(body: InviteBody): string {
     '',
     `${body.inviterDisplayName} has invited you to ${body.tenantName} on Reeve as a ${ROLE_LABEL[body.role]}.`,
     '',
-    `Accept the invite here:`,
+    'Accept the invite here:',
     body.acceptUrl,
     '',
     `This link expires ${formatExpiry(body.expiresAt)} and can be used once.`,

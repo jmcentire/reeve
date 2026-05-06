@@ -16,19 +16,14 @@
 import { type Context, Hono } from 'hono';
 import type { FC } from 'hono/jsx';
 import type { EmailSender } from '../../adapters/email/interface.js';
-import type {
-  Operator,
-  OperatorId,
-  OperatorRole,
-  TenantId,
-} from '../../domain/types.js';
+import type { Operator, OperatorId, OperatorRole, TenantId } from '../../domain/types.js';
 import { operatorId as toOperatorId } from '../../domain/types.js';
 import { logger } from '../../observability/logger.js';
 import { appendEvent } from '../../persistence/events.js';
 import {
-  type OperatorInvite,
   DuplicatePendingInviteError,
   InviteNotFoundError,
+  type OperatorInvite,
   OwnerRoleNotInvitableError,
   createInvite,
   listOperatorInvites,
@@ -48,8 +43,8 @@ import {
   transferOwnership,
 } from '../../persistence/operators.js';
 import { getTenantById } from '../../persistence/tenants.js';
-import { requireRole } from '../auth/middleware.js';
 import { sendInviteEmail } from '../auth/invite-email.js';
+import { requireRole } from '../auth/middleware.js';
 
 export interface TeamRoutesConfig {
   readonly emailSender: EmailSender;
@@ -193,7 +188,11 @@ export function teamRoutes(config: TeamRoutesConfig): Hono {
 
     try {
       const oldOperator = await getOperatorById(auth.tenantId, operatorIdTyped);
-      const updated = await setOperatorRole(auth.tenantId, operatorIdTyped, newRole as OperatorRole);
+      const updated = await setOperatorRole(
+        auth.tenantId,
+        operatorIdTyped,
+        newRole as OperatorRole,
+      );
       await appendEvent(auth.tenantId, {
         eventType: 'operator_role_changed',
         actor: `operator:${auth.operator.id}`,
@@ -477,12 +476,7 @@ const TeamPage: FC<Omit<TeamSectionProps, 'banner'>> = (props) => (
   </html>
 );
 
-const TeamSection: FC<TeamSectionProps> = ({
-  operators,
-  invites,
-  currentOperatorId,
-  banner,
-}) => {
+const TeamSection: FC<TeamSectionProps> = ({ operators, invites, currentOperatorId, banner }) => {
   const pending = invites.filter((i) => statusOfInvite(i) === 'pending');
   const recent = invites.filter((i) => statusOfInvite(i) !== 'pending').slice(0, 10);
   return (
@@ -575,8 +569,7 @@ const TeamSection: FC<TeamSectionProps> = ({
               <div class="flex flex-col">
                 <span class="font-medium">{op.displayName}</span>
                 <span class="text-xs text-stone-500">
-                  {op.email} · joined{' '}
-                  {(op.joinedAt ?? op.createdAt).toISOString().slice(0, 10)}
+                  {op.email} · joined {(op.joinedAt ?? op.createdAt).toISOString().slice(0, 10)}
                   {op.id === currentOperatorId ? ' · you' : ''}
                 </span>
               </div>

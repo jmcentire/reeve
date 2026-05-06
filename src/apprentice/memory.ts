@@ -12,18 +12,16 @@
 // hypervisor's phase-state read paths to be exercised end-to-end
 // without standing up the real apprentice service.
 
+import type { ApprenticeClient } from './client.js';
 import type {
-  ApprenticeClient,
-} from './client.js';
-import {
-  type ApprenticePhase,
-  type FeedbackRecord,
-  type FeedbackResponse,
-  type RunInput,
-  type RunResult,
-  type SkillName,
-  type SkillStatus,
-  type StatusReport,
+  ApprenticePhase,
+  FeedbackRecord,
+  FeedbackResponse,
+  RunInput,
+  RunResult,
+  SkillName,
+  SkillStatus,
+  StatusReport,
 } from './types.js';
 
 interface SkillState {
@@ -76,9 +74,7 @@ export class MemoryApprenticeClient implements ApprenticeClient {
     const score = FEEDBACK_SCORE[feedback.feedback_type];
     state.decisions += 1;
     state.rollingScore =
-      state.decisions === 1
-        ? score
-        : state.rollingScore * (1 - EMA_ALPHA) + score * EMA_ALPHA;
+      state.decisions === 1 ? score : state.rollingScore * (1 - EMA_ALPHA) + score * EMA_ALPHA;
     this.#maybeProgressPhase(state);
     return { status: 'recorded', match_score: score };
   }
@@ -113,10 +109,12 @@ export class MemoryApprenticeClient implements ApprenticeClient {
   // ---- Test introspection ----
 
   __runsFor(skill: SkillName): readonly { request_id: string; input: unknown }[] {
-    return this.#runs.filter((r) => r.skill === skill).map((r) => ({
-      request_id: r.request_id,
-      input: r.input,
-    }));
+    return this.#runs
+      .filter((r) => r.skill === skill)
+      .map((r) => ({
+        request_id: r.request_id,
+        input: r.input,
+      }));
   }
 
   __setSkillPhase(skill: SkillName, phase: ApprenticePhase): void {

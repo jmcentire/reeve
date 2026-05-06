@@ -5,11 +5,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryEmailSender } from '../../src/adapters/email/memory.js';
-import type {
-  AgentTransport,
-  AgentTurnArgs,
-  AgentTurnResult,
-} from '../../src/agents/runtime.js';
+import type { AgentTransport, AgentTurnArgs, AgentTurnResult } from '../../src/agents/runtime.js';
 import { closeAuthPool } from '../../src/persistence/auth-pool.js';
 import { createOperator, lookupOperatorByEmail } from '../../src/persistence/operators.js';
 import { createAuthFlows } from '../../src/web/auth/flows.js';

@@ -19,8 +19,8 @@ import { logger } from '../../observability/logger.js';
 import { appendAuthEvent } from '../../persistence/auth-events.js';
 import { appendEvent } from '../../persistence/events.js';
 import {
-  type OperatorInvite,
   InviteNotFoundError,
+  type OperatorInvite,
   TenantAlreadyHasOwnerError,
   acceptInvite,
   getInviteByToken,
@@ -44,7 +44,9 @@ export function acceptInviteRoutes(config: AcceptInviteRoutesConfig): Hono {
       return c.html(<InviteInvalidPage />, 400);
     }
     const tenant = await getTenantById(invite.tenantId);
-    return c.html(<AcceptInviteForm invite={invite} tenantName={tenant?.name ?? 'a Reeve tenant'} />);
+    return c.html(
+      <AcceptInviteForm invite={invite} tenantName={tenant?.name ?? 'a Reeve tenant'} />,
+    );
   });
 
   app.post('/accept-invite/:token', async (c) => {
@@ -107,7 +109,10 @@ export function acceptInviteRoutes(config: AcceptInviteRoutesConfig): Hono {
         { err: err instanceof Error ? err.message : String(err) },
         'accept-invite: unexpected failure',
       );
-      return c.html(<InviteInvalidPage reason="Something went wrong. Try the link again, or ask the inviter to resend." />, 500);
+      return c.html(
+        <InviteInvalidPage reason="Something went wrong. Try the link again, or ask the inviter to resend." />,
+        500,
+      );
     }
   });
 
@@ -195,7 +200,7 @@ const InviteInvalidPage: FC<{ readonly reason?: string }> = ({ reason }) => (
         <h1 class="text-2xl font-semibold">Invite link invalid</h1>
         <p class="mt-2 text-sm text-stone-600">
           {reason ??
-            "This invite link is invalid, expired, already used, or has been revoked. Ask whoever invited you to send a fresh link."}
+            'This invite link is invalid, expired, already used, or has been revoked. Ask whoever invited you to send a fresh link.'}
         </p>
       </main>
     </body>

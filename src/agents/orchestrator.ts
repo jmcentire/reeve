@@ -16,10 +16,7 @@ import {
 import { type Action, createAction } from '../persistence/actions.js';
 import type { ConversationId } from '../persistence/conversations.js';
 import { type MessageId, linkMessageToAction } from '../persistence/messages.js';
-import {
-  type AggregatedAssessment,
-  runInboundClassifiers,
-} from './inbound-classifier-registry.js';
+import { type AggregatedAssessment, runInboundClassifiers } from './inbound-classifier-registry.js';
 import { type ReceptionistRunResult, runReceptionist } from './receptionist.js';
 import type { AgentTransport } from './runtime.js';
 

@@ -60,14 +60,9 @@ export interface CustomerCounts {
   readonly windowDays: number;
 }
 
-export async function customerCount(
-  tenantId: TenantId,
-  windowDays = 30,
-): Promise<CustomerCounts> {
+export async function customerCount(tenantId: TenantId, windowDays = 30): Promise<CustomerCounts> {
   return withTenant(tenantId, async (client) => {
-    const totalRes = await client.query<{ c: string }>(
-      `SELECT count(*)::text AS c FROM customers`,
-    );
+    const totalRes = await client.query<{ c: string }>('SELECT count(*)::text AS c FROM customers');
     const newRes = await client.query<{ c: string }>(
       `SELECT count(*)::text AS c
          FROM customers
@@ -97,10 +92,7 @@ export interface RevenueSummary {
   readonly currency: string | null;
 }
 
-export async function revenueSummary(
-  tenantId: TenantId,
-  windowDays = 30,
-): Promise<RevenueSummary> {
+export async function revenueSummary(tenantId: TenantId, windowDays = 30): Promise<RevenueSummary> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<{
       gross: string | null;
@@ -144,9 +136,7 @@ export interface OpenTicketsSummary {
   readonly byPriority: Readonly<Record<string, number>>;
 }
 
-export async function openTicketsSummary(
-  tenantId: TenantId,
-): Promise<OpenTicketsSummary> {
+export async function openTicketsSummary(tenantId: TenantId): Promise<OpenTicketsSummary> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<{ priority: string; c: string }>(
       `SELECT priority, count(*)::text AS c

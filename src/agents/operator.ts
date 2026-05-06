@@ -20,11 +20,6 @@ import {
 } from '../domain/role-catalog.js';
 import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
 import {
-  type ToolGateMap,
-  filterToolsForRole,
-  isToolAllowedForRole,
-} from './role-gating.js';
-import {
   type ReviewClass,
   classifyAction,
   decideWithPolicies,
@@ -41,6 +36,7 @@ import { listCustomers } from '../persistence/customers.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../persistence/operator-chat.js';
 import { listActiveOperatorsByRole } from '../persistence/operators.js';
 import { getOnboardingState } from '../persistence/tenant-onboarding.js';
+import { type ToolGateMap, filterToolsForRole, isToolAllowedForRole } from './role-gating.js';
 import type { AgentTool, AgentTransport, AgentTurnResult } from './runtime.js';
 
 const MAX_TURNS = 4; // operator → agent → tool → agent reply
@@ -372,7 +368,9 @@ async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOpera
   const transcriptForAgent =
     normalizedMessage && normalizedMessage !== args.operatorMessage
       ? recent.map((t) =>
-          t.id === operatorTurn.id ? `[${t.role}] ${normalizedMessage}` : `[${t.role}] ${t.content}`,
+          t.id === operatorTurn.id
+            ? `[${t.role}] ${normalizedMessage}`
+            : `[${t.role}] ${t.content}`,
         )
       : recent.map((t) => `[${t.role}] ${t.content}`);
   const transcript = transcriptForAgent.join('\n\n');

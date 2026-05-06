@@ -11,8 +11,8 @@
 // surfaces are exercised: the validation here is the structural
 // guard, the ticket is the operator-visible breadcrumb.
 
-import { getVertical } from '../domain/vertical-catalog.js';
 import type { Tenant, TenantId } from '../domain/types.js';
+import { getVertical } from '../domain/vertical-catalog.js';
 import { logger } from '../observability/logger.js';
 import { withTenant } from './tenant-context.js';
 

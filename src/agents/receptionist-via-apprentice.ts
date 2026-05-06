@@ -36,23 +36,19 @@
 // to be attributable to a single source so apprentice's training
 // data stays clean).
 
+import { type ApprenticeClient, ApprenticeError, skillNameFor } from '../apprentice/index.js';
+import { classifyAction } from '../hypervisor/classifier.js';
 import type { Decision } from '../hypervisor/decision.js';
 import { decide } from '../hypervisor/decision.js';
-import { classifyAction } from '../hypervisor/classifier.js';
-import type { ReviewClass } from '../hypervisor/review-classes.js';
 import { getCurrentPhase } from '../hypervisor/phase.js';
+import type { ReviewClass } from '../hypervisor/review-classes.js';
 import { logger } from '../observability/logger.js';
 import { withPactKey } from '../observability/sentinel.js';
 import { type Action, createAction } from '../persistence/actions.js';
 import {
-  type ApprenticeClient,
-  ApprenticeError,
-  skillNameFor,
-} from '../apprentice/index.js';
-import {
-  buildReceptionistSystemPrompt,
   type ReceptionistInput,
   type ReceptionistRunResult,
+  buildReceptionistSystemPrompt,
 } from './receptionist.js';
 
 const ALLOWED_TOOL_NAMES = new Set([
@@ -69,9 +65,7 @@ export interface ReceptionistViaApprenticeArgs {
 export async function runReceptionistViaApprentice(
   args: ReceptionistViaApprenticeArgs,
 ): Promise<ReceptionistRunResult> {
-  return withPactKey('src_agents_receptionist', () =>
-    runReceptionistViaApprenticeInner(args),
-  );
+  return withPactKey('src_agents_receptionist', () => runReceptionistViaApprenticeInner(args));
 }
 
 async function runReceptionistViaApprenticeInner(

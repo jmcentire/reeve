@@ -4,6 +4,7 @@
 // verify the aggregate shape.
 
 import { afterAll, describe, expect, it } from 'vitest';
+import { createAction } from '../../../src/persistence/actions.js';
 import {
   actionThroughput,
   customerCount,
@@ -12,11 +13,10 @@ import {
   revenueSummary,
 } from '../../../src/persistence/analyst-projections.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
-import { createAction } from '../../../src/persistence/actions.js';
 import { upsertExternalPayment } from '../../../src/persistence/external-payments.js';
-import { createTicket } from '../../../src/persistence/tickets.js';
 import { createOperator } from '../../../src/persistence/operators.js';
 import { withTenant } from '../../../src/persistence/tenant-context.js';
+import { createTicket } from '../../../src/persistence/tickets.js';
 import {
   closeAllPools,
   createTestTenant,

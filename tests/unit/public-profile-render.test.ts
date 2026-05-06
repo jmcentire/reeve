@@ -4,9 +4,9 @@
 // they're separate inputs to the render functions.
 
 import { describe, expect, it } from 'vitest';
-import { renderJsonLd, renderLlmsTxt } from '../../src/web/public/profile-render.ts';
-import type { TenantPublicProfile } from '../../src/persistence/tenant-public-profiles.ts';
 import { tenantId } from '../../src/domain/types.ts';
+import type { TenantPublicProfile } from '../../src/persistence/tenant-public-profiles.ts';
+import { renderJsonLd, renderLlmsTxt } from '../../src/web/public/profile-render.ts';
 
 function makeProfile(overrides: Partial<TenantPublicProfile> = {}): TenantPublicProfile {
   return {
@@ -97,9 +97,7 @@ describe('renderJsonLd', () => {
     const q = faqPage?.mainEntity[0];
     expect(q?.['@type']).toBe('Question');
     expect(q?.name).toBe('Q1');
-    expect(
-      (q?.acceptedAnswer as Record<string, unknown> | undefined)?.['@type'],
-    ).toBe('Answer');
+    expect((q?.acceptedAnswer as Record<string, unknown> | undefined)?.['@type']).toBe('Answer');
   });
 
   it('omits empty-string description from a Service entity', () => {

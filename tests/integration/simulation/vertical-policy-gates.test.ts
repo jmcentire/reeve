@@ -36,9 +36,10 @@ afterAll(async () => {
   await closeAuthPool();
 });
 
-function expectScenarioPasses(
-  built: { scenario: import('../../../src/simulation/types.js').SimulationScenario; receptionistTransport: import('../../../src/agents/runtime.js').AgentTransport },
-): Promise<void> {
+function expectScenarioPasses(built: {
+  scenario: import('../../../src/simulation/types.js').SimulationScenario;
+  receptionistTransport: import('../../../src/agents/runtime.js').AgentTransport;
+}): Promise<void> {
   return (async () => {
     const report = await runScenario(built);
     if (!report.passed) {
@@ -51,7 +52,9 @@ function expectScenarioPasses(
             `  step ${t.stepIndex} [${t.personaId}] ${t.label}\n    -> ${t.outcome} ${JSON.stringify(t.observations)}`,
         )
         .join('\n');
-      throw new Error(`scenario ${built.scenario.id} failed:\n${detail}\n\ntranscript:\n${transcript}`);
+      throw new Error(
+        `scenario ${built.scenario.id} failed:\n${detail}\n\ntranscript:\n${transcript}`,
+      );
     }
     expect(report.passed).toBe(true);
     for (const t of report.transcript) {

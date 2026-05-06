@@ -39,9 +39,7 @@ export function analystRoutes(config: AnalystRoutesConfig): Hono {
       return c.html(<NotPermitted role={auth.operator.role} />, 403);
     }
     const analyses = await listBusinessAnalyses(auth.tenantId, { limit: 20 });
-    return c.html(
-      <AnalystPage operatorName={auth.operator.displayName} analyses={analyses} />,
-    );
+    return c.html(<AnalystPage operatorName={auth.operator.displayName} analyses={analyses} />);
   });
 
   app.post('/operator/analyst/turn', async (c) => {
@@ -110,9 +108,8 @@ const NotPermitted: FC<{ readonly role: OperatorRole }> = ({ role }) => (
       <main class="mx-auto max-w-xl p-8">
         <h1 class="text-xl font-semibold">Analyst is owner-or-bookkeeper only</h1>
         <p class="mt-3 text-sm text-stone-700">
-          The business analyst surfaces revenue and other tenant-wide financials. Your role (
-          {role}) doesn't have access to financial views. Ask your account owner if this should
-          change.
+          The business analyst surfaces revenue and other tenant-wide financials. Your role ({role})
+          doesn't have access to financial views. Ask your account owner if this should change.
         </p>
         <p class="mt-3 text-sm">
           <a class="underline" href="/operator/dashboard">
@@ -205,8 +202,8 @@ export const AnalysesThread: FC<{ readonly analyses: readonly BusinessAnalysis[]
   <ul class="flex flex-col gap-4">
     {analyses.length === 0 ? (
       <li class="rounded-md border border-dashed border-stone-300 bg-white p-4 text-sm text-stone-500">
-        No analyses yet. Try asking "how big is the review queue right now?" or "what was revenue
-        in the last 30 days?".
+        No analyses yet. Try asking "how big is the review queue right now?" or "what was revenue in
+        the last 30 days?".
       </li>
     ) : null}
     {analyses.map((a) => (

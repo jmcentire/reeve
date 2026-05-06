@@ -235,7 +235,7 @@ const SkillsTable: FC<{
         </thead>
         <tbody>
           {props.skills.map((s) => (
-            <SkillRow skill={s} />
+            <SkillRow key={s.actionClass} skill={s} />
           ))}
         </tbody>
       </table>
@@ -312,8 +312,8 @@ const RecentActivity: FC<{ readonly stories: readonly Story[] }> = ({ stories })
               <p class="font-medium">{r.headline}</p>
               {r.details.length > 0 ? (
                 <ul class="mt-1 list-inside list-disc text-stone-600">
-                  {r.details.map((d, i) => (
-                    <li key={i}>{d}</li>
+                  {r.details.map((d) => (
+                    <li key={d}>{d}</li>
                   ))}
                 </ul>
               ) : null}

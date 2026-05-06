@@ -82,8 +82,20 @@ describe('NoaaWeatherAdapter (stub-fetch)', () => {
     const adapter = new NoaaWeatherAdapter({
       fetchImpl: stubNoaa({
         forecastPeriods: [
-          { isDaytime: true, startTime: '2026-05-04T08:00:00-04:00', temperature: 72, shortForecast: 'Sunny', pop: 5 },
-          { isDaytime: false, startTime: '2026-05-04T20:00:00-04:00', temperature: 55, shortForecast: 'Clear', pop: 0 },
+          {
+            isDaytime: true,
+            startTime: '2026-05-04T08:00:00-04:00',
+            temperature: 72,
+            shortForecast: 'Sunny',
+            pop: 5,
+          },
+          {
+            isDaytime: false,
+            startTime: '2026-05-04T20:00:00-04:00',
+            temperature: 55,
+            shortForecast: 'Clear',
+            pop: 0,
+          },
         ],
       }),
     });
@@ -104,7 +116,13 @@ describe('NoaaWeatherAdapter (stub-fetch)', () => {
     const adapter = new NoaaWeatherAdapter({
       fetchImpl: stubNoaa({
         forecastPeriods: [
-          { isDaytime: true, startTime: '2026-07-15T08:00:00-04:00', temperature: 95, shortForecast: 'Thunderstorms', pop: 90 },
+          {
+            isDaytime: true,
+            startTime: '2026-07-15T08:00:00-04:00',
+            temperature: 95,
+            shortForecast: 'Thunderstorms',
+            pop: 90,
+          },
         ],
         alerts: [
           {

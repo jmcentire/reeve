@@ -12,6 +12,7 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
+import type { Tenant } from '../../domain/types.js';
 import { getVertical } from '../../domain/vertical-catalog.js';
 import { logger } from '../../observability/logger.js';
 import {
@@ -26,20 +27,14 @@ import {
   upsertProfile,
   validateSlug,
 } from '../../persistence/tenant-public-profiles.js';
-import type { Tenant } from '../../domain/types.js';
-import {
-  getTenantById,
-  setTenantPublicContact,
-} from '../../persistence/tenants.js';
+import { getTenantById, setTenantPublicContact } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
 
 export interface PublicProfileRoutesConfig {
   readonly baseUrl: string;
 }
 
-export function operatorPublicProfileRoutes(
-  config: PublicProfileRoutesConfig,
-): Hono {
+export function operatorPublicProfileRoutes(config: PublicProfileRoutesConfig): Hono {
   const app = new Hono();
 
   app.get('/operator/settings/public-profile', async (c) => {
@@ -125,7 +120,7 @@ export function operatorPublicProfileRoutes(
             baseUrl={config.baseUrl}
             banner={{
               kind: 'error',
-              text: `That slug is already taken. Try a different one.`,
+              text: 'That slug is already taken. Try a different one.',
             }}
           />,
         );
@@ -256,7 +251,7 @@ function parseServicesField(
     const trimmed = line.trim();
     if (trimmed.length === 0) continue;
     const m = trimmed.match(/^(.+?)\s*[—–:\-]\s*(.+)$/);
-    if (m && m[1] && m[2]) {
+    if (m?.[1] && m[2]) {
       out.push({ name: m[1].trim(), description: m[2].trim() });
     } else {
       out.push({ name: trimmed, description: '' });
@@ -274,10 +269,13 @@ function parseFaqsField(
   const out: { question: string; answer: string }[] = [];
   // Split on blank lines; pair each block as question/answer
   // when the block has lines starting with Q: and A:.
-  const blocks = raw.split(/\n{2,}/).map((b) => b.trim()).filter((b) => b.length > 0);
+  const blocks = raw
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter((b) => b.length > 0);
   for (const block of blocks) {
     const qm = block.match(/^Q\s*[:.]\s*(.+?)\s*\n+\s*A\s*[:.]\s*(.+)$/s);
-    if (qm && qm[1] && qm[2]) {
+    if (qm?.[1] && qm[2]) {
       out.push({ question: qm[1].trim(), answer: qm[2].trim() });
       continue;
     }
@@ -319,8 +317,8 @@ const NotPermitted: FC = () => (
       <main class="mx-auto max-w-xl p-8">
         <h1 class="text-xl font-semibold">Owner-only</h1>
         <p class="mt-2 text-sm text-stone-700">
-          The public profile is configured by your tenant's owner. Ask them to publish or update
-          the page.
+          The public profile is configured by your tenant's owner. Ask them to publish or update the
+          page.
         </p>
         <p class="mt-3 text-sm">
           <a class="underline" href="/operator/dashboard">
@@ -362,7 +360,12 @@ const ProfileEditPage: FC<ProfileEditPageProps> = ({ profile, tenant, slugSeed, 
           llms.txt). The page only goes live when you publish it; until then this is a draft.
         </p>
         <section id="public-profile-form">
-          <EditFormSection profile={profile} tenant={tenant} slugSeed={slugSeed} baseUrl={baseUrl} />
+          <EditFormSection
+            profile={profile}
+            tenant={tenant}
+            slugSeed={slugSeed}
+            baseUrl={baseUrl}
+          />
         </section>
       </main>
     </body>
@@ -384,17 +387,14 @@ const EditFormSection: FC<EditFormProps> = ({ profile, tenant, slugSeed, baseUrl
     profile?.services
       .map((s) => (s.description ? `${s.name} — ${s.description}` : s.name))
       .join('\n') ?? '';
-  const faqsValue =
-    profile?.faqs.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join('\n\n') ?? '';
+  const faqsValue = profile?.faqs.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join('\n\n') ?? '';
   const reservedExample = Array.from(RESERVED_SLUGS).slice(0, 5).join(', ');
   // Show the "drafted from your vertical" hint only when the
   // operator has both a profile (it was seeded) and a vertical
   // assigned, AND has not yet dismissed the banner.
-  const verticalArchetype = tenant?.verticalId ? getVertical(tenant.verticalId) ?? null : null;
+  const verticalArchetype = tenant?.verticalId ? (getVertical(tenant.verticalId) ?? null) : null;
   const showOnboardingBanner =
-    profile !== null &&
-    !profile.onboardingBannerDismissed &&
-    verticalArchetype !== null;
+    profile !== null && !profile.onboardingBannerDismissed && verticalArchetype !== null;
   return (
     <div class="space-y-6">
       {showOnboardingBanner ? (
@@ -517,7 +517,9 @@ const EditFormSection: FC<EditFormProps> = ({ profile, tenant, slugSeed, baseUrl
             name="services"
             rows={5}
             class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 font-mono text-xs"
-            placeholder={`Drain cleaning — same-day service in most cases\nWater heater install — tanked + tankless\nLeak repair`}
+            placeholder={
+              'Drain cleaning — same-day service in most cases\nWater heater install — tanked + tankless\nLeak repair'
+            }
           >
             {servicesValue}
           </textarea>
@@ -535,7 +537,9 @@ const EditFormSection: FC<EditFormProps> = ({ profile, tenant, slugSeed, baseUrl
             name="faqs"
             rows={6}
             class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 font-mono text-xs"
-            placeholder={`Q: Do you do emergency calls?\nA: Yes, until 9pm. Surcharge after hours.\n\nQ: How fast can you come out?\nA: Same-day for most calls in our service area.`}
+            placeholder={
+              'Q: Do you do emergency calls?\nA: Yes, until 9pm. Surcharge after hours.\n\nQ: How fast can you come out?\nA: Same-day for most calls in our service area.'
+            }
           >
             {faqsValue}
           </textarea>

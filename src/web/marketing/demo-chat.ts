@@ -44,8 +44,7 @@ import { insertInboundEmail } from '../../persistence/messages.js';
 import { checkIntent, checkQuality, estimateCallCostMicroUsd } from './demo-chat-supervisor.js';
 
 const SESSION_HEADER = 'x-reeve-session-id';
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Origins allowed to POST to /demo-chat. The marketing site's chat
 // widget runs at reeve.tools (production) or reeve-www.fly.dev

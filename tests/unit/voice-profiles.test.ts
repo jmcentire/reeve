@@ -73,7 +73,9 @@ describe('renderVoiceProfile', () => {
   it('marks every directive as a markdown bullet', () => {
     const md = renderVoiceProfile(VOICE_PROFILES.direct_transactional);
     const bullets = md.split('\n').filter((line) => line.startsWith('- '));
-    expect(bullets.length).toBeGreaterThanOrEqual(VOICE_PROFILES.direct_transactional.directives.length);
+    expect(bullets.length).toBeGreaterThanOrEqual(
+      VOICE_PROFILES.direct_transactional.directives.length,
+    );
   });
 });
 

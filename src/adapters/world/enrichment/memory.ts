@@ -3,11 +3,7 @@
 // behind the same interface; the swap is a config change, not a
 // code change.
 
-import type {
-  CompanyEnrichment,
-  EnrichmentAdapter,
-  PersonEnrichment,
-} from './interface.js';
+import type { CompanyEnrichment, EnrichmentAdapter, PersonEnrichment } from './interface.js';
 
 export class MemoryEnrichmentAdapter implements EnrichmentAdapter {
   readonly #byEmail = new Map<string, PersonEnrichment>();

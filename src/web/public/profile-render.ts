@@ -9,9 +9,7 @@
 // Pure: no I/O, no DB, no state. Tested in isolation; the route
 // layer composes these with a fetched profile.
 
-import type {
-  TenantPublicProfile,
-} from '../../persistence/tenant-public-profiles.js';
+import type { TenantPublicProfile } from '../../persistence/tenant-public-profiles.js';
 
 export interface RenderInputs {
   readonly profile: TenantPublicProfile;

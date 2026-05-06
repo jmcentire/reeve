@@ -112,22 +112,23 @@ const ProfilePage: FC<ProfilePageProps> = ({
         <meta property="og:url" content={canonicalUrl} />
         <meta property="og:type" content="website" />
         <meta name="twitter:card" content="summary" />
-        <link rel="alternate" type="text/plain" href={`${canonicalUrl}/llms.txt`} title="llms.txt" />
+        <link
+          rel="alternate"
+          type="text/plain"
+          href={`${canonicalUrl}/llms.txt`}
+          title="llms.txt"
+        />
         <script src="https://cdn.tailwindcss.com" />
         {/* dangerouslySetInnerHTML keeps the JSON-LD literal — Hono's JSX
             escapes children by default, which would corrupt the schema. */}
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: jsonLd }}
-        />
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: jsonLd is server-built from typed tenant fields, not user input */}
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
       </head>
       <body class="bg-stone-50 text-stone-900 font-sans">
         <main class="mx-auto max-w-2xl p-8">
           <header class="mb-8">
             <h1 class="text-3xl font-semibold">{tenantName}</h1>
-            {profile.tagline ? (
-              <p class="mt-2 text-lg text-stone-700">{profile.tagline}</p>
-            ) : null}
+            {profile.tagline ? <p class="mt-2 text-lg text-stone-700">{profile.tagline}</p> : null}
           </header>
 
           {profile.description ? (
@@ -144,10 +145,7 @@ const ProfilePage: FC<ProfilePageProps> = ({
               <h2 class="text-lg font-medium mb-3">Services</h2>
               <ul class="space-y-3">
                 {profile.services.map((s) => (
-                  <li
-                    key={s.name}
-                    class="rounded border border-stone-200 bg-white p-4"
-                  >
+                  <li key={s.name} class="rounded border border-stone-200 bg-white p-4">
                     <p class="font-medium">{s.name}</p>
                     {s.description ? (
                       <p class="mt-1 text-sm text-stone-700">{s.description}</p>
@@ -230,9 +228,7 @@ const NotFoundPage: FC = () => (
     <body class="bg-stone-50 text-stone-900 font-sans">
       <main class="mx-auto max-w-xl p-8">
         <h1 class="text-xl font-semibold">Not found</h1>
-        <p class="mt-2 text-stone-700">
-          No public page is available at this address.
-        </p>
+        <p class="mt-2 text-stone-700">No public page is available at this address.</p>
       </main>
     </body>
   </html>

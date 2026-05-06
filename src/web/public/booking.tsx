@@ -25,9 +25,9 @@
 
 import { type Context, Hono } from 'hono';
 import type { FC } from 'hono/jsx';
+import { publishActionNeedsReview } from '../../notifications/action-events.js';
 import type { NotificationPublisher } from '../../notifications/publisher.js';
 import { NOOP_NOTIFICATION_PUBLISHER } from '../../notifications/publisher.js';
-import { publishActionNeedsReview } from '../../notifications/action-events.js';
 import { logger } from '../../observability/logger.js';
 import { withTenant } from '../../persistence/tenant-context.js';
 import {
@@ -35,11 +35,8 @@ import {
   type TenantPublicProfile,
   getPublishedProfileBySlug,
 } from '../../persistence/tenant-public-profiles.js';
+import { type SubmitBookingArgs, submitBookingRequest } from './booking-submit.js';
 import { validateBookingForm } from './booking-validate.js';
-import {
-  type SubmitBookingArgs,
-  submitBookingRequest,
-} from './booking-submit.js';
 
 export interface PublicBookingRoutesConfig {
   readonly baseUrl: string;
@@ -514,12 +511,18 @@ const ThanksPage: FC<{
             <ul class="mt-3 space-y-1 text-sm">
               {contactPhone ? (
                 <li>
-                  Call <a class="underline" href={`tel:${contactPhone}`}>{contactPhone}</a>
+                  Call{' '}
+                  <a class="underline" href={`tel:${contactPhone}`}>
+                    {contactPhone}
+                  </a>
                 </li>
               ) : null}
               {contactEmail ? (
                 <li>
-                  Email <a class="underline" href={`mailto:${contactEmail}`}>{contactEmail}</a>
+                  Email{' '}
+                  <a class="underline" href={`mailto:${contactEmail}`}>
+                    {contactEmail}
+                  </a>
                 </li>
               ) : null}
             </ul>
@@ -592,18 +595,24 @@ const CapacityFullPage: FC<{
       <main class="mx-auto max-w-xl p-8">
         <h1 class="text-xl font-semibold">{tenantName} is at capacity for online bookings.</h1>
         <p class="mt-3 text-sm text-stone-700">
-          We're not accepting more booking requests via this form for the next 24 hours so the
-          team can catch up. Please reach out directly:
+          We're not accepting more booking requests via this form for the next 24 hours so the team
+          can catch up. Please reach out directly:
         </p>
         <ul class="mt-3 space-y-1 text-sm">
           {contactPhone ? (
             <li>
-              Call <a class="underline" href={`tel:${contactPhone}`}>{contactPhone}</a>
+              Call{' '}
+              <a class="underline" href={`tel:${contactPhone}`}>
+                {contactPhone}
+              </a>
             </li>
           ) : null}
           {contactEmail ? (
             <li>
-              Email <a class="underline" href={`mailto:${contactEmail}`}>{contactEmail}</a>
+              Email{' '}
+              <a class="underline" href={`mailto:${contactEmail}`}>
+                {contactEmail}
+              </a>
             </li>
           ) : null}
         </ul>

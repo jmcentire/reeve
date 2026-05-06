@@ -4,10 +4,7 @@
 // ranker behavior is isolated and fast.
 
 import { describe, expect, it } from 'vitest';
-import {
-  jaccardSimilarity,
-  tokenize,
-} from '../../src/persistence/demonstrations.ts';
+import { jaccardSimilarity, tokenize } from '../../src/persistence/demonstrations.ts';
 
 describe('tokenize', () => {
   it('lowercases and splits on word boundaries', () => {

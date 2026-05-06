@@ -14,7 +14,11 @@ import {
   orchestrateInboundEmail,
   orchestrateInboundSms,
 } from '../../../src/agents/orchestrator.js';
-import type { AgentTransport, AgentTurnArgs, AgentTurnResult } from '../../../src/agents/runtime.js';
+import type {
+  AgentTransport,
+  AgentTurnArgs,
+  AgentTurnResult,
+} from '../../../src/agents/runtime.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { createConversation } from '../../../src/persistence/conversations.js';
 import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
@@ -122,7 +126,7 @@ Sarah Mitchell`;
     // for the classifier check.
     const customerRow = await withTenant(tenant.id, async (client) => {
       const r = await client.query<{ id: string }>(
-        `INSERT INTO customers (tenant_id, display_name) VALUES ($1, $2) RETURNING id`,
+        'INSERT INTO customers (tenant_id, display_name) VALUES ($1, $2) RETURNING id',
         [tenant.id, 'Sketchy Caller'],
       );
       const c = r.rows[0];

@@ -24,9 +24,9 @@
 // guarantees the surface exists and the data model is sound
 // before standing up another Fly app.
 
+import type { TenantId } from '../domain/types.js';
 import type { DomainEvent } from '../persistence/events.js';
 import { listEvents } from '../persistence/events.js';
-import type { TenantId } from '../domain/types.js';
 
 export interface StoryEvent {
   readonly id: string;

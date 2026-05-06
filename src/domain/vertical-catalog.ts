@@ -762,7 +762,11 @@ registerVertical({
     householdCustomer: false,
     regulated: true,
   },
-  suggestedComplianceComponents: ['state_well_driller_licensing', 'tcpa', 'water_quality_reporting'],
+  suggestedComplianceComponents: [
+    'state_well_driller_licensing',
+    'tcpa',
+    'water_quality_reporting',
+  ],
   commonOperatorPolicies: [
     'Drilling work referred to licensed driller — not in-scope',
     'Water-quality test required before filtration recommendation',

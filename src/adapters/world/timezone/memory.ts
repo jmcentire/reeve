@@ -23,8 +23,7 @@ export class MemoryTimeZoneAdapter implements TimeZoneAdapter {
   }
 
   async fromUsZip(zip: string): Promise<TimeZoneInfo | null> {
-    const ianaName =
-      this.#cfg.zipMap?.get(zip) ?? this.#cfg.defaultIana ?? null;
+    const ianaName = this.#cfg.zipMap?.get(zip) ?? this.#cfg.defaultIana ?? null;
     if (!ianaName) return null;
     return this.#info(ianaName);
   }

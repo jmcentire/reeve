@@ -5,15 +5,11 @@
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { closeAuthPool } from '../../src/persistence/auth-pool.js';
-import { listEvents } from '../../src/persistence/events.js';
 import { findCustomerByEmail } from '../../src/persistence/customer-emails.js';
 import { findCustomerByPhone } from '../../src/persistence/customer-phones.js';
-import {
-  closeAllPools,
-  createTestTenant,
-  registerTestHooks,
-} from './_helpers/db-test-fixtures.js';
+import { listEvents } from '../../src/persistence/events.js';
 import { submitBookingRequest } from '../../src/web/public/booking-submit.js';
+import { closeAllPools, createTestTenant, registerTestHooks } from './_helpers/db-test-fixtures.js';
 
 registerTestHooks();
 

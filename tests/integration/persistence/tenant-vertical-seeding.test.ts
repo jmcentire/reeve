@@ -5,20 +5,18 @@
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
-import {
-  setTenantVertical,
-  UnknownVerticalError,
-  assertKnownVertical,
-} from '../../../src/persistence/tenant-vertical.js';
-import {
-  seedPublicProfileFromVertical,
-} from '../../../src/persistence/tenant-public-profile-seeder.js';
+import { seedPublicProfileFromVertical } from '../../../src/persistence/tenant-public-profile-seeder.js';
 import {
   getProfileByTenant,
   upsertProfile,
 } from '../../../src/persistence/tenant-public-profiles.js';
-import { listTickets } from '../../../src/persistence/tickets.js';
+import {
+  UnknownVerticalError,
+  assertKnownVertical,
+  setTenantVertical,
+} from '../../../src/persistence/tenant-vertical.js';
 import { getTenantById } from '../../../src/persistence/tenants.js';
+import { listTickets } from '../../../src/persistence/tickets.js';
 import {
   closeAllPools,
   createTestTenant,
@@ -79,10 +77,7 @@ describe('seedPublicProfileFromVertical', () => {
 
   it('falls back to general_services on unknown id and files a low-priority ticket', async () => {
     const tenant = await createTestTenant('fallback-seed');
-    const result = await seedPublicProfileFromVertical(
-      tenant.id,
-      'a_completely_made_up_vertical',
-    );
+    const result = await seedPublicProfileFromVertical(tenant.id, 'a_completely_made_up_vertical');
     expect(result.action).toBe('fell_back_to_general');
     expect(result.verticalIdUsed).toBe('general_services');
     expect(result.profile.services).toEqual([]); // general_services has no typicalServices

@@ -101,10 +101,7 @@ export class NoaaWeatherAdapter implements WeatherAdapter {
     const forecast = await this.#getForecast(points.properties.forecast);
     if (!forecast) return null;
 
-    const { dayPeriod, nightPeriod } = pickPeriodsForDate(
-      forecast.properties.periods,
-      args.date,
-    );
+    const { dayPeriod, nightPeriod } = pickPeriodsForDate(forecast.properties.periods, args.date);
     if (!dayPeriod && !nightPeriod) return null;
 
     const alerts = await this.#getAlerts(args.latitude, args.longitude, args.date);
@@ -128,18 +125,16 @@ export class NoaaWeatherAdapter implements WeatherAdapter {
   }
 
   async #getPoints(lat: number, lng: number): Promise<PointsResponse | null> {
-    return this.#fetchJson<PointsResponse>(`${NOAA_BASE}/points/${lat.toFixed(4)},${lng.toFixed(4)}`);
+    return this.#fetchJson<PointsResponse>(
+      `${NOAA_BASE}/points/${lat.toFixed(4)},${lng.toFixed(4)}`,
+    );
   }
 
   async #getForecast(url: string): Promise<ForecastResponse | null> {
     return this.#fetchJson<ForecastResponse>(url);
   }
 
-  async #getAlerts(
-    lat: number,
-    lng: number,
-    date: string,
-  ): Promise<readonly AlertEvent[]> {
+  async #getAlerts(lat: number, lng: number, date: string): Promise<readonly AlertEvent[]> {
     const url = `${NOAA_BASE}/alerts/active?point=${lat.toFixed(4)},${lng.toFixed(4)}`;
     const data = await this.#fetchJson<AlertsResponse>(url);
     if (!data) return [];

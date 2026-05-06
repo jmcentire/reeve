@@ -5,11 +5,7 @@
 // shared cache; for v0.6 the in-memory cache is sufficient.
 
 import { logger } from '../../../observability/logger.js';
-import type {
-  HolidaysAdapter,
-  HolidayType,
-  PublicHoliday,
-} from './interface.js';
+import type { HolidayType, HolidaysAdapter, PublicHoliday } from './interface.js';
 
 const NAGER_BASE_URL = 'https://date.nager.at/api/v3';
 
@@ -58,7 +54,10 @@ export class NagerHolidaysAdapter implements HolidaysAdapter {
       return parsed;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      logger.warn({ country: args.country, year: args.year, err: msg }, 'nager holidays fetch failed');
+      logger.warn(
+        { country: args.country, year: args.year, err: msg },
+        'nager holidays fetch failed',
+      );
       return [];
     } finally {
       clearTimeout(timer);

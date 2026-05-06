@@ -206,8 +206,8 @@ const TicketsPage: FC<{
           <div>
             <h1 class="text-2xl font-semibold">Tickets</h1>
             <p class="mt-1 text-sm text-stone-600">
-              Follow-ups, reminders, and parts orders. Things that aren't a
-              draftable reply but still need your attention.
+              Follow-ups, reminders, and parts orders. Things that aren't a draftable reply but
+              still need your attention.
             </p>
           </div>
           <span class="text-sm text-stone-500">
@@ -288,10 +288,14 @@ const TicketCard: FC<{ ticket: Ticket; role: OperatorRole }> = ({ ticket, role: 
     >
       <header class="flex items-baseline justify-between gap-3">
         <div class="flex items-center gap-2">
-          <span class={`rounded px-2 py-0.5 text-xs ring-1 ring-inset ${priorityClass(ticket.priority)}`}>
+          <span
+            class={`rounded px-2 py-0.5 text-xs ring-1 ring-inset ${priorityClass(ticket.priority)}`}
+          >
             {ticket.priority}
           </span>
-          <span class={`rounded px-2 py-0.5 text-xs ring-1 ring-inset ${statusClass(ticket.status)}`}>
+          <span
+            class={`rounded px-2 py-0.5 text-xs ring-1 ring-inset ${statusClass(ticket.status)}`}
+          >
             {statusLabel(ticket.status)}
           </span>
         </div>
@@ -410,7 +414,11 @@ const NewTicketPage: FC<{ operatorName: string }> = ({ operatorName }) => (
             </label>
             <label class="flex flex-col gap-1">
               <span class="text-sm font-medium text-stone-700">Due date</span>
-              <input type="date" name="due_date" class="rounded-md border border-stone-300 px-3 py-2 text-sm" />
+              <input
+                type="date"
+                name="due_date"
+                class="rounded-md border border-stone-300 px-3 py-2 text-sm"
+              />
             </label>
           </div>
           <div class="flex items-center gap-2">
@@ -461,30 +469,48 @@ const TicketDetailPage: FC<{
 
         <section class="mt-6 grid grid-cols-2 gap-4 rounded-lg border border-stone-200 bg-white p-4 text-sm">
           <div>
-            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">Created</span>
-            <span class="text-stone-900">{ticket.createdAt.toISOString().slice(0, 16).replace('T', ' ')}</span>
+            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+              Created
+            </span>
+            <span class="text-stone-900">
+              {ticket.createdAt.toISOString().slice(0, 16).replace('T', ' ')}
+            </span>
           </div>
           <div>
-            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">Updated</span>
-            <span class="text-stone-900">{ticket.updatedAt.toISOString().slice(0, 16).replace('T', ' ')}</span>
+            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+              Updated
+            </span>
+            <span class="text-stone-900">
+              {ticket.updatedAt.toISOString().slice(0, 16).replace('T', ' ')}
+            </span>
           </div>
           <div>
-            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">Owner</span>
+            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+              Owner
+            </span>
             <span class="text-stone-900">{ticket.ownerId ?? 'unassigned'}</span>
           </div>
           <div>
-            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">Customer</span>
+            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+              Customer
+            </span>
             <span class="text-stone-900">{ticket.customerId ?? '—'}</span>
           </div>
           {ticket.completedAt ? (
             <div class="col-span-2">
-              <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">Completed</span>
-              <span class="text-stone-900">{ticket.completedAt.toISOString().slice(0, 16).replace('T', ' ')}</span>
+              <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+                Completed
+              </span>
+              <span class="text-stone-900">
+                {ticket.completedAt.toISOString().slice(0, 16).replace('T', ' ')}
+              </span>
             </div>
           ) : null}
           {ticket.cancellationReason ? (
             <div class="col-span-2">
-              <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">Cancellation reason</span>
+              <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+                Cancellation reason
+              </span>
               <span class="text-stone-900">{ticket.cancellationReason}</span>
             </div>
           ) : null}

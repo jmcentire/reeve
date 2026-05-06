@@ -66,13 +66,13 @@ export const VOICE_PROFILES: Readonly<Record<VoiceProfileId, VoiceProfile>> = {
       'Greet by first name when known; "Hi" works without one. Skip "Dear".',
       'Two short paragraphs is usually the right length. One is fine.',
       'Sign off with the operator\'s first name when known, otherwise the business name. Skip "Best regards" / "Sincerely".',
-      'Use plain language. No jargon, no acronyms the customer hasn\'t already used.',
+      "Use plain language. No jargon, no acronyms the customer hasn't already used.",
     ],
     sample: {
       inbound:
         'My kitchen sink is backing up — water comes up the drain when the dishwasher runs. Can you come take a look this week?',
       draft:
-        'Hi Sarah,\n\nSounds like the drain line is partially clogged where it meets the dishwasher branch. We can be out Thursday afternoon — I\'ll text you a window once the schedule is locked.\n\nIs there parking on the street, or do you have a driveway we can use?\n\n— Mike',
+        "Hi Sarah,\n\nSounds like the drain line is partially clogged where it meets the dishwasher branch. We can be out Thursday afternoon — I'll text you a window once the schedule is locked.\n\nIs there parking on the street, or do you have a driveway we can use?\n\n— Mike",
     },
   },
 
@@ -90,7 +90,7 @@ export const VOICE_PROFILES: Readonly<Record<VoiceProfileId, VoiceProfile>> = {
     sample: {
       inbound: 'How much for an unlock at 4th and Main, and how soon?',
       draft:
-        '$85 for a residential unlock; $125 if it\'s a commercial lock or a deadbolt over a year old. We can be there in 35 minutes if you confirm now. Reply YES to dispatch.',
+        "$85 for a residential unlock; $125 if it's a commercial lock or a deadbolt over a year old. We can be there in 35 minutes if you confirm now. Reply YES to dispatch.",
     },
   },
 
@@ -100,14 +100,14 @@ export const VOICE_PROFILES: Readonly<Record<VoiceProfileId, VoiceProfile>> = {
     description:
       'First-name basis, conversational, slightly longer. Suits small studios and personal-relationship businesses: photographers, personal trainers, nutritionists, hair stylists, custom designers, boutique consultants.',
     directives: [
-      'Use the customer\'s first name throughout, not just the salutation.',
-      'Acknowledge specifics from the customer\'s message before answering — show you read what they wrote.',
+      "Use the customer's first name throughout, not just the salutation.",
+      "Acknowledge specifics from the customer's message before answering — show you read what they wrote.",
       'Three short paragraphs is fine when the question warrants it.',
       'Sign off with the operator\'s first name. A small personal touch ("looking forward", "talk soon") fits here in a way it doesn\'t in the other profiles.',
     ],
     sample: {
       inbound:
-        'Hi! Following up on our chat last week — I\'m thinking about doing the maternity session outdoors at golden hour. What\'s your availability in early October?',
+        "Hi! Following up on our chat last week — I'm thinking about doing the maternity session outdoors at golden hour. What's your availability in early October?",
       draft:
         'Hi Jess,\n\nLove that idea — the late-September / early-October light is genuinely the best of the year for maternity work, and outdoor changes the whole feel of the gallery.\n\nI have October 5th, 8th, and 11th open in the golden-hour window (6:15–7:30pm-ish). Any of those work for you?\n\nIf you have a location in mind I can scout it ahead; otherwise I have two spots that have been working really well for clients lately.\n\nTalk soon —\nMaria',
     },

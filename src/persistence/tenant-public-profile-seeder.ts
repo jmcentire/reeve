@@ -23,20 +23,20 @@
 // same thing AND both 4-char suffixes already taken — vanishing
 // probability), throws and lets the operator pick manually.
 
+import type { TenantId } from '../domain/types.js';
 import { getVertical } from '../domain/vertical-catalog.js';
 import type { VerticalArchetype, VerticalFaq } from '../domain/vertical-catalog.js';
-import type { TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
-import { createTicket } from './tickets.js';
-import { getTenantById } from './tenants.js';
 import {
-  type TenantPublicProfile,
   SlugTakenError,
+  type TenantPublicProfile,
   getProfileByTenant,
   normalizeSlug,
   suggestSlug,
   upsertProfile,
 } from './tenant-public-profiles.js';
+import { getTenantById } from './tenants.js';
+import { createTicket } from './tickets.js';
 
 const FALLBACK_VERTICAL_ID = 'general_services';
 const SLUG_RETRY_ATTEMPTS = 3;
@@ -86,9 +86,7 @@ export async function seedPublicProfileFromVertical(
     if (!archetype) {
       // The catalog is malformed — general_services is missing.
       // This is a programming error, not a runtime branch.
-      throw new Error(
-        `vertical-catalog is missing the '${FALLBACK_VERTICAL_ID}' fallback`,
-      );
+      throw new Error(`vertical-catalog is missing the '${FALLBACK_VERTICAL_ID}' fallback`);
     }
   }
 

@@ -7,7 +7,7 @@ import { classifyInbound } from '../../src/domain/inbound-classifier.ts';
 describe('classifyInbound — clean (no signals)', () => {
   it('returns clean for an ordinary customer email', () => {
     const a = classifyInbound({
-      body: "Hi, my water heater is making a banging noise. Can you come look at it?",
+      body: 'Hi, my water heater is making a banging noise. Can you come look at it?',
       subject: 'Water heater issue',
       fromAddress: 'sarah@example.com',
     });
@@ -130,7 +130,7 @@ describe('classifyInbound — suspicious recipient injection', () => {
     expect(a.risk).toBe('high');
   });
 
-  it('does NOT flag the customer\'s own from-address even if it has odd words', () => {
+  it("does NOT flag the customer's own from-address even if it has odd words", () => {
     // The from-address is excluded from recipient-injection scoring.
     const a = classifyInbound({
       body: 'My address is harvest-thompson@example.com which is also where you can email me.',

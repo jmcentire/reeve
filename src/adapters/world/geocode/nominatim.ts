@@ -69,8 +69,7 @@ export class NominatimGeocodeAdapter implements GeocodeAdapter {
 
       const countryCode = row.address?.country_code?.toUpperCase() ?? '';
       const stateCode = row.address?.state_code?.toUpperCase();
-      const subdivision =
-        countryCode && stateCode ? `${countryCode}-${stateCode}` : undefined;
+      const subdivision = countryCode && stateCode ? `${countryCode}-${stateCode}` : undefined;
 
       return {
         inputAddress: address,

@@ -66,7 +66,8 @@ export function validateBookingForm(input: BookingFormInput): ValidateBookingRes
 
   const window = input.preferredWindow.trim().slice(0, MAX_WINDOW_LEN);
   const notes = input.notes.trim().slice(0, MAX_NOTES_LEN);
-  const serviceName = input.service && input.service.trim().length > 0 ? input.service.trim() : null;
+  const serviceName =
+    input.service && input.service.trim().length > 0 ? input.service.trim() : null;
 
   if (input.notes.length > MAX_NOTES_LEN) {
     errors.push({ kind: 'oversize_field', field: 'notes' });

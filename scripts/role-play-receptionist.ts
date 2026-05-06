@@ -16,16 +16,16 @@
 // closed-loop simulacrum-as-customer / Jeremy-as-Bob /
 // Reeve-in-the-middle experiment.
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { AnthropicTransport } from '../src/adapters/llm/anthropic.ts';
 import { orchestrateInboundEmail } from '../src/agents/orchestrator.ts';
-import { findOrCreateCustomerByEmail } from '../src/persistence/customer-emails.ts';
+import type { ConversationId, CustomerId, TenantId } from '../src/domain/types.ts';
 import { createConversation } from '../src/persistence/conversations.ts';
+import { findOrCreateCustomerByEmail } from '../src/persistence/customer-emails.ts';
 import { insertInboundEmail } from '../src/persistence/messages.ts';
 import { createOperator } from '../src/persistence/operators.ts';
 import { createTenant } from '../src/persistence/tenants.ts';
-import type { ConversationId, CustomerId, TenantId } from '../src/domain/types.ts';
 
 const STATE_FILE = '/tmp/reeve-roleplay-state.json';
 

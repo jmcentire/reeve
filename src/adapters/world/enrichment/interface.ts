@@ -28,7 +28,14 @@ export interface PersonEnrichment {
   readonly firstName?: string;
   readonly lastName?: string;
   readonly title?: string;
-  readonly seniority?: 'individual' | 'manager' | 'director' | 'vp' | 'c_suite' | 'owner' | 'unknown';
+  readonly seniority?:
+    | 'individual'
+    | 'manager'
+    | 'director'
+    | 'vp'
+    | 'c_suite'
+    | 'owner'
+    | 'unknown';
   readonly linkedinUrl?: string;
 
   // Company at the time of enrichment (snapshot — may go stale).
@@ -45,8 +52,24 @@ export interface CompanyEnrichment {
   readonly name?: string;
   readonly domain?: string;
   readonly industry?: string;
-  readonly employeeCountRange?: '1-10' | '11-50' | '51-200' | '201-500' | '501-1000' | '1001-5000' | '5001-10000' | '10000+' | 'unknown';
-  readonly annualRevenueRangeUsd?: '<1M' | '1M-10M' | '10M-50M' | '50M-200M' | '200M-1B' | '1B+' | 'unknown';
+  readonly employeeCountRange?:
+    | '1-10'
+    | '11-50'
+    | '51-200'
+    | '201-500'
+    | '501-1000'
+    | '1001-5000'
+    | '5001-10000'
+    | '10000+'
+    | 'unknown';
+  readonly annualRevenueRangeUsd?:
+    | '<1M'
+    | '1M-10M'
+    | '10M-50M'
+    | '50M-200M'
+    | '200M-1B'
+    | '1B+'
+    | 'unknown';
   readonly headquartersCity?: string;
   readonly headquartersState?: string;
   readonly headquartersCountry?: string;

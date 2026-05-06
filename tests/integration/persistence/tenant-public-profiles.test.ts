@@ -59,9 +59,9 @@ describe('upsertProfile', () => {
     const tenantA = await createTestTenant('slug-a');
     const tenantB = await createTestTenant('slug-b');
     await upsertProfile(tenantA.id, { slug: 'duplicate-slug' });
-    await expect(
-      upsertProfile(tenantB.id, { slug: 'duplicate-slug' }),
-    ).rejects.toBeInstanceOf(SlugTakenError);
+    await expect(upsertProfile(tenantB.id, { slug: 'duplicate-slug' })).rejects.toBeInstanceOf(
+      SlugTakenError,
+    );
   });
 });
 

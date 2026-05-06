@@ -5,11 +5,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryEmailSender } from '../../src/adapters/email/memory.js';
-import type {
-  AgentTransport,
-  AgentTurnArgs,
-  AgentTurnResult,
-} from '../../src/agents/runtime.js';
+import type { AgentTransport, AgentTurnArgs, AgentTurnResult } from '../../src/agents/runtime.js';
 import { closeAuthPool } from '../../src/persistence/auth-pool.js';
 import { createOperator, lookupOperatorByEmail } from '../../src/persistence/operators.js';
 import { createAuthFlows } from '../../src/web/auth/flows.js';
@@ -109,8 +105,7 @@ async function loginAs(email: string): Promise<string> {
   return `${mustBeDefined(m?.[1])}=${mustBeDefined(m?.[2])}`;
 }
 
-const slug = (label: string) =>
-  `${label}-${Math.random().toString(36).slice(2, 8)}`.toLowerCase();
+const slug = (label: string) => `${label}-${Math.random().toString(36).slice(2, 8)}`.toLowerCase();
 
 describe('GET /operator/settings/public-profile (edit gate)', () => {
   it('owner can open the editor', async () => {
@@ -271,9 +266,7 @@ describe('Canonical-source freshness (staleness fix)', () => {
     // Change hours canonically — bypass the public-profile editor
     // entirely. This simulates any future surface (settings page,
     // operator chat, etc.) updating tenant.hours_text.
-    const { setTenantPublicContact } = await import(
-      '../../src/persistence/tenants.js'
-    );
+    const { setTenantPublicContact } = await import('../../src/persistence/tenants.js');
     await setTenantPublicContact(owner.tenantId as never, {
       hoursText: 'Mon-Sun 24/7',
       contactEmail: null,

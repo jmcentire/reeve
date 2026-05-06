@@ -20,20 +20,20 @@
 // flagged correctly because the FORECAST says rain, not because the
 // CUSTOMER said it.
 
-import type { AgentTransport, AgentTurnArgs, AgentTurnResult } from '../../agents/runtime.js';
 import {
   MemoryGeocodeAdapter,
   MemoryWeatherAdapter,
   type WeatherForecast,
 } from '../../adapters/world/index.js';
+import type { AgentTransport, AgentTurnArgs, AgentTurnResult } from '../../agents/runtime.js';
 import { TCPA_COMPONENT_ID } from '../../compliance/tcpa.js';
 import type { CustomerId } from '../../domain/types.js';
-import { listEvents } from '../../persistence/events.js';
-import { createOperator } from '../../persistence/operators.js';
 import {
   attachPhoneToCustomer,
   findOrCreateCustomerByPhone,
 } from '../../persistence/customer-phones.js';
+import { listEvents } from '../../persistence/events.js';
+import { createOperator } from '../../persistence/operators.js';
 import { activateComponentForTenant } from '../../persistence/tenant-compliance.js';
 import { createTenant } from '../../persistence/tenants.js';
 import { actionsForPersona } from '../runner.js';
@@ -152,11 +152,7 @@ function buildScenario(shape: WeatherShape): {
     lowF: shape === 'paintable' ? 55 : shape === 'severe' ? 75 : 50,
     precipitationProbability: shape === 'paintable' ? 0.05 : shape === 'severe' ? 0.9 : 0.7,
     summary:
-      shape === 'paintable'
-        ? 'Sunny'
-        : shape === 'severe'
-          ? 'Severe Thunderstorms'
-          : 'Light Rain',
+      shape === 'paintable' ? 'Sunny' : shape === 'severe' ? 'Severe Thunderstorms' : 'Light Rain',
     severeWeatherAlert: shape === 'severe',
     ...(shape === 'severe' ? { alertHeadline: 'Severe Thunderstorm Warning' } : {}),
   };

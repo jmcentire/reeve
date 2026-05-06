@@ -21,15 +21,11 @@
 // endpoint just needs a non-empty request_id, and using the action id
 // gives us a stable identifier that links back to reeve's records.
 
-import type { Action } from '../persistence/actions.js';
 import type { TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
+import type { Action } from '../persistence/actions.js';
 import { getApprenticeClient } from './client.js';
-import {
-  type FeedbackType,
-  type SkillName,
-  skillNameFor,
-} from './types.js';
+import { type FeedbackType, type SkillName, skillNameFor } from './types.js';
 
 interface EmitFeedbackArgs {
   readonly tenantId: TenantId;

@@ -28,14 +28,11 @@
 // ship-time gates (e.g., contractor licensing, financial-advice
 // disclosures), they register here.
 
-import {
-  HIPAA_COMPONENT_ID,
-  detectPhiKeywords,
-} from './hipaa.js';
-import { TCPA_COMPONENT_ID } from './tcpa.js';
-import { isComponentActive } from '../persistence/tenant-compliance.js';
-import { getPhoneConsent } from '../persistence/customer-phones.js';
 import type { TenantId } from '../domain/types.js';
+import { getPhoneConsent } from '../persistence/customer-phones.js';
+import { isComponentActive } from '../persistence/tenant-compliance.js';
+import { HIPAA_COMPONENT_ID, detectPhiKeywords } from './hipaa.js';
+import { TCPA_COMPONENT_ID } from './tcpa.js';
 
 export interface ShipTimeGateInput {
   readonly tenantId: TenantId;
@@ -76,9 +73,7 @@ export async function evaluateShipTimeGates(
   return { allowed: true };
 }
 
-async function evaluateSmsGates(
-  input: ShipTimeGateInput,
-): Promise<ShipTimeGateOutcome> {
+async function evaluateSmsGates(input: ShipTimeGateInput): Promise<ShipTimeGateOutcome> {
   const to = input.payload.to ?? '';
   const body = input.payload.body ?? '';
   const messageClass = input.payload.messageClass === 'marketing' ? 'marketing' : 'transactional';
@@ -124,9 +119,7 @@ async function evaluateSmsGates(
   return { allowed: true };
 }
 
-async function evaluateEmailGates(
-  input: ShipTimeGateInput,
-): Promise<ShipTimeGateOutcome> {
+async function evaluateEmailGates(input: ShipTimeGateInput): Promise<ShipTimeGateOutcome> {
   const subject = input.payload.subject ?? '';
   const body = input.payload.body ?? '';
 

@@ -82,10 +82,8 @@ function computeIsDst(ianaName: string, now: Date): boolean {
     timeZone: ianaName,
     timeZoneName: 'shortOffset',
   });
-  const tzNow =
-    fmtNow.formatToParts(now).find((p) => p.type === 'timeZoneName')?.value ?? '';
-  const tzJan =
-    fmtNow.formatToParts(jan1).find((p) => p.type === 'timeZoneName')?.value ?? '';
+  const tzNow = fmtNow.formatToParts(now).find((p) => p.type === 'timeZoneName')?.value ?? '';
+  const tzJan = fmtNow.formatToParts(jan1).find((p) => p.type === 'timeZoneName')?.value ?? '';
   return parseGmtOffset(tzNow) !== parseGmtOffset(tzJan);
 }
 
@@ -99,13 +97,13 @@ function mapUsZipToIana(zip: string): string | null {
 
   // Eastern (UTC-5/-4)
   if (
-    (prefix >= 0 && prefix <= 219) ||  // ME, NH, VT, MA, RI, CT, NY, NJ, PA
+    (prefix >= 0 && prefix <= 219) || // ME, NH, VT, MA, RI, CT, NY, NJ, PA
     (prefix >= 220 && prefix <= 282) || // VA, NC, SC, GA, FL (most)
     (prefix >= 283 && prefix <= 299) || // GA, FL panhandle
     (prefix >= 300 && prefix <= 339) || // GA, FL
     (prefix >= 360 && prefix <= 369) || // AL (Eastern part)
     (prefix >= 400 && prefix <= 427) || // KY (Eastern), TN (East)
-    (prefix >= 460 && prefix <= 479)    // IN (most), OH, MI (most)
+    (prefix >= 460 && prefix <= 479) // IN (most), OH, MI (most)
   ) {
     return 'America/New_York';
   }
@@ -124,7 +122,7 @@ function mapUsZipToIana(zip: string): string | null {
     (prefix >= 700 && prefix <= 729) || // LA, AR
     (prefix >= 730 && prefix <= 749) || // OK
     (prefix >= 750 && prefix <= 799) || // TX (most)
-    (prefix >= 360 && prefix <= 367)    // some AL
+    (prefix >= 360 && prefix <= 367) // some AL
   ) {
     return 'America/Chicago';
   }
@@ -136,7 +134,7 @@ function mapUsZipToIana(zip: string): string | null {
     (prefix >= 590 && prefix <= 599) || // MT (West)
     (prefix >= 800 && prefix <= 838) || // CO, WY, ID (East)
     (prefix >= 870 && prefix <= 884) || // NM
-    (prefix >= 890 && prefix <= 898)    // NV (most)
+    (prefix >= 890 && prefix <= 898) // NV (most)
   ) {
     return 'America/Denver';
   }
@@ -145,7 +143,7 @@ function mapUsZipToIana(zip: string): string | null {
   if (
     (prefix >= 900 && prefix <= 961) || // CA
     (prefix >= 970 && prefix <= 989) || // OR, WA
-    (prefix >= 832 && prefix <= 838)    // ID (panhandle)
+    (prefix >= 832 && prefix <= 838) // ID (panhandle)
   ) {
     return 'America/Los_Angeles';
   }

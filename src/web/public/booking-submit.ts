@@ -18,9 +18,9 @@
 import { randomUUID } from 'node:crypto';
 import type { CustomerId, TenantId } from '../../domain/types.js';
 import { type Action, createAction } from '../../persistence/actions.js';
+import { createConversation } from '../../persistence/conversations.js';
 import { findOrCreateCustomerByEmail } from '../../persistence/customer-emails.js';
 import { findOrCreateCustomerByPhone } from '../../persistence/customer-phones.js';
-import { createConversation } from '../../persistence/conversations.js';
 import { insertInboundWeb } from '../../persistence/messages.js';
 
 export const BOOKING_VENDOR_KEY = 'public_booking';
@@ -50,9 +50,7 @@ export interface SubmitBookingResult {
   readonly phoneUnverified: string | null;
 }
 
-export async function submitBookingRequest(
-  args: SubmitBookingArgs,
-): Promise<SubmitBookingResult> {
+export async function submitBookingRequest(args: SubmitBookingArgs): Promise<SubmitBookingResult> {
   // Customer linkage. Email is the more stable channel; if both
   // are present, prefer email and stash the phone in payload only
   // if the customer record didn't already have an attached phone.
@@ -75,9 +73,7 @@ export async function submitBookingRequest(
       // doesn't match an existing record, treat the submitted phone
       // as unverified — operator decides on review.
       if (result.created) {
-        const { attachPhoneToCustomer } = await import(
-          '../../persistence/customer-phones.js'
-        );
+        const { attachPhoneToCustomer } = await import('../../persistence/customer-phones.js');
         await attachPhoneToCustomer(args.tenantId, customerId, args.contactPhoneE164);
         phoneAttached = true;
       } else {
@@ -116,9 +112,7 @@ export async function submitBookingRequest(
 
   // Inbound web message capturing the booking content. Subject is
   // the service name when present, else a generic 'Booking request.'
-  const subject = args.serviceName
-    ? `Booking request: ${args.serviceName}`
-    : 'Booking request';
+  const subject = args.serviceName ? `Booking request: ${args.serviceName}` : 'Booking request';
   const bodyText = renderBookingMessageBody(args);
   const message = await insertInboundWeb(args.tenantId, {
     conversationId: conversation.id,

@@ -5,8 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { correlateEvents } from '../../src/chronicler/correlate.ts';
 import { renderStory } from '../../src/chronicler/render.ts';
-import type { DomainEvent } from '../../src/persistence/events.ts';
 import type { TenantId } from '../../src/domain/types.ts';
+import type { DomainEvent } from '../../src/persistence/events.ts';
 
 const TENANT = '00000000-0000-4000-8000-000000000001' as TenantId;
 
@@ -43,7 +43,11 @@ describe('correlateEvents', () => {
         eventType: 'action_decided',
         correlationId: conv,
         occurredAt: new Date('2026-05-04T10:01:00Z'),
-        payload: { actionType: 'send_email_reply', disposition: 'approved', decided_by: 'operator:1' },
+        payload: {
+          actionType: 'send_email_reply',
+          disposition: 'approved',
+          decided_by: 'operator:1',
+        },
       }),
       evt({
         eventType: 'action_proposed',
@@ -76,9 +80,21 @@ describe('correlateEvents', () => {
 
   it('separates events into stories per correlation_id', () => {
     const events: DomainEvent[] = [
-      evt({ eventType: 'action_proposed', correlationId: 'a', occurredAt: new Date('2026-05-04T10:00:00Z') }),
-      evt({ eventType: 'action_proposed', correlationId: 'b', occurredAt: new Date('2026-05-04T11:00:00Z') }),
-      evt({ eventType: 'action_decided', correlationId: 'a', occurredAt: new Date('2026-05-04T10:05:00Z') }),
+      evt({
+        eventType: 'action_proposed',
+        correlationId: 'a',
+        occurredAt: new Date('2026-05-04T10:00:00Z'),
+      }),
+      evt({
+        eventType: 'action_proposed',
+        correlationId: 'b',
+        occurredAt: new Date('2026-05-04T11:00:00Z'),
+      }),
+      evt({
+        eventType: 'action_decided',
+        correlationId: 'a',
+        occurredAt: new Date('2026-05-04T10:05:00Z'),
+      }),
     ];
     const stories = correlateEvents(events);
     expect(stories).toHaveLength(2);
@@ -105,9 +121,21 @@ describe('correlateEvents', () => {
 
   it('drops singleton stories when minEventsPerStory > 1', () => {
     const events: DomainEvent[] = [
-      evt({ eventType: 'action_proposed', correlationId: 'a', occurredAt: new Date('2026-05-04T10:00:00Z') }),
-      evt({ eventType: 'action_proposed', correlationId: 'b', occurredAt: new Date('2026-05-04T11:00:00Z') }),
-      evt({ eventType: 'action_decided', correlationId: 'b', occurredAt: new Date('2026-05-04T11:05:00Z') }),
+      evt({
+        eventType: 'action_proposed',
+        correlationId: 'a',
+        occurredAt: new Date('2026-05-04T10:00:00Z'),
+      }),
+      evt({
+        eventType: 'action_proposed',
+        correlationId: 'b',
+        occurredAt: new Date('2026-05-04T11:00:00Z'),
+      }),
+      evt({
+        eventType: 'action_decided',
+        correlationId: 'b',
+        occurredAt: new Date('2026-05-04T11:05:00Z'),
+      }),
     ];
     const stories = correlateEvents(events, { minEventsPerStory: 2 });
     expect(stories).toHaveLength(1);
@@ -116,8 +144,16 @@ describe('correlateEvents', () => {
 
   it('sorts stories by most recent activity first', () => {
     const events: DomainEvent[] = [
-      evt({ eventType: 'action_proposed', correlationId: 'older', occurredAt: new Date('2026-05-04T08:00:00Z') }),
-      evt({ eventType: 'action_proposed', correlationId: 'newer', occurredAt: new Date('2026-05-04T20:00:00Z') }),
+      evt({
+        eventType: 'action_proposed',
+        correlationId: 'older',
+        occurredAt: new Date('2026-05-04T08:00:00Z'),
+      }),
+      evt({
+        eventType: 'action_proposed',
+        correlationId: 'newer',
+        occurredAt: new Date('2026-05-04T20:00:00Z'),
+      }),
     ];
     const stories = correlateEvents(events);
     expect(stories[0]?.correlationId).toBe('newer');
@@ -167,7 +203,11 @@ describe('renderStory', () => {
         eventType: 'action_decided',
         correlationId: 'a',
         occurredAt: new Date('2026-05-04T10:05:00Z'),
-        payload: { actionType: 'send_email_reply', disposition: 'approved', decided_by: 'operator:1' },
+        payload: {
+          actionType: 'send_email_reply',
+          disposition: 'approved',
+          decided_by: 'operator:1',
+        },
       }),
       evt({
         eventType: 'action_shipped',

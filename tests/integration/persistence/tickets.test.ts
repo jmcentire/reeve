@@ -4,9 +4,9 @@
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
+import { listEvents } from '../../../src/persistence/events.js';
 import { createOperator } from '../../../src/persistence/operators.js';
 import { createTenant } from '../../../src/persistence/tenants.js';
-import { listEvents } from '../../../src/persistence/events.js';
 import {
   type TicketId,
   assignTicket,
@@ -81,9 +81,21 @@ describe('tickets persistence', () => {
   describe('listTickets', () => {
     it('returns tenant-scoped tickets sorted by priority then due', async () => {
       const { tenantId, operatorId } = await setupTenantWithOperator();
-      await createTicket(tenantId, { title: 'low item', priority: 'low', createdByOperatorId: operatorId });
-      await createTicket(tenantId, { title: 'urgent item', priority: 'urgent', createdByOperatorId: operatorId });
-      await createTicket(tenantId, { title: 'med item', priority: 'medium', createdByOperatorId: operatorId });
+      await createTicket(tenantId, {
+        title: 'low item',
+        priority: 'low',
+        createdByOperatorId: operatorId,
+      });
+      await createTicket(tenantId, {
+        title: 'urgent item',
+        priority: 'urgent',
+        createdByOperatorId: operatorId,
+      });
+      await createTicket(tenantId, {
+        title: 'med item',
+        priority: 'medium',
+        createdByOperatorId: operatorId,
+      });
       const list = await listTickets(tenantId);
       expect(list.map((t) => t.priority)).toEqual(['urgent', 'medium', 'low']);
     });
@@ -182,7 +194,10 @@ describe('tickets persistence', () => {
   describe('assignTicket', () => {
     it('sets ownerId and emits ticket_assigned', async () => {
       const { tenantId, operatorId } = await setupTenantWithOperator();
-      const t = await createTicket(tenantId, { title: 'unassigned', createdByOperatorId: operatorId });
+      const t = await createTicket(tenantId, {
+        title: 'unassigned',
+        createdByOperatorId: operatorId,
+      });
       expect(t.ownerId).toBeNull();
       const updated = await assignTicket(tenantId, t.id, operatorId);
       expect(updated.ownerId).toBe(operatorId);

@@ -190,8 +190,7 @@ describe('NagerHolidaysAdapter (stub-fetch)', () => {
   });
 
   it('returns empty array on a non-2xx response', async () => {
-    const stubFetch: typeof fetch = async () =>
-      new Response('not found', { status: 404 });
+    const stubFetch: typeof fetch = async () => new Response('not found', { status: 404 });
     const adapter = new NagerHolidaysAdapter({ fetchImpl: stubFetch });
     const list = await adapter.forYear({ country: 'XX', year: 2026 });
     expect(list).toEqual([]);

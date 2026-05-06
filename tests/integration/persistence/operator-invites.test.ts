@@ -2,6 +2,7 @@
 // Real Postgres; covers happy paths + every defensive error path.
 
 import { afterAll, describe, expect, it } from 'vitest';
+import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import {
   DuplicatePendingInviteError,
   InviteNotFoundError,
@@ -16,9 +17,8 @@ import {
   revokeInvite,
   statusOfInvite,
 } from '../../../src/persistence/operator-invites.js';
-import { getPool } from '../../../src/persistence/pool.js';
-import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { createOperator } from '../../../src/persistence/operators.js';
+import { getPool } from '../../../src/persistence/pool.js';
 import {
   closeAllPools,
   createTestTenant,
@@ -157,7 +157,7 @@ describe('getInviteByToken', () => {
       await client.query('BEGIN');
       await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
       await client.query(
-        'UPDATE operator_invites SET expires_at = now() - interval \'1 hour\' WHERE token_hash = $1',
+        "UPDATE operator_invites SET expires_at = now() - interval '1 hour' WHERE token_hash = $1",
         [hashInviteToken(rawToken)],
       );
       await client.query('COMMIT');

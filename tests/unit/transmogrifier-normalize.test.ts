@@ -93,7 +93,7 @@ describe('rewriteToDirect', () => {
   it('collapses double spaces left by deletions', () => {
     const r = rewriteToDirect('yo  bro  what up');
     // 'yo', 'bro' stripped, plus collapsing — exact spacing flexible.
-    expect(r.output).not.toMatch(/  +/);
+    expect(r.output).not.toMatch(/ {2,}/);
   });
 });
 

@@ -14,8 +14,8 @@ import type { AgentTransport } from '../../agents/runtime.js';
 import type { PricingBootstrapEnqueue } from '../../jobs/pricing-bootstrap-from-onboarding.js';
 import { logger } from '../../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../../persistence/operator-chat.js';
-import { normalizeForLlm } from '../../transmogrifier/normalize.js';
 import { getTenantById } from '../../persistence/tenants.js';
+import { normalizeForLlm } from '../../transmogrifier/normalize.js';
 import { requireAuth } from '../auth/middleware.js';
 import { ViewRenderer } from './views.js';
 

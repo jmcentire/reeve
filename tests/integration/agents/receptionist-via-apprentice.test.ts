@@ -5,6 +5,7 @@
 // tell the difference.
 
 import { afterAll, describe, expect, it } from 'vitest';
+import { runReceptionistViaApprentice } from '../../../src/agents/receptionist-via-apprentice.js';
 import type {
   ApprenticeClient,
   FeedbackRecord,
@@ -15,18 +16,12 @@ import type {
   SkillStatus,
   StatusReport,
 } from '../../../src/apprentice/index.js';
-import { runReceptionistViaApprentice } from '../../../src/agents/receptionist-via-apprentice.js';
-import { closePool } from '../../../src/persistence/pool.js';
-import { listPendingActions } from '../../../src/persistence/actions.js';
-import {
-  createConversation,
-} from '../../../src/persistence/conversations.js';
-import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
 import { tenantId as toTenantId } from '../../../src/domain/types.js';
-import {
-  createTestTenant,
-  registerTestHooks,
-} from '../_helpers/db-test-fixtures.js';
+import { listPendingActions } from '../../../src/persistence/actions.js';
+import { createConversation } from '../../../src/persistence/conversations.js';
+import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
+import { closePool } from '../../../src/persistence/pool.js';
+import { createTestTenant, registerTestHooks } from '../_helpers/db-test-fixtures.js';
 
 registerTestHooks();
 

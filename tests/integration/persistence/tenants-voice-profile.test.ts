@@ -8,10 +8,7 @@ import {
   getTenantById,
   setTenantReceptionistVoiceProfile,
 } from '../../../src/persistence/tenants.js';
-import {
-  createTestTenant,
-  registerTestHooks,
-} from '../_helpers/db-test-fixtures.js';
+import { createTestTenant, registerTestHooks } from '../_helpers/db-test-fixtures.js';
 
 registerTestHooks();
 

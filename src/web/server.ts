@@ -39,18 +39,18 @@ import { requestLogMiddleware } from './middleware/request-log.js';
 import { onboardingRoutes } from './onboarding/routes.js';
 import { analystRoutes } from './operator/analyst.js';
 import { auditChainRoutes } from './operator/audit-chain.js';
-import { operatorPublicProfileRoutes } from './operator/public-profile.js';
-import { publicBookingRoutes } from './public/booking.js';
-import { publicProfileRoutes } from './public/profile.js';
 import { operatorChatRoutes } from './operator/chat.js';
 import { customerRoutes } from './operator/customers.js';
 import { operatorDashboardRoutes } from './operator/dashboard.js';
 import { notificationsRoutes } from './operator/notifications.js';
+import { operatorPublicProfileRoutes } from './operator/public-profile.js';
 import { reviewQueueRoutes } from './operator/review-queue.js';
 import { rolesRoutes } from './operator/roles.js';
 import { settingsRoutes } from './operator/settings.js';
 import { teamRoutes } from './operator/team.js';
 import { ticketsRoutes } from './operator/tickets.js';
+import { publicBookingRoutes } from './public/booking.js';
+import { publicProfileRoutes } from './public/profile.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
 const env = loadEnv();
@@ -228,10 +228,7 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
     emailSender,
     senderAddress: env.REEVE_MAGIC_LINK_FROM,
   });
-  app.route(
-    '/',
-    publicBookingRoutes({ baseUrl, notifications: bookingNotificationPublisher }),
-  );
+  app.route('/', publicBookingRoutes({ baseUrl, notifications: bookingNotificationPublisher }));
   app.route('/', teamRoutes({ emailSender, baseUrl }));
   app.route('/', acceptInviteRoutes({ secureCookies, sessionMaxAgeMs: SESSION_MAX_AGE_MS }));
 
