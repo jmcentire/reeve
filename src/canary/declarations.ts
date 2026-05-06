@@ -46,6 +46,77 @@ export function registerDefaultCanaryThresholds(): void {
     excludeErrorClasses: ['client_4xx'],
   });
 
+  // Inbound SMS orchestrator: shorter messages, faster turnaround.
+  registerCanaryThreshold({
+    endpointId: 'reeve.agents.orchestrator.inbound_sms',
+    errorRateMaxPct: 2.0,
+    p99LatencyMaxMs: 10_000,
+    sampleWindowMs: 10 * 60_000,
+    minObservations: 20,
+    excludeErrorClasses: ['client_4xx'],
+  });
+
+  // Inbound voice (voicemail/call): slower path due to transcription.
+  // Higher latency budget; lower volume.
+  registerCanaryThreshold({
+    endpointId: 'reeve.agents.orchestrator.inbound_voice',
+    errorRateMaxPct: 3.0,
+    p99LatencyMaxMs: 30_000,
+    sampleWindowMs: 15 * 60_000,
+    minObservations: 10,
+    excludeErrorClasses: ['client_4xx'],
+  });
+
+  // Public profile page: simple read endpoint; tight latency budget.
+  registerCanaryThreshold({
+    endpointId: 'reeve.web.public_profile.get',
+    errorRateMaxPct: 0.5,
+    p99LatencyMaxMs: 1_000,
+    sampleWindowMs: 5 * 60_000,
+    minObservations: 50,
+    excludeErrorClasses: ['client_4xx'],
+  });
+
+  // Operator dashboard: authenticated; some DB queries; moderate budget.
+  registerCanaryThreshold({
+    endpointId: 'reeve.web.operator.dashboard',
+    errorRateMaxPct: 1.0,
+    p99LatencyMaxMs: 2_500,
+    sampleWindowMs: 5 * 60_000,
+    minObservations: 30,
+    excludeErrorClasses: ['client_4xx'],
+  });
+
+  // Operator analyst: LLM-backed analytical queries. Wide budget.
+  registerCanaryThreshold({
+    endpointId: 'reeve.agents.business_analyst.run',
+    errorRateMaxPct: 3.0,
+    p99LatencyMaxMs: 20_000,
+    sampleWindowMs: 10 * 60_000,
+    minObservations: 10,
+    excludeErrorClasses: ['client_4xx'],
+  });
+
+  // Onboarding flow: authenticated, multi-step; moderate budget.
+  registerCanaryThreshold({
+    endpointId: 'reeve.web.onboarding.submit',
+    errorRateMaxPct: 1.0,
+    p99LatencyMaxMs: 3_000,
+    sampleWindowMs: 10 * 60_000,
+    minObservations: 20,
+    excludeErrorClasses: ['client_4xx'],
+  });
+
+  // Stripe webhook ingest: money-touching, must be reliable.
+  registerCanaryThreshold({
+    endpointId: 'reeve.web.webhooks.stripe',
+    errorRateMaxPct: 0.5,
+    p99LatencyMaxMs: 2_000,
+    sampleWindowMs: 5 * 60_000,
+    minObservations: 20,
+    excludeErrorClasses: ['client_4xx'],
+  });
+
   registered = true;
 }
 

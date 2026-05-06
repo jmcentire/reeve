@@ -9,4 +9,9 @@ export {
 } from './registry.js';
 export { runAllAlarmsOnce } from './runner.js';
 export { __test_resetAlarmBatonClient, dispatchAction, setAlarmBatonClient } from './dispatch.js';
-export { __test_resetDefaultAlarms, registerDefaultAlarms } from './declarations.js';
+export {
+  __test_resetDefaultAlarms,
+  __test_resetTaintBatonClient,
+  registerDefaultAlarms,
+  setAlarmTaintBatonClient,
+} from './declarations.js';
