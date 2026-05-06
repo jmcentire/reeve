@@ -356,10 +356,13 @@ export class HousecallProAdapter implements FsmProvider {
         primaryResourceClass: 'io',
       },
       async (signal) => {
+        // HCP MAX-plan API: docs describe `Authorization: Token <api_key>`.
+        // Partner OAuth (when verified) uses Bearer. The adapter picks
+        // based on auth.mode so callers don't leak the choice.
+        const authHeader =
+          auth.mode === 'api_key' ? `Token ${auth.apiKey}` : `Bearer ${auth.accessToken}`;
         const headers: Record<string, string> = {
-          // Provisional until HCP auth is verified. If HCP remains API-key
-          // based, replace this with the vendor's documented key header.
-          Authorization: `Bearer ${auth.accessToken}`,
+          Authorization: authHeader,
           Accept: 'application/json',
         };
         const init: RequestInit = { method, headers, signal };

@@ -19,13 +19,22 @@ import type {
   WebhookEvent,
 } from './types.js';
 
-export type FsmAuth = {
-  // Vendor credential secret. This may be an OAuth access token or an API key;
-  // each adapter owns the exact authorization header and refresh behavior.
-  readonly accessToken: string;
-  // Vendor-specific extras (e.g., HCP company_id when needed).
-  readonly extras?: Readonly<Record<string, string>>;
-};
+// Discriminated union over auth modes vendors actually support. HCP's
+// publicly documented surface is MAX-plan API-key access; partner OAuth
+// is unverified at the time of writing. Jobber is OAuth 2.0. The
+// adapter inspects `mode` and picks the right Authorization header
+// without leaking the choice into the caller.
+export type FsmAuth =
+  | {
+      readonly mode: 'api_key';
+      readonly apiKey: string;
+      readonly extras?: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly mode: 'oauth_bearer';
+      readonly accessToken: string;
+      readonly extras?: Readonly<Record<string, string>>;
+    };
 
 export interface FsmProvider {
   readonly vendor: FsmProviderName;
