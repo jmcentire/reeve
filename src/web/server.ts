@@ -52,6 +52,7 @@ import { teamRoutes } from './operator/team.js';
 import { ticketsRoutes } from './operator/tickets.js';
 import { publicBookingRoutes } from './public/booking.js';
 import { publicProfileRoutes } from './public/profile.js';
+import { smokeRoutes } from './smoke/routes.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
 const env = loadEnv();
@@ -222,6 +223,8 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', settingsRoutes());
   app.route('/', operatorPublicProfileRoutes({ baseUrl }));
   app.route('/', publicProfileRoutes({ baseUrl }));
+  // Slice 8: Baton-polled smoke endpoints. Mounted under /smoke/*.
+  app.route('/smoke', smokeRoutes());
   // Public booking surface — wires the same EmailSender into a
   // NotificationPublisher so the operator gets the action_needs_review
   // notification per slice #3.
