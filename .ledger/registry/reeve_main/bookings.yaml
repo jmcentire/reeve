@@ -1,0 +1,43 @@
+backend_id: reeve_main
+table: bookings
+fields:
+- name: booking_id
+  type: uuid
+  annotations:
+  - immutable
+  classification: PUBLIC
+- name: tenant_id
+  type: uuid
+  annotations:
+  - immutable
+  - tenant_scoped
+  classification: PUBLIC
+- name: customer_id
+  type: uuid
+  annotations:
+  - immutable
+  classification: PUBLIC
+- name: scheduled_at
+  type: timestamptz
+  classification: PII
+  annotations:
+  - gdpr_erasable
+  erasure_method: gdpr_request_token
+- name: duration_minutes
+  type: int
+  classification: INTERNAL
+- name: status
+  type: text
+  classification: INTERNAL
+- name: notes
+  type: text
+  classification: PII
+  annotations:
+  - gdpr_erasable
+  erasure_method: gdpr_request_token
+- name: created_at
+  type: timestamptz
+  classification: PUBLIC
+  annotations:
+  - audit_field
+  retention_policy: append_only_indefinite

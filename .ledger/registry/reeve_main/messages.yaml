@@ -1,0 +1,68 @@
+backend_id: reeve_main
+table: messages
+fields:
+- name: id
+  type: uuid
+  annotations:
+  - immutable
+  classification: PUBLIC
+- name: tenant_id
+  type: uuid
+  annotations:
+  - immutable
+  - tenant_scoped
+  classification: PUBLIC
+- name: conversation_id
+  type: uuid
+  annotations:
+  - immutable
+  classification: PUBLIC
+- name: customer_id
+  type: uuid
+  annotations:
+  - immutable
+  classification: PUBLIC
+- name: direction
+  type: text
+  classification: INTERNAL
+- name: channel
+  type: text
+  classification: INTERNAL
+- name: subject
+  type: text
+  classification: PII
+  annotations:
+  - canary_eligible
+  - gdpr_erasable
+  erasure_method: gdpr_request_token
+- name: body_text
+  type: text
+  classification: PHI
+  annotations:
+  - canary_eligible
+  - gdpr_erasable
+  erasure_method: gdpr_request_token
+- name: body_html
+  type: text
+  classification: PHI
+  annotations:
+  - gdpr_erasable
+  erasure_method: gdpr_request_token
+- name: external_id
+  type: text
+  classification: INTERNAL
+- name: external_vendor
+  type: text
+  classification: INTERNAL
+- name: occurred_at
+  type: timestamptz
+  classification: PUBLIC
+  annotations:
+  - audit_field
+  retention_policy: append_only_indefinite
+- name: created_at
+  type: timestamptz
+  classification: PUBLIC
+  annotations:
+  - audit_field
+  retention_policy: append_only_indefinite

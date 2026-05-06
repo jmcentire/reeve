@@ -1,0 +1,29 @@
+version: '1.0'
+targets:
+  source:
+    dirs:
+    - ./src
+    - ./lib
+    - ./app
+    languages:
+    - python
+    - typescript
+    - javascript
+    - ruby
+    - go
+    - java
+    exclude:
+    - node_modules
+    - .venv
+    - dist
+    - build
+  infrastructure:
+    backends: []
+  services:
+    base_urls: []
+    openapi_paths: []
+stack: {}
+output_dir: .cartographer/drafts/
+compatibility:
+  pact_key_format: PACT:[a-zA-Z0-9_]+:[a-zA-Z0-9_]+
+  min_baton_schema_version: '2.0'

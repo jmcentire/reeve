@@ -1,0 +1,50 @@
+backend_id: reeve_main
+table: operators
+fields:
+- name: id
+  type: uuid
+  annotations:
+  - immutable
+  classification: PUBLIC
+- name: tenant_id
+  type: uuid
+  annotations:
+  - immutable
+  - tenant_scoped
+  classification: PUBLIC
+- name: role
+  type: text
+  classification: INTERNAL
+- name: status
+  type: text
+  classification: INTERNAL
+- name: display_name
+  type: text
+  classification: PII
+  annotations:
+  - gdpr_erasable
+  erasure_method: gdpr_request_token
+- name: email
+  type: text
+  classification: PII
+  annotations:
+  - gdpr_erasable
+  erasure_method: gdpr_request_token
+- name: invited_by
+  type: uuid
+  classification: INTERNAL
+- name: invited_at
+  type: timestamptz
+  classification: INTERNAL
+- name: joined_at
+  type: timestamptz
+  classification: INTERNAL
+- name: last_active_at
+  type: timestamptz
+  classification: INTERNAL
+- name: created_at
+  type: timestamptz
+  classification: PUBLIC
+  annotations:
+  - audit_field
+  retention_policy: append_only_indefinite

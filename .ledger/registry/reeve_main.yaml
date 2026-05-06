@@ -1,0 +1,71 @@
+# Reeve backend declaration for Ledger.
+#
+# Reeve runs two Postgres backends. This file describes reeve_main —
+# the tenant-scoped business database hosting customers, conversations,
+# messages, actions, events (Tessera hash chain), bookings, etc.
+#
+# A second backend reeve_auth holds operator credentials, sessions,
+# and magic links; it has its own RLS-free auth pool. Auth tables
+# are not declared in this Ledger registry because they cross-cut
+# tenants (an operator may belong to many tenants over time).
+#
+# All reeve_main tables are RLS-protected by tenant_id. Per-table
+# field declarations live in reeve_main/<table>.yaml — those are
+# the canonical classification source consumed by:
+#   - Reeve's src/ledger/classifications.ts (mirror; mutual update)
+#   - Baton's egress config (configs/reeve-egress.yaml in baton)
+#   - Sentinel's PACT-attributed access audit
+#   - Arbiter's blast-radius computation
+
+backend_id: reeve_main
+type: postgres
+owner_component: reeve
+description: |
+  Reeve's primary tenant-scoped database. Hosts customers,
+  conversations, messages, actions, events (Tessera hash chain),
+  bookings, business_analyses, public profiles, and operator
+  ticketing. All business tables are RLS-protected by tenant_id.
+
+data_access:
+  - PUBLIC
+  - INTERNAL
+  - PII
+  - PHI
+  - SECRET
+
+# Tenant boundary: every business-table query MUST set
+# app.current_tenant_id via withTenant() before reads or writes.
+# RLS enforces this at the DB layer; integration tests verify it.
+tenancy:
+  model: tenant_scoped
+  setting: app.current_tenant_id
+  enforcement: postgres_rls
+
+retention:
+  default:
+    policy: gdpr_erasable_via_request
+    retention_window: indefinite_until_request
+  audit_fields:
+    policy: append_only
+    retention_window: indefinite
+    rationale: |
+      created_at / updated_at / occurred_at fields anchor the audit
+      chain. Retention is unbounded; deletion happens at the row
+      level through GDPR erasure, not at the field level.
+  events_table:
+    policy: append_only_indefinite
+    retention_window: indefinite
+    rationale: |
+      Tessera hash chain integrity requires immutable event log.
+      No DELETE permissions on the application role. GDPR erasure
+      handled at the SOURCE table (e.g., the customers row), not
+      in the events that reference the source row's id.
+
+erasure:
+  default_method: gdpr_request_token
+  description: |
+    GDPR erasure runs through the ledger erasure tool which marks
+    the source row as `redacted` and replaces PII fields with the
+    string `[redacted]`. Events that referenced the row keep their
+    audit-chain integrity (this_hash unchanged) because the events
+    table never holds the PII directly, only the row id.

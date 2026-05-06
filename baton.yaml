@@ -1,0 +1,125 @@
+# Reeve's declaration to Baton (the circuit/adapter control plane).
+#
+# Baton's central registry at ~/Code/baton/baton.yaml registers
+# `reeve-prod` as the upstream node with metadata (smoke.config,
+# canary thresholds, ledger.egress_config). This file is Reeve's
+# own declaration FROM ITS OWN repo — what the consumer surface
+# of Reeve looks like, what data classes flow through it, what
+# authority each service holds.
+#
+# Cartographer's `check` reads this when scoring stack adoption.
+
+name: reeve
+version: '2.0'
+
+# Channel where Reeve audit events flow. Tessera append-only events
+# table is the in-process source; canonical Tessera (Rust) is the
+# durable sink. Sentinel consumes from this audit channel for PACT
+# attribution.
+audit_channel:
+  primary: pg_events_table
+  pg_events_table:
+    backend: reeve_main
+    table: events
+    append_only: true
+    integrity: tessera_hash_chain
+  durable_sink:
+    target: tessera
+    integration: deferred_pending_rust_client
+
+# Reeve runs as two long-lived processes today.
+#   - reeve-web: the Hono/Node HTTP server in src/web/server.ts.
+#                Ingress for customer + operator + webhook traffic.
+#   - reeve-poller: src/bin/poller.ts. Long-running pollers for
+#                Gmail OAuth inbound + outbound action shipper.
+#
+# pg-boss workers run in-process inside reeve-web (jobs aren't a
+# separate node).
+nodes:
+  - name: reeve-web
+    type: service
+    role: ingress
+    protocol: http
+    framework: hono
+    port: 8080
+    upstream_url: https://reeve.fly.dev
+    liveness_path: /health/live
+    readiness_path: /health/ready
+    openapi_spec: docs/openapi.yaml
+    source_file: src/web/server.ts
+    routes:
+      # Public health + smoke
+      - { path: /health/live, method: GET }
+      - { path: /health/ready, method: GET }
+      - { path: /smoke/audit-chain-shape, method: GET }
+      - { path: /smoke/stack-mode, method: GET }
+      - { path: /smoke/registry-populated, method: GET }
+      - { path: /smoke/manifest-quarantine-bounded, method: GET }
+      - { path: /smoke/contract-violations-bounded, method: GET }
+      # Customer-facing booking + public profile
+      - { path: /book/:slug, method: GET }
+      - { path: /book/:slug, method: POST }
+      - { path: /p/:slug, method: GET }
+      - { path: /p/:slug/llms.txt, method: GET }
+      # Operator UI (sessioned)
+      - { path: /operator/dashboard, method: GET }
+      - { path: /operator/review-queue, method: GET }
+      - { path: /operator/customers, method: GET }
+      - { path: /operator/team, method: GET }
+      - { path: /operator/notifications, method: GET }
+      - { path: /operator/analyst, method: GET }
+      # Inbound webhooks
+      - { path: /webhooks/telnyx, method: POST }
+      - { path: /webhooks/stripe, method: POST }
+      - { path: /webhooks/gmail, method: POST }
+      # Auth
+      - { path: /signup, method: POST }
+      - { path: /login, method: POST }
+      - { path: /accept-invite/:token, method: POST }
+    data_access:
+      classifications: [PUBLIC, INTERNAL, PII, PHI, SECRET]
+      backends:
+        reeve_main: { read_write: [PUBLIC, INTERNAL, PII, PHI] }
+        reeve_auth: { read_write: [SECRET] }
+    authority:
+      - tenant_scoped_writes        # All business writes are RLS-scoped
+      - audit_chain_append          # Reeve writes to the events hash chain
+      - operator_action_proposal    # Hypervisor-gated proposals
+      - public_booking_intake       # Customers create Booking action proposals
+      - webhook_intake              # Verified telnyx/stripe/gmail signatures
+      - magic_link_issuance         # Auth tokens
+
+  - name: reeve-poller
+    type: worker
+    role: egress
+    protocol: process
+    framework: tsx
+    source_file: src/bin/poller.ts
+    data_access:
+      classifications: [INTERNAL, PII, PHI]
+      backends:
+        reeve_main: { read_write: [INTERNAL, PII, PHI] }
+    authority:
+      - outbound_send               # Ships approved actions to telnyx/resend
+      - inbound_poll                # Polls Gmail OAuth for new mail
+      - tenant_scoped_writes
+
+# Stack-component dependencies declared here so Baton can reason
+# about composition. Runtime-wired in src/observability/stack-adapters.ts
+# and src/web/server.ts.
+stack_components:
+  aegis: { version: '0.1.1', source: 'github:jmcentire/aegis' }
+  covenant: { version: '0.1.1', source: 'github:jmcentire/covenant' }
+  witness: { version: '0.1.1', source: 'github:jmcentire/witness', integration: installed_pending_wire }
+  baton: { protocol: http, role: emit_consumer }
+  vigil: { protocol: pg_read, table: trace_samples, role: off_path }
+  scram: { integration: deferred_pending_adr_002 }
+  signet: { protocol: in_process, role: policy_enforcement }
+  apprentice: { protocol: http, role: receptionist_routing }
+  ledger: { protocol: pg_read, registry: .ledger/registry/, role: schema_authority }
+  sentinel: { protocol: in_process, manifest: .sentinel/manifest.json, role: pact_attribution }
+
+# Egress declared via Ledger (see .ledger/registry/) and via
+# Baton's own configs/reeve-egress.yaml in the central baton repo.
+egress:
+  ledger_config_ref: '~/Code/baton/configs/reeve-egress.yaml'

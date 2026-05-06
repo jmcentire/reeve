@@ -1,0 +1,44 @@
+{
+  "_note": "PACT keys Reeve emits at runtime via withPactKey() from src/observability/sentinel.ts. The sidecar Sentinel consumer reads structured logs + Sentry events, attributes errors to the contract, and proposes contract tightening.",
+  "version": "1",
+  "component": "reeve",
+  "entries": [
+    {
+      "pact_key": "src_agents_receptionist",
+      "source_path": "src/agents/receptionist.ts",
+      "contract_path": "contracts/agents/receptionist.contract.yaml",
+      "test_path": "tests/integration/agents/receptionist.test.ts",
+      "also_set_by": "src/agents/receptionist-via-apprentice.ts",
+      "scope": "Customer-facing receptionist agent turn (LLM call + tool execution)",
+      "data_access": ["PII", "PHI"],
+      "severity_on_failure": "HIGH"
+    },
+    {
+      "pact_key": "src_agents_operator",
+      "source_path": "src/agents/operator.ts",
+      "contract_path": "contracts/agents/operator.contract.yaml",
+      "test_path": "tests/integration/agents/operator.test.ts",
+      "scope": "Operator chat agent turn (LLM call + tool execution + policy edit)",
+      "data_access": ["INTERNAL", "PII"],
+      "severity_on_failure": "HIGH"
+    },
+    {
+      "pact_key": "src_agents_business_analyst",
+      "source_path": "src/agents/business-analyst.ts",
+      "contract_path": "contracts/agents/business-analyst.contract.yaml",
+      "test_path": "tests/integration/agents/business-analyst.test.ts",
+      "scope": "Business-analyst agent turn (read-only over projections)",
+      "data_access": ["INTERNAL", "PII"],
+      "severity_on_failure": "MEDIUM"
+    },
+    {
+      "pact_key": "src_jobs_outbound-action",
+      "source_path": "src/jobs/outbound-action.ts",
+      "contract_path": "contracts/jobs/outbound-action.contract.yaml",
+      "test_path": "tests/integration/jobs/outbound-action.test.ts",
+      "scope": "Outbound action shipper — takes hypervisor-approved actions, sends via Telnyx/Resend, records receipts",
+      "data_access": ["PII", "PHI"],
+      "severity_on_failure": "CRITICAL"
+    }
+  ]
+}

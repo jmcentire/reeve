@@ -25,6 +25,11 @@ yarn-error.log*
 # committed as the canonical artifacts.
 .pact/
 
+# Cartographer scratch — drafts and reports are run-local. Only
+# cartographer.yaml is committed so contributors run the same check.
+.cartographer/drafts/
+.cartographer/reports/
+
 # Pact also writes parallel TypeScript implementation-skeletons at
 # src/src_<component>/ during adopt — those are pact's working scratch,
 # not source. The real code stays in src/<module>/ where it always was.

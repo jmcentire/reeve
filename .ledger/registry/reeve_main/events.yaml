@@ -1,0 +1,31 @@
+backend_id: reeve_main
+table: events
+# Tessera hash chain — append-only, immutable. The application role
+# has no UPDATE/DELETE on this table (verified by integration test).
+# payload classification is PII because webhook events embed customer
+# bodies and action_decided embeds proposed reply text. Events are
+# NOT marked gdpr_erasable: deletion happens at the source row
+# (customer/message), not in events. See reeve_main.yaml:erasure
+# for the rationale.
+fields:
+  - { name: id, type: uuid, annotations: [immutable], classification: PUBLIC }
+  - { name: tenant_id, type: uuid, annotations: [immutable, tenant_scoped], classification: PUBLIC }
+  - { name: event_type, type: text, annotations: [immutable], classification: INTERNAL }
+  - { name: actor, type: text, annotations: [immutable], classification: INTERNAL }
+  - { name: correlation_id, type: text, annotations: [immutable], classification: INTERNAL }
+  - { name: payload, type: jsonb, annotations: [immutable], classification: PII }
+  - name: occurred_at
+    type: timestamptz
+    annotations: [immutable, audit_field]
+    classification: PUBLIC
+    retention_policy: append_only_indefinite
+  - name: prev_hash
+    type: text
+    annotations: [immutable, audit_field]
+    classification: INTERNAL
+    retention_policy: append_only_indefinite
+  - name: this_hash
+    type: text
+    annotations: [immutable, audit_field]
+    classification: INTERNAL
+    retention_policy: append_only_indefinite

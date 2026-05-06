@@ -1,0 +1,34 @@
+backend_id: reeve_main
+table: conversations
+fields:
+- name: id
+  type: uuid
+  annotations:
+  - immutable
+  classification: PUBLIC
+- name: tenant_id
+  type: uuid
+  annotations:
+  - immutable
+  - tenant_scoped
+  classification: PUBLIC
+- name: customer_id
+  type: uuid
+  annotations:
+  - immutable
+  classification: PUBLIC
+- name: channel
+  type: text
+  classification: INTERNAL
+- name: status
+  type: text
+  classification: INTERNAL
+- name: last_message_at
+  type: timestamptz
+  classification: INTERNAL
+- name: created_at
+  type: timestamptz
+  classification: PUBLIC
+  annotations:
+  - audit_field
+  retention_policy: append_only_indefinite
