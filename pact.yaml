@@ -1,1 +1,246 @@
+# Reeve Pact decomposition (v2.0).
+#
+# This file is the canonical input to:
+#   - Arbiter `arbiter register .pact/` — builds the access graph + trust ledger
+#   - Baton — reads node/protocol/data_access for circuit routing
+#   - Cartographer — checks compatibility against stack expectations
+#   - Sentinel — uses authority + data_access for PACT-key attribution
+#
+# Module-level detail lives in component_map.yaml; this file is the
+# layer-level decomposition with explicit data_access + authority.
+#
+# Data classifications follow Reeve's Ledger registry tiers:
+#   PUBLIC, INTERNAL, PII, PHI, SECRET
+# (Lower tiers strictly subset higher tiers.)
+#
+# Authority values are scoped declarations of what the layer is
+# permitted to DO — reads alone, writes, vendor-side calls, etc.
+
+version: '2.0'
+project: reeve
+description: |
+  Reeve — operational layer for small service businesses (software
+  you talk to). Multi-tenant SaaS with AI agents, governed by the
+  Exemplar stack.
+
+# Per-environment violation policy budget.
 budget: 100.0
+
+components:
+  - id: domain
+    role: library
+    protocol: in_process
+    authority: type_invariants
+    data_access:
+      PUBLIC: read_write
+    note: |
+      Pure logic over pure types. Branded types (TenantId,
+      OperatorId, CustomerId, ActionId), domain primitives, role
+      catalog, vertical archetype catalog. Imports nothing from
+      adapters/web/jobs/persistence/agents/hypervisor/signet/
+      apprentice. No vendor SDKs.
+
+  - id: adapters
+    role: egress
+    protocol: http
+    authority:
+      - vendor_inbound_webhook_verification
+      - vendor_outbound_send
+      - oauth_credential_use
+    data_access:
+      PUBLIC: read_write
+      INTERNAL: read_write
+      PII: read_write
+      PHI: read_write
+    note: |
+      Telnyx + Resend + Gmail + Google Calendar + Stripe Connect +
+      QuickBooks Online + R2 + Anthropic. Each adapter wraps the
+      vendor SDK and exposes a typed interface. Vendor SDKs live
+      here only.
+
+  - id: persistence
+    role: storage
+    protocol: postgres
+    authority:
+      - tenant_scoped_writes
+      - audit_chain_append
+      - rls_enforced_reads
+    data_access:
+      PUBLIC: read_write
+      INTERNAL: read_write
+      PII: read_write
+      PHI: read_write
+      SECRET: read_write
+    note: |
+      Two backends: reeve_main (RLS by tenant_id) + reeve_auth
+      (auth flow tables, no RLS, separate pool). Append-only events
+      table with prev_hash/this_hash chain (Tessera-shape).
+
+  - id: agents
+    role: compute
+    protocol: in_process
+    authority:
+      - llm_invocation
+      - tool_dispatch
+      - action_proposal
+    data_access:
+      INTERNAL: read_write
+      PII: read_write
+      PHI: read_write
+    note: |
+      Receptionist, operator chat, business-analyst, scheduler,
+      logistics. Customer messages are untrusted input; every role
+      prompt includes the untrusted-input frame. State lives in
+      persistence; agents are functions.
+
+  - id: hypervisor
+    role: gateway
+    protocol: in_process
+    authority:
+      - action_classification
+      - policy_rule_application
+      - phase_gate_enforcement
+      - sensitive_action_routing
+    data_access:
+      INTERNAL: read_write
+    note: |
+      Constraints in DB and Signet, never in agent prompts. Agents
+      propose; hypervisor gates. Phase 1/2/3 escalation thresholds.
+
+  - id: signet
+    role: gateway
+    protocol: in_process
+    authority:
+      - rule_evaluation
+      - credential_validation
+    data_access:
+      INTERNAL: read_write
+      SECRET: read_only
+    note: |
+      Reeve-side stub today; canonical Rust signet enforces signed
+      policies. Used by hypervisor for sensitive-action gating.
+
+  - id: apprentice
+    role: egress
+    protocol: http
+    authority:
+      - skill_invocation
+      - inference_routing
+    data_access:
+      INTERNAL: read_write
+      PII: read_write
+      PHI: read_write
+    note: |
+      Decomposes a single agent turn into per-skill calls so each
+      can earn phase trust independently. Read-only over Reeve's
+      projections; never writes back.
+
+  - id: plugins
+    role: gateway
+    protocol: in_process
+    authority:
+      - egress_filter
+      - projection_fetch
+    data_access:
+      PUBLIC: read_write
+      INTERNAL: read_write
+      PII: read_only
+    note: |
+      Tier-gated visibility (T0=PUBLIC+INTERNAL; T1=+PII; T2=+PHI;
+      SECRET never). Compliance components (TCPA, HIPAA) ship as
+      first-party plugins.
+
+  - id: jobs
+    role: worker
+    protocol: pg-boss
+    authority:
+      - outbound_send
+      - inbound_poll
+      - tenant_scoped_writes
+    data_access:
+      INTERNAL: read_write
+      PII: read_write
+      PHI: read_write
+    note: |
+      Each job runs in a separate cron lane so a slow vendor
+      cannot starve the others. Outbound shipper carries
+      hypervisor-approved actions to telnyx/resend.
+
+  - id: web
+    role: ingress
+    protocol: http
+    authority:
+      - customer_intake
+      - operator_session
+      - webhook_verification
+      - magic_link_issuance
+    data_access:
+      PUBLIC: read_write
+      INTERNAL: read_write
+      PII: read_write
+    note: |
+      Server-rendered HTML (Hono JSX + HTMX + Tailwind CDN). No
+      SPA. Sessioned operator routes; public customer routes;
+      verified webhook routes.
+
+  - id: simulation
+    role: testing
+    protocol: in_process
+    authority:
+      - synthetic_world_construction
+      - adversarial_persona_orchestration
+    data_access:
+      PUBLIC: read_write
+      INTERNAL: read_write
+    note: |
+      Test-only. Drives Reeve through OWASP+ATLAS scenarios and
+      vertical-gate matrices. Not part of the production runtime.
+
+  - id: observability
+    role: instrumentation
+    protocol: in_process
+    authority:
+      - structured_logging
+      - pact_attribution
+      - resource_budget_tagging
+      - stack_event_emission
+      - anomaly_query
+      - kill_switch_registration
+    data_access:
+      INTERNAL: read_write
+    note: |
+      Sentry + Pino + Aegis + Baton + Sentinel + Vigil + Chronicler
+      + Scram clients. Best-effort: instrumentation failure must
+      not poison the request path.
+
+  - id: config
+    role: library
+    protocol: in_process
+    authority:
+      - env_validation
+      - secret_resolution
+    data_access:
+      PUBLIC: read_only
+      INTERNAL: read_only
+      SECRET: read_only
+    note: |
+      Zod-validated env at boot. Fails fast on missing required
+      secrets in production/staging. Mac-superuser fallback in dev.
+
+# Top-level data_access summary (cartographer reads this if no per-
+# component fields are declared). Mirrors the union of components.
+data_access:
+  PUBLIC: read_write
+  INTERNAL: read_write
+  PII: read_write
+  PHI: read_write
+  SECRET: read_write
+
+# Top-level authority summary.
+authority:
+  - tenant_scoped_writes
+  - audit_chain_append
+  - llm_invocation
+  - vendor_outbound_send
+  - operator_session
+  - kill_switch_registration

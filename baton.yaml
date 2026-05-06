@@ -12,20 +12,36 @@
 name: reeve
 version: '2.0'
 
-# Channel where Reeve audit events flow. Tessera append-only events
-# table is the in-process source; canonical Tessera (Rust) is the
-# durable sink. Sentinel consumes from this audit channel for PACT
-# attribution.
-audit_channel:
-  primary: pg_events_table
-  pg_events_table:
-    backend: reeve_main
-    table: events
-    append_only: true
-    integrity: tessera_hash_chain
-  durable_sink:
-    target: tessera
-    integration: deferred_pending_rust_client
+# Global config — cartographer reads this block for cross-stack
+# integration endpoints. When the upstream services are deployed,
+# point these at their Fly internal URLs.
+global:
+  # Arbiter endpoint for trust scoring + access graph register.
+  # See ~/Code/arbiter — `arbiter register .pact/` consumes Reeve's
+  # pact.yaml + component_map.yaml.
+  arbiter:
+    endpoint: null  # set when arbiter deploys
+    registry: .arbiter/registry/
+  # Ledger endpoint for schema/obligation registry consumption.
+  # See ~/Code/ledger — `ledger register .ledger/registry/` consumes
+  # Reeve's per-table classifications.
+  ledger:
+    endpoint: null  # set when ledger deploys
+    registry: .ledger/registry/
+  # Audit channel where Reeve audit events flow. Tessera append-only
+  # events table is the in-process source; canonical Tessera (Rust)
+  # is the durable sink. Sentinel consumes from this audit channel
+  # for PACT attribution.
+  audit_channel:
+    primary: pg_events_table
+    pg_events_table:
+      backend: reeve_main
+      table: events
+      append_only: true
+      integrity: tessera_hash_chain
+    durable_sink:
+      target: tessera
+      integration: deferred_pending_rust_client
 
 # Reeve runs as two long-lived processes today.
 #   - reeve-web: the Hono/Node HTTP server in src/web/server.ts.
