@@ -1,6 +1,6 @@
 {
   "name": "reeve",
-  "version": "0.0.0",
+  "version": "0.5.6",
   "private": true,
   "description": "Reeve — operational layer for small service businesses (software you talk to)",
   "type": "module",

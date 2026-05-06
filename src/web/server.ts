@@ -36,6 +36,7 @@ import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
 import { R2Storage } from '../storage/r2.js';
 import type { ObjectStorage } from '../storage/r2.js';
+import { aboutRoutes } from './about.js';
 import { adminInjectRoutes, isInjectedFailure } from './admin/inject.js';
 import { acceptInviteRoutes } from './auth/accept-invite.js';
 import { type AuthFlows, createAuthFlows } from './auth/flows.js';
@@ -238,6 +239,9 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', publicProfileRoutes({ baseUrl }));
   // Slice 8: Baton-polled smoke endpoints. Mounted under /smoke/*.
   app.route('/smoke', smokeRoutes());
+  // /v1/about + /about — version-drift surface for stack-smoke's
+  // make stack-versions. Same shape as baton's /v1/about.
+  app.route('/', aboutRoutes());
   // Public booking surface — wires the same EmailSender into a
   // NotificationPublisher so the operator gets the action_needs_review
   // notification per slice #3.
