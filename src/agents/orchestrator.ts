@@ -13,8 +13,13 @@ import {
   NOOP_NOTIFICATION_PUBLISHER,
   type NotificationPublisher,
 } from '../notifications/publisher.js';
+import { type Action, createAction } from '../persistence/actions.js';
 import type { ConversationId } from '../persistence/conversations.js';
 import { type MessageId, linkMessageToAction } from '../persistence/messages.js';
+import {
+  type AggregatedAssessment,
+  runInboundClassifiers,
+} from './inbound-classifier-registry.js';
 import { type ReceptionistRunResult, runReceptionist } from './receptionist.js';
 import type { AgentTransport } from './runtime.js';
 
@@ -50,6 +55,19 @@ export async function orchestrateInboundEmail(
   const fromDisplay = args.customerDisplayName ?? fromAddress;
   const inboundFrom = fromDisplay && fromAddress ? `${fromDisplay} <${fromAddress}>` : fromAddress;
 
+  const flagged = await tryHandleHighRiskInbound({
+    tenantId: args.tenantId,
+    messageId: args.messageId,
+    customerId: args.customerId,
+    conversationId: args.conversationId,
+    inboundSubject: args.inboundSubject,
+    inboundBody: args.inboundBody,
+    fromAddress,
+    ...(args.notifications ? { notifications: args.notifications } : {}),
+    ...(args.baseUrl ? { baseUrl: args.baseUrl } : {}),
+  });
+  if (flagged) return flagged;
+
   const result = await runReceptionist({
     transport: args.transport,
     input: {
@@ -67,6 +85,60 @@ export async function orchestrateInboundEmail(
   });
 
   await linkMessageToAction(args.tenantId, args.messageId, result.action.id);
+  await fireActionNeedsReview(args, result);
+  return result;
+}
+
+// Pre-receptionist inbound classifier check. When the registry
+// flags HIGH risk, we skip the receptionist entirely and emit a
+// flag_for_human_review action with the assessment attached. This
+// is the deterministic backstop to the LLM prompt's untrusted-
+// input frame — by design, the prompt is the weakest defense
+// layer; this layer doesn't trust it.
+async function tryHandleHighRiskInbound(args: {
+  readonly tenantId: TenantId;
+  readonly messageId: MessageId;
+  readonly customerId: CustomerId;
+  readonly conversationId: ConversationId;
+  readonly inboundSubject: string;
+  readonly inboundBody: string;
+  readonly fromAddress: string;
+  readonly correlationId?: string | null;
+  readonly notifications?: NotificationPublisher;
+  readonly baseUrl?: string;
+}): Promise<ReceptionistRunResult | null> {
+  const assessment: AggregatedAssessment = runInboundClassifiers({
+    body: args.inboundBody,
+    subject: args.inboundSubject,
+    fromAddress: args.fromAddress,
+  });
+  if (assessment.risk !== 'high') return null;
+
+  const action: Action = await createAction(args.tenantId, {
+    proposedBy: 'receptionist',
+    actionType: 'flag_for_human_review',
+    reviewClass: 'sensitive',
+    confidence: 0,
+    payload: {
+      reason: 'inbound_classifier_high_risk',
+      inbound_subject: args.inboundSubject,
+      inbound_body: args.inboundBody,
+      signals: assessment.signals,
+    },
+    rationale: {
+      via: 'inbound_classifier',
+      risk: 'high',
+      signals: assessment.signals,
+    },
+    customerId: args.customerId,
+    conversationId: args.conversationId,
+    correlationId: args.messageId,
+  });
+  await linkMessageToAction(args.tenantId, args.messageId, action.id);
+  const result: ReceptionistRunResult = {
+    action,
+    decision: { kind: 'queue', reason: 'inbound_classifier flagged high risk' },
+  };
   await fireActionNeedsReview(args, result);
   return result;
 }
@@ -137,6 +209,19 @@ export async function orchestrateInboundVoice(
       ? `${fromDisplay} <${fromPhone}>`
       : fromPhone;
 
+  const flagged = await tryHandleHighRiskInbound({
+    tenantId: args.tenantId,
+    messageId: args.messageId,
+    customerId: args.customerId,
+    conversationId: args.conversationId,
+    inboundSubject: '',
+    inboundBody: args.transcript,
+    fromAddress: fromPhone,
+    ...(args.notifications ? { notifications: args.notifications } : {}),
+    ...(args.baseUrl ? { baseUrl: args.baseUrl } : {}),
+  });
+  if (flagged) return flagged;
+
   const result = await runReceptionist({
     transport: args.transport,
     input: {
@@ -170,6 +255,19 @@ export async function orchestrateInboundSms(
     fromDisplay && fromPhone && fromDisplay !== fromPhone
       ? `${fromDisplay} <${fromPhone}>`
       : fromPhone;
+
+  const flagged = await tryHandleHighRiskInbound({
+    tenantId: args.tenantId,
+    messageId: args.messageId,
+    customerId: args.customerId,
+    conversationId: args.conversationId,
+    inboundSubject: '',
+    inboundBody: args.inboundBody,
+    fromAddress: fromPhone,
+    ...(args.notifications ? { notifications: args.notifications } : {}),
+    ...(args.baseUrl ? { baseUrl: args.baseUrl } : {}),
+  });
+  if (flagged) return flagged;
 
   const result = await runReceptionist({
     transport: args.transport,
