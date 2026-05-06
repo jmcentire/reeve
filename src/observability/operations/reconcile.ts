@@ -1,0 +1,192 @@
+// Reconciler. Two callers:
+//   - The startup path of every instance (TODO: not yet wired) — claims
+//     and reconciles any rows it can.
+//   - A scheduled cron job (TODO: pg-boss schedule) — sweeps stranded
+//     rows across ALL instances older than a threshold.
+//
+// claimStaleForReconcile atomically swaps current_owner to this
+// reconciler's id under SELECT FOR UPDATE SKIP LOCKED. Two reconcilers
+// running concurrently cannot claim the same row. Once claimed, only
+// THIS reconciler can mark* the row (the WHERE current_owner = $ guard
+// in mark* enforces this even after the SELECT lock is released).
+
+import {
+  claimStaleForReconcile,
+  markDone,
+  markFailed,
+  markQuarantined,
+} from '../../persistence/operation-manifest.js';
+import { logger } from '../logger.js';
+import { lookupOperation } from './registry.js';
+import type { ManifestRow, RecoveryProbeOutcome } from './types.js';
+
+export type ReconcileVerdict =
+  | 'recovered'
+  | 'quarantined'
+  | 'failed'
+  | 'unregistered'
+  | 'ownership_lost';
+
+export type ReconcileReport = {
+  readonly opId: string;
+  readonly opKind: string;
+  readonly verdict: ReconcileVerdict;
+  readonly probeOutcome?: RecoveryProbeOutcome;
+  readonly error?: string;
+};
+
+let cachedReconcilerId: string | undefined;
+function getReconcilerId(): string {
+  if (cachedReconcilerId) return cachedReconcilerId;
+  const instance = process.env.FLY_MACHINE_ID ?? process.env.HOSTNAME ?? `local-${process.pid}`;
+  cachedReconcilerId = `reconciler-${instance}`;
+  return cachedReconcilerId;
+}
+
+async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileReport> {
+  const def = lookupOperation(row.opKind);
+  if (!def) {
+    const won = await markQuarantined(
+      row.opId,
+      owner,
+      `recovery strategy not registered for opKind=${row.opKind}`,
+    );
+    return {
+      opId: row.opId,
+      opKind: row.opKind,
+      verdict: won ? 'unregistered' : 'ownership_lost',
+    };
+  }
+
+  switch (def.recovery.kind) {
+    case 'idempotent_retry': {
+      try {
+        await def.execute(row.payload);
+        const won = await markDone(row.opId, owner);
+        return {
+          opId: row.opId,
+          opKind: row.opKind,
+          verdict: won ? 'recovered' : 'ownership_lost',
+        };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const won = await markFailed(row.opId, owner, message);
+        return {
+          opId: row.opId,
+          opKind: row.opKind,
+          verdict: won ? 'failed' : 'ownership_lost',
+          error: message,
+        };
+      }
+    }
+
+    case 'check_then_retry':
+    case 'reconcile': {
+      const probe =
+        def.recovery.kind === 'check_then_retry' ? def.recovery.check : def.recovery.reconcile;
+      let outcome: RecoveryProbeOutcome;
+      try {
+        outcome = await probe(row.payload);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const won = await markQuarantined(row.opId, owner, `probe threw: ${message}`);
+        return {
+          opId: row.opId,
+          opKind: row.opKind,
+          verdict: won ? 'quarantined' : 'ownership_lost',
+          error: message,
+        };
+      }
+
+      if (outcome === 'done') {
+        const won = await markDone(row.opId, owner);
+        return {
+          opId: row.opId,
+          opKind: row.opKind,
+          verdict: won ? 'recovered' : 'ownership_lost',
+          probeOutcome: outcome,
+        };
+      }
+      if (outcome === 'failed') {
+        const won = await markFailed(row.opId, owner, 'probe returned failed');
+        return {
+          opId: row.opId,
+          opKind: row.opKind,
+          verdict: won ? 'failed' : 'ownership_lost',
+          probeOutcome: outcome,
+        };
+      }
+      if (outcome === 'not_started') {
+        try {
+          await def.execute(row.payload);
+          const won = await markDone(row.opId, owner);
+          return {
+            opId: row.opId,
+            opKind: row.opKind,
+            verdict: won ? 'recovered' : 'ownership_lost',
+            probeOutcome: outcome,
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          const won = await markFailed(row.opId, owner, message);
+          return {
+            opId: row.opId,
+            opKind: row.opKind,
+            verdict: won ? 'failed' : 'ownership_lost',
+            probeOutcome: outcome,
+            error: message,
+          };
+        }
+      }
+      // outcome === 'unknown'
+      const won = await markQuarantined(row.opId, owner, 'probe returned unknown');
+      return {
+        opId: row.opId,
+        opKind: row.opKind,
+        verdict: won ? 'quarantined' : 'ownership_lost',
+        probeOutcome: outcome,
+      };
+    }
+
+    case 'quarantine': {
+      const won = await markQuarantined(
+        row.opId,
+        owner,
+        'opKind declares quarantine-only recovery',
+      );
+      return {
+        opId: row.opId,
+        opKind: row.opKind,
+        verdict: won ? 'quarantined' : 'ownership_lost',
+      };
+    }
+  }
+}
+
+export async function reconcileStaleOperations(args: {
+  olderThanMs?: number;
+  limit?: number;
+  reconcilerId?: string;
+}): Promise<readonly ReconcileReport[]> {
+  const olderThanMs = args.olderThanMs ?? 5 * 60_000; // 5 min default
+  const limit = args.limit ?? 100;
+  const owner = args.reconcilerId ?? getReconcilerId();
+  const rows = await claimStaleForReconcile({ olderThanMs, limit, reconcilerId: owner });
+  const reports: ReconcileReport[] = [];
+  for (const row of rows) {
+    const r = await reconcileOne(row, owner);
+    reports.push(r);
+    logger.info(
+      {
+        opId: r.opId,
+        opKind: r.opKind,
+        verdict: r.verdict,
+        probeOutcome: r.probeOutcome,
+        error: r.error,
+        reconcilerId: owner,
+      },
+      'operations.reconcile',
+    );
+  }
+  return reports;
+}

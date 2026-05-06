@@ -212,6 +212,38 @@ CREATE TABLE public.auth_events (
 
 
 --
+-- Name: beta_interest; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.beta_interest (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    email text NOT NULL,
+    business_name text NOT NULL,
+    vertical text,
+    notes text,
+    source text,
+    ip_address text,
+    user_agent text,
+    disposition text DEFAULT 'pending'::text NOT NULL,
+    ingested_message_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    contacted_at timestamp with time zone,
+    CONSTRAINT beta_interest_business_name_check CHECK (((length(business_name) >= 1) AND (length(business_name) <= 200))),
+    CONSTRAINT beta_interest_disposition_check CHECK ((disposition = ANY (ARRAY['pending'::text, 'contacted'::text, 'onboarded'::text, 'declined'::text]))),
+    CONSTRAINT beta_interest_email_check CHECK (((length(email) <= 320) AND (email ~ '^.+@.+\..+$'::text))),
+    CONSTRAINT beta_interest_notes_check CHECK (((notes IS NULL) OR (length(notes) <= 5000))),
+    CONSTRAINT beta_interest_vertical_check CHECK (((vertical IS NULL) OR (length(vertical) <= 500)))
+);
+
+
+--
+-- Name: TABLE beta_interest; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.beta_interest IS 'Lead capture from the marketing site. Pre-tenant; not RLS-scoped.';
+
+
+--
 -- Name: bookings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -238,6 +270,26 @@ ALTER TABLE ONLY public.bookings FORCE ROW LEVEL SECURITY;
 --
 
 COMMENT ON COLUMN public.bookings.supplies IS 'Items needed at the appointment (parts, materials). Read by Scheduler agent to plan pickup runs.';
+
+
+--
+-- Name: business_analyses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.business_analyses (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    asked_by_operator_id uuid NOT NULL,
+    question text NOT NULL,
+    answer text NOT NULL,
+    structured_data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    tools_called text[] DEFAULT ARRAY[]::text[] NOT NULL,
+    tokens_in integer,
+    tokens_out integer,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.business_analyses FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -311,10 +363,21 @@ CREATE TABLE public.customer_phones (
     label text,
     verified_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    consent_state text DEFAULT 'unknown'::text NOT NULL,
+    consent_recorded_at timestamp with time zone,
+    consent_source text,
+    CONSTRAINT customer_phones_consent_state_check CHECK ((consent_state = ANY (ARRAY['granted'::text, 'revoked'::text, 'unknown'::text]))),
     CONSTRAINT customer_phones_phone_e164_check CHECK ((phone_e164 ~ '^\+[1-9][0-9]{1,14}$'::text))
 );
 
 ALTER TABLE ONLY public.customer_phones FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: COLUMN customer_phones.consent_state; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.customer_phones.consent_state IS 'TCPA consent state. granted/revoked/unknown. unknown = no record.';
 
 
 --
@@ -337,6 +400,81 @@ ALTER TABLE ONLY public.customers FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: demo_chat_blacklist; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.demo_chat_blacklist (
+    ip_address text NOT NULL,
+    reason text NOT NULL,
+    blacklisted_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: demo_chat_cost_ledger; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.demo_chat_cost_ledger (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    session_id uuid,
+    call_kind text NOT NULL,
+    cost_micro_usd integer NOT NULL,
+    input_tokens integer,
+    output_tokens integer,
+    cached_tokens integer,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT demo_chat_cost_ledger_call_kind_check CHECK ((call_kind = ANY (ARRAY['supervisor_intent'::text, 'supervisor_quality'::text, 'receptionist'::text]))),
+    CONSTRAINT demo_chat_cost_ledger_cost_micro_usd_check CHECK ((cost_micro_usd >= 0))
+);
+
+
+--
+-- Name: demo_chat_message; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.demo_chat_message (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    session_id uuid NOT NULL,
+    role text NOT NULL,
+    body text NOT NULL,
+    meta jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT demo_chat_message_body_check CHECK ((length(body) <= 8000)),
+    CONSTRAINT demo_chat_message_role_check CHECK ((role = ANY (ARRAY['visitor'::text, 'agent'::text, 'supervisor'::text, 'system'::text])))
+);
+
+
+--
+-- Name: demo_chat_session; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.demo_chat_session (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    ip_address text,
+    user_agent text,
+    state text DEFAULT 'pending'::text NOT NULL,
+    message_count integer DEFAULT 0 NOT NULL,
+    message_budget integer DEFAULT 3 NOT NULL,
+    locked_at timestamp with time zone,
+    locked_reason text,
+    registered_beta_interest_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT demo_chat_session_message_budget_check CHECK ((message_budget = ANY (ARRAY[3, 7]))),
+    CONSTRAINT demo_chat_session_message_count_check CHECK ((message_count >= 0)),
+    CONSTRAINT demo_chat_session_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'soft_rejected'::text, 'approved'::text, 'locked'::text])))
+);
+
+
+--
+-- Name: TABLE demo_chat_session; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.demo_chat_session IS 'Marketing-site demo-chat session. Pre-tenant; not RLS-scoped.';
+
+
+--
 -- Name: events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -347,10 +485,32 @@ CREATE TABLE public.events (
     actor text NOT NULL,
     correlation_id uuid,
     payload jsonb DEFAULT '{}'::jsonb NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() NOT NULL
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    prev_hash text,
+    this_hash text DEFAULT ''::text NOT NULL,
+    chain_seq bigint NOT NULL
 );
 
 ALTER TABLE ONLY public.events FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: events_chain_seq_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.events_chain_seq_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: events_chain_seq_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.events_chain_seq_seq OWNED BY public.events.chain_seq;
 
 
 --
@@ -653,6 +813,26 @@ ALTER TABLE ONLY public.oauth_pending_states FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: operation_manifest; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.operation_manifest (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    instance_id text NOT NULL,
+    op_id text NOT NULL,
+    op_kind text NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    status text NOT NULL,
+    current_owner text,
+    tenant_id uuid,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_error text,
+    CONSTRAINT operation_manifest_status_check CHECK ((status = ANY (ARRAY['intent'::text, 'in_flight'::text, 'done'::text, 'failed'::text, 'quarantined'::text])))
+);
+
+
+--
 -- Name: operator_chat_turns; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -669,6 +849,70 @@ CREATE TABLE public.operator_chat_turns (
 );
 
 ALTER TABLE ONLY public.operator_chat_turns FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: operator_invites; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.operator_invites (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    email public.citext NOT NULL,
+    role text NOT NULL,
+    display_name text,
+    invited_by uuid NOT NULL,
+    token_hash text NOT NULL,
+    expires_at timestamp with time zone DEFAULT (now() + '7 days'::interval) NOT NULL,
+    accepted_at timestamp with time zone,
+    accepted_operator_id uuid,
+    revoked_at timestamp with time zone,
+    revoked_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT operator_invites_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'journeyman'::text, 'apprentice'::text, 'bookkeeper'::text, 'read_only'::text])))
+);
+
+ALTER TABLE ONLY public.operator_invites FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: operator_notification_prefs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.operator_notification_prefs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    operator_id uuid NOT NULL,
+    notification_type text NOT NULL,
+    channel text NOT NULL,
+    enabled boolean NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT operator_notification_prefs_channel_check CHECK ((channel = ANY (ARRAY['email'::text, 'in_app'::text, 'sms'::text, 'push'::text])))
+);
+
+ALTER TABLE ONLY public.operator_notification_prefs FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: operator_notifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.operator_notifications (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    operator_id uuid NOT NULL,
+    notification_type text NOT NULL,
+    title text NOT NULL,
+    body text NOT NULL,
+    link_url text,
+    metadata jsonb DEFAULT '{}'::jsonb NOT NULL,
+    delivered_channels text[] DEFAULT ARRAY[]::text[] NOT NULL,
+    read_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.operator_notifications FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -858,6 +1102,27 @@ ALTER TABLE ONLY public.signet_vault_stub FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: tenant_compliance_components; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_compliance_components (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    component_id text NOT NULL,
+    state text DEFAULT 'inactive'::text NOT NULL,
+    operator_config jsonb DEFAULT '{}'::jsonb NOT NULL,
+    activated_at timestamp with time zone,
+    suspended_at timestamp with time zone,
+    notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tenant_compliance_components_state_check CHECK ((state = ANY (ARRAY['inactive'::text, 'pending_operator_action'::text, 'active'::text, 'suspended'::text, 'deprecated'::text])))
+);
+
+ALTER TABLE ONLY public.tenant_compliance_components FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: tenant_morning_summaries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -930,6 +1195,37 @@ ALTER TABLE ONLY public.tenant_polling_state FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: tenant_public_profiles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_public_profiles (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    slug text NOT NULL,
+    tagline text DEFAULT ''::text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    services jsonb DEFAULT '[]'::jsonb NOT NULL,
+    faqs jsonb DEFAULT '[]'::jsonb NOT NULL,
+    is_published boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    onboarding_banner_dismissed boolean DEFAULT false NOT NULL,
+    CONSTRAINT tenant_public_profiles_faqs_check CHECK ((jsonb_typeof(faqs) = 'array'::text)),
+    CONSTRAINT tenant_public_profiles_services_check CHECK ((jsonb_typeof(services) = 'array'::text))
+);
+
+ALTER TABLE ONLY public.tenant_public_profiles FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: COLUMN tenant_public_profiles.onboarding_banner_dismissed; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tenant_public_profiles.onboarding_banner_dismissed IS 'TRUE once the "drafted from your vertical" banner has been dismissed
+     (close button or first save).';
+
+
+--
 -- Name: tenants; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -941,6 +1237,12 @@ CREATE TABLE public.tenants (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     voice_mode text DEFAULT 'voicemail'::text NOT NULL,
+    receptionist_voice_profile text DEFAULT 'warm_professional'::text NOT NULL,
+    hours_text text DEFAULT ''::text NOT NULL,
+    contact_email text,
+    contact_phone text,
+    vertical_id text,
+    CONSTRAINT tenants_receptionist_voice_profile_check CHECK ((receptionist_voice_profile = ANY (ARRAY['warm_professional'::text, 'direct_transactional'::text, 'boutique_personal'::text, 'formal_dispatch'::text]))),
     CONSTRAINT tenants_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'suspended'::text, 'archived'::text]))),
     CONSTRAINT tenants_voice_mode_check CHECK ((voice_mode = ANY (ARRAY['voicemail'::text, 'live'::text])))
 );
@@ -953,6 +1255,52 @@ ALTER TABLE ONLY public.tenants FORCE ROW LEVEL SECURITY;
 --
 
 COMMENT ON TABLE public.tenants IS 'One row per tenant business. Tenants table itself is RLS-protected by id rather than tenant_id.';
+
+
+--
+-- Name: COLUMN tenants.vertical_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tenants.vertical_id IS 'Snake_case vertical archetype id from src/domain/vertical-catalog.ts.
+     NULL until the operator picks one (typically during onboarding step 2).';
+
+
+--
+-- Name: tickets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tickets (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    customer_id uuid,
+    action_id uuid,
+    parent_ticket_id uuid,
+    title text NOT NULL,
+    description text,
+    status text DEFAULT 'open'::text NOT NULL,
+    priority text DEFAULT 'medium'::text NOT NULL,
+    due_date date,
+    owner_id uuid,
+    created_by_operator_id uuid,
+    proposed_by_action_id uuid,
+    completed_at timestamp with time zone,
+    cancelled_at timestamp with time zone,
+    cancellation_reason text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tickets_priority_check CHECK ((priority = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'urgent'::text]))),
+    CONSTRAINT tickets_status_check CHECK ((status = ANY (ARRAY['open'::text, 'in_progress'::text, 'done'::text, 'cancelled'::text]))),
+    CONSTRAINT tickets_title_check CHECK (((length(title) >= 1) AND (length(title) <= 200)))
+);
+
+ALTER TABLE ONLY public.tickets FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: TABLE tickets; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.tickets IS 'Operator-managed work items that are not actions. v0.6+. Companion to the review queue: actions are drafts to ship, tickets are follow-ups to remember.';
 
 
 --
@@ -1003,6 +1351,13 @@ ALTER TABLE ONLY public.voice_calls FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: events chain_seq; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.events ALTER COLUMN chain_seq SET DEFAULT nextval('public.events_chain_seq_seq'::regclass);
+
+
+--
 -- Name: actions actions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1019,6 +1374,14 @@ ALTER TABLE ONLY public.auth_events
 
 
 --
+-- Name: beta_interest beta_interest_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.beta_interest
+    ADD CONSTRAINT beta_interest_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: bookings bookings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1032,6 +1395,14 @@ ALTER TABLE ONLY public.bookings
 
 ALTER TABLE ONLY public.bookings
     ADD CONSTRAINT bookings_tenant_id_resource_id_scheduled_range_excl EXCLUDE USING gist (tenant_id WITH =, resource_id WITH =, scheduled_range WITH &&) WHERE ((status = 'scheduled'::text));
+
+
+--
+-- Name: business_analyses business_analyses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.business_analyses
+    ADD CONSTRAINT business_analyses_pkey PRIMARY KEY (id);
 
 
 --
@@ -1088,6 +1459,38 @@ ALTER TABLE ONLY public.customer_phones
 
 ALTER TABLE ONLY public.customers
     ADD CONSTRAINT customers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: demo_chat_blacklist demo_chat_blacklist_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.demo_chat_blacklist
+    ADD CONSTRAINT demo_chat_blacklist_pkey PRIMARY KEY (ip_address);
+
+
+--
+-- Name: demo_chat_cost_ledger demo_chat_cost_ledger_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.demo_chat_cost_ledger
+    ADD CONSTRAINT demo_chat_cost_ledger_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: demo_chat_message demo_chat_message_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.demo_chat_message
+    ADD CONSTRAINT demo_chat_message_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: demo_chat_session demo_chat_session_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.demo_chat_session
+    ADD CONSTRAINT demo_chat_session_pkey PRIMARY KEY (id);
 
 
 --
@@ -1235,11 +1638,51 @@ ALTER TABLE ONLY public.oauth_pending_states
 
 
 --
+-- Name: operation_manifest operation_manifest_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operation_manifest
+    ADD CONSTRAINT operation_manifest_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: operator_chat_turns operator_chat_turns_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.operator_chat_turns
     ADD CONSTRAINT operator_chat_turns_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: operator_invites operator_invites_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_invites
+    ADD CONSTRAINT operator_invites_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: operator_notification_prefs operator_notification_prefs_operator_id_notification_type_c_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_notification_prefs
+    ADD CONSTRAINT operator_notification_prefs_operator_id_notification_type_c_key UNIQUE (operator_id, notification_type, channel);
+
+
+--
+-- Name: operator_notification_prefs operator_notification_prefs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_notification_prefs
+    ADD CONSTRAINT operator_notification_prefs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: operator_notifications operator_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_notifications
+    ADD CONSTRAINT operator_notifications_pkey PRIMARY KEY (id);
 
 
 --
@@ -1339,6 +1782,22 @@ ALTER TABLE ONLY public.signet_vault_stub
 
 
 --
+-- Name: tenant_compliance_components tenant_compliance_components_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_compliance_components
+    ADD CONSTRAINT tenant_compliance_components_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tenant_compliance_components tenant_compliance_components_tenant_id_component_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_compliance_components
+    ADD CONSTRAINT tenant_compliance_components_tenant_id_component_id_key UNIQUE (tenant_id, component_id);
+
+
+--
 -- Name: tenant_morning_summaries tenant_morning_summaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1379,11 +1838,43 @@ ALTER TABLE ONLY public.tenant_polling_state
 
 
 --
+-- Name: tenant_public_profiles tenant_public_profiles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_public_profiles
+    ADD CONSTRAINT tenant_public_profiles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tenant_public_profiles tenant_public_profiles_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_public_profiles
+    ADD CONSTRAINT tenant_public_profiles_slug_key UNIQUE (slug);
+
+
+--
+-- Name: tenant_public_profiles tenant_public_profiles_tenant_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_public_profiles
+    ADD CONSTRAINT tenant_public_profiles_tenant_id_key UNIQUE (tenant_id);
+
+
+--
 -- Name: tenants tenants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.tenants
     ADD CONSTRAINT tenants_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: tickets tickets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tickets
+    ADD CONSTRAINT tickets_pkey PRIMARY KEY (id);
 
 
 --
@@ -1466,6 +1957,27 @@ CREATE INDEX auth_events_operator_idx ON public.auth_events USING btree (operato
 
 
 --
+-- Name: beta_interest_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX beta_interest_created_idx ON public.beta_interest USING btree (created_at DESC);
+
+
+--
+-- Name: beta_interest_disposition_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX beta_interest_disposition_idx ON public.beta_interest USING btree (disposition, created_at DESC);
+
+
+--
+-- Name: beta_interest_email_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX beta_interest_email_idx ON public.beta_interest USING btree (email);
+
+
+--
 -- Name: bookings_customer_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1491,6 +2003,20 @@ CREATE INDEX bookings_status_idx ON public.bookings USING btree (tenant_id, stat
 --
 
 CREATE INDEX bookings_tenant_resource_idx ON public.bookings USING btree (tenant_id, resource_id);
+
+
+--
+-- Name: business_analyses_operator_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX business_analyses_operator_idx ON public.business_analyses USING btree (asked_by_operator_id, created_at DESC);
+
+
+--
+-- Name: business_analyses_tenant_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX business_analyses_tenant_created_idx ON public.business_analyses USING btree (tenant_id, created_at DESC);
 
 
 --
@@ -1564,6 +2090,41 @@ CREATE INDEX customers_tenant_idx ON public.customers USING btree (tenant_id);
 
 
 --
+-- Name: demo_chat_blacklist_expiry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX demo_chat_blacklist_expiry_idx ON public.demo_chat_blacklist USING btree (expires_at);
+
+
+--
+-- Name: demo_chat_cost_ledger_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX demo_chat_cost_ledger_day_idx ON public.demo_chat_cost_ledger USING btree (occurred_at);
+
+
+--
+-- Name: demo_chat_message_session_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX demo_chat_message_session_idx ON public.demo_chat_message USING btree (session_id, created_at);
+
+
+--
+-- Name: demo_chat_session_ip_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX demo_chat_session_ip_idx ON public.demo_chat_session USING btree (ip_address, created_at DESC);
+
+
+--
+-- Name: demo_chat_session_state_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX demo_chat_session_state_idx ON public.demo_chat_session USING btree (state, created_at DESC);
+
+
+--
 -- Name: events_correlation_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1582,6 +2143,20 @@ CREATE INDEX events_event_type_idx ON public.events USING btree (tenant_id, even
 --
 
 CREATE INDEX events_payload_action_id_idx ON public.events USING btree (((payload ->> 'action_id'::text))) WHERE (payload ? 'action_id'::text);
+
+
+--
+-- Name: events_tenant_chain_head_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX events_tenant_chain_head_idx ON public.events USING btree (tenant_id, chain_seq DESC) WHERE (this_hash <> ''::text);
+
+
+--
+-- Name: events_tenant_chain_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX events_tenant_chain_seq_idx ON public.events USING btree (tenant_id, chain_seq);
 
 
 --
@@ -1816,10 +2391,73 @@ CREATE INDEX oauth_pending_states_unredeemed_idx ON public.oauth_pending_states 
 
 
 --
+-- Name: operation_manifest_active_op_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX operation_manifest_active_op_idx ON public.operation_manifest USING btree (op_id) WHERE (status = ANY (ARRAY['intent'::text, 'in_flight'::text]));
+
+
+--
+-- Name: operation_manifest_instance_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operation_manifest_instance_idx ON public.operation_manifest USING btree (instance_id, status) WHERE (status = ANY (ARRAY['intent'::text, 'in_flight'::text]));
+
+
+--
+-- Name: operation_manifest_reconcile_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operation_manifest_reconcile_idx ON public.operation_manifest USING btree (status, updated_at) WHERE (status = ANY (ARRAY['intent'::text, 'in_flight'::text]));
+
+
+--
 -- Name: operator_chat_turns_tenant_operator_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX operator_chat_turns_tenant_operator_idx ON public.operator_chat_turns USING btree (tenant_id, operator_id, created_at DESC);
+
+
+--
+-- Name: operator_invites_pending_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX operator_invites_pending_unique ON public.operator_invites USING btree (tenant_id, email) WHERE ((accepted_at IS NULL) AND (revoked_at IS NULL));
+
+
+--
+-- Name: operator_invites_tenant_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operator_invites_tenant_created_idx ON public.operator_invites USING btree (tenant_id, created_at DESC);
+
+
+--
+-- Name: operator_invites_token_hash_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX operator_invites_token_hash_unique ON public.operator_invites USING btree (token_hash);
+
+
+--
+-- Name: operator_notification_prefs_operator_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operator_notification_prefs_operator_idx ON public.operator_notification_prefs USING btree (operator_id);
+
+
+--
+-- Name: operator_notifications_operator_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operator_notifications_operator_created_idx ON public.operator_notifications USING btree (operator_id, created_at DESC);
+
+
+--
+-- Name: operator_notifications_unread_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operator_notifications_unread_idx ON public.operator_notifications USING btree (operator_id, created_at DESC) WHERE (read_at IS NULL);
 
 
 --
@@ -1935,6 +2573,20 @@ CREATE INDEX signet_vault_stub_tenant_vendor_idx ON public.signet_vault_stub USI
 
 
 --
+-- Name: tenant_compliance_components_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_compliance_components_active_idx ON public.tenant_compliance_components USING btree (tenant_id) WHERE (state = 'active'::text);
+
+
+--
+-- Name: tenant_compliance_components_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_compliance_components_tenant_idx ON public.tenant_compliance_components USING btree (tenant_id);
+
+
+--
 -- Name: tenant_morning_summaries_sent_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1960,6 +2612,34 @@ CREATE INDEX tenant_onboarding_state_tenant_idx ON public.tenant_onboarding_stat
 --
 
 CREATE INDEX tenant_policies_tenant_idx ON public.tenant_policies USING btree (tenant_id);
+
+
+--
+-- Name: tenant_public_profiles_published_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tenant_public_profiles_published_idx ON public.tenant_public_profiles USING btree (is_published) WHERE (is_published = true);
+
+
+--
+-- Name: tickets_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tickets_customer_idx ON public.tickets USING btree (tenant_id, customer_id, created_at DESC) WHERE (customer_id IS NOT NULL);
+
+
+--
+-- Name: tickets_tenant_owner_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tickets_tenant_owner_open_idx ON public.tickets USING btree (tenant_id, owner_id, due_date) WHERE (status = ANY (ARRAY['open'::text, 'in_progress'::text]));
+
+
+--
+-- Name: tickets_tenant_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX tickets_tenant_status_idx ON public.tickets USING btree (tenant_id, status, due_date, created_at DESC);
 
 
 --
@@ -2023,6 +2703,13 @@ CREATE TRIGGER bookings_set_updated_at BEFORE UPDATE ON public.bookings FOR EACH
 --
 
 CREATE TRIGGER customers_set_updated_at BEFORE UPDATE ON public.customers FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: demo_chat_session demo_chat_session_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER demo_chat_session_set_updated_at BEFORE UPDATE ON public.demo_chat_session FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
@@ -2145,6 +2832,13 @@ CREATE TRIGGER signet_vault_stub_set_updated_at BEFORE UPDATE ON public.signet_v
 
 
 --
+-- Name: tenant_compliance_components tenant_compliance_components_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tenant_compliance_components_set_updated_at BEFORE UPDATE ON public.tenant_compliance_components FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
 -- Name: tenant_onboarding_state tenant_onboarding_state_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -2163,6 +2857,13 @@ CREATE TRIGGER tenant_polling_state_set_updated_at BEFORE UPDATE ON public.tenan
 --
 
 CREATE TRIGGER tenants_set_updated_at BEFORE UPDATE ON public.tenants FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: tickets tickets_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER tickets_set_updated_at BEFORE UPDATE ON public.tickets FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
@@ -2268,6 +2969,22 @@ ALTER TABLE ONLY public.bookings
 
 
 --
+-- Name: business_analyses business_analyses_asked_by_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.business_analyses
+    ADD CONSTRAINT business_analyses_asked_by_operator_id_fkey FOREIGN KEY (asked_by_operator_id) REFERENCES public.operators(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: business_analyses business_analyses_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.business_analyses
+    ADD CONSTRAINT business_analyses_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: conversations conversations_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2345,6 +3062,30 @@ ALTER TABLE ONLY public.customers
 
 ALTER TABLE ONLY public.customers
     ADD CONSTRAINT customers_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: demo_chat_cost_ledger demo_chat_cost_ledger_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.demo_chat_cost_ledger
+    ADD CONSTRAINT demo_chat_cost_ledger_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.demo_chat_session(id) ON DELETE SET NULL;
+
+
+--
+-- Name: demo_chat_message demo_chat_message_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.demo_chat_message
+    ADD CONSTRAINT demo_chat_message_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.demo_chat_session(id) ON DELETE CASCADE;
+
+
+--
+-- Name: demo_chat_session demo_chat_session_registered_beta_interest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.demo_chat_session
+    ADD CONSTRAINT demo_chat_session_registered_beta_interest_id_fkey FOREIGN KEY (registered_beta_interest_id) REFERENCES public.beta_interest(id) ON DELETE SET NULL;
 
 
 --
@@ -2572,6 +3313,14 @@ ALTER TABLE ONLY public.oauth_pending_states
 
 
 --
+-- Name: operation_manifest operation_manifest_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operation_manifest
+    ADD CONSTRAINT operation_manifest_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: operator_chat_turns operator_chat_turns_action_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2593,6 +3342,70 @@ ALTER TABLE ONLY public.operator_chat_turns
 
 ALTER TABLE ONLY public.operator_chat_turns
     ADD CONSTRAINT operator_chat_turns_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operator_invites operator_invites_accepted_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_invites
+    ADD CONSTRAINT operator_invites_accepted_operator_id_fkey FOREIGN KEY (accepted_operator_id) REFERENCES public.operators(id) ON DELETE SET NULL;
+
+
+--
+-- Name: operator_invites operator_invites_invited_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_invites
+    ADD CONSTRAINT operator_invites_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES public.operators(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: operator_invites operator_invites_revoked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_invites
+    ADD CONSTRAINT operator_invites_revoked_by_fkey FOREIGN KEY (revoked_by) REFERENCES public.operators(id) ON DELETE SET NULL;
+
+
+--
+-- Name: operator_invites operator_invites_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_invites
+    ADD CONSTRAINT operator_invites_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operator_notification_prefs operator_notification_prefs_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_notification_prefs
+    ADD CONSTRAINT operator_notification_prefs_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES public.operators(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operator_notification_prefs operator_notification_prefs_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_notification_prefs
+    ADD CONSTRAINT operator_notification_prefs_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operator_notifications operator_notifications_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_notifications
+    ADD CONSTRAINT operator_notifications_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES public.operators(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operator_notifications operator_notifications_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_notifications
+    ADD CONSTRAINT operator_notifications_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
 
 
 --
@@ -2716,6 +3529,14 @@ ALTER TABLE ONLY public.signet_vault_stub
 
 
 --
+-- Name: tenant_compliance_components tenant_compliance_components_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_compliance_components
+    ADD CONSTRAINT tenant_compliance_components_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: tenant_morning_summaries tenant_morning_summaries_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2753,6 +3574,70 @@ ALTER TABLE ONLY public.tenant_policies
 
 ALTER TABLE ONLY public.tenant_polling_state
     ADD CONSTRAINT tenant_polling_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tenant_public_profiles tenant_public_profiles_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_public_profiles
+    ADD CONSTRAINT tenant_public_profiles_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: tickets tickets_action_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tickets
+    ADD CONSTRAINT tickets_action_id_fkey FOREIGN KEY (action_id) REFERENCES public.actions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tickets tickets_created_by_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tickets
+    ADD CONSTRAINT tickets_created_by_operator_id_fkey FOREIGN KEY (created_by_operator_id) REFERENCES public.operators(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tickets tickets_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tickets
+    ADD CONSTRAINT tickets_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.customers(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tickets tickets_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tickets
+    ADD CONSTRAINT tickets_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES public.operators(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tickets tickets_parent_ticket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tickets
+    ADD CONSTRAINT tickets_parent_ticket_id_fkey FOREIGN KEY (parent_ticket_id) REFERENCES public.tickets(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tickets tickets_proposed_by_action_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tickets
+    ADD CONSTRAINT tickets_proposed_by_action_id_fkey FOREIGN KEY (proposed_by_action_id) REFERENCES public.actions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tickets tickets_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tickets
+    ADD CONSTRAINT tickets_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
 
 
 --
@@ -2806,6 +3691,12 @@ ALTER TABLE public.actions ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.bookings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: business_analyses; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.business_analyses ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: conversations; Type: ROW SECURITY; Schema: public; Owner: -
@@ -2922,6 +3813,24 @@ ALTER TABLE public.oauth_pending_states ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.operator_chat_turns ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: operator_invites; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.operator_invites ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: operator_notification_prefs; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.operator_notification_prefs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: operator_notifications; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.operator_notifications ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: operator_sessions; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -2977,6 +3886,12 @@ ALTER TABLE public.services ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.signet_vault_stub ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: tenant_compliance_components; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenant_compliance_components ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: actions tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -2988,6 +3903,13 @@ CREATE POLICY tenant_isolation ON public.actions USING ((tenant_id = public.app_
 --
 
 CREATE POLICY tenant_isolation ON public.bookings USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: business_analyses tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.business_analyses USING ((tenant_id = public.app_current_tenant_id()));
 
 
 --
@@ -3124,6 +4046,27 @@ CREATE POLICY tenant_isolation ON public.operator_chat_turns USING ((tenant_id =
 
 
 --
+-- Name: operator_invites tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.operator_invites USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: operator_notification_prefs tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.operator_notification_prefs USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: operator_notifications tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.operator_notifications USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
 -- Name: operator_sessions tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -3173,6 +4116,13 @@ CREATE POLICY tenant_isolation ON public.signet_vault_stub USING ((tenant_id = p
 
 
 --
+-- Name: tenant_compliance_components tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.tenant_compliance_components USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
 -- Name: tenant_morning_summaries tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -3198,6 +4148,13 @@ CREATE POLICY tenant_isolation ON public.tenant_policies USING ((tenant_id = pub
 --
 
 CREATE POLICY tenant_isolation ON public.tenant_polling_state USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: tenant_public_profiles tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.tenant_public_profiles USING ((tenant_id = public.app_current_tenant_id()));
 
 
 --
@@ -3239,10 +4196,29 @@ ALTER TABLE public.tenant_policies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tenant_polling_state ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: tenant_public_profiles; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenant_public_profiles ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: tenants; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.tenants ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: tickets; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tickets ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: tickets tickets_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tickets_tenant_isolation ON public.tickets USING ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid)) WITH CHECK ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid));
+
 
 --
 -- Name: vendors; Type: ROW SECURITY; Schema: public; Owner: -
@@ -3314,4 +4290,18 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260430043023'),
     ('20260430062225'),
     ('20260430065057'),
-    ('20260502215024');
+    ('20260502215024'),
+    ('20260502230304'),
+    ('20260503020953'),
+    ('20260503023251'),
+    ('20260504000000'),
+    ('20260504010000'),
+    ('20260504020000'),
+    ('20260504030000'),
+    ('20260505000000'),
+    ('20260505010000'),
+    ('20260505020000'),
+    ('20260505030000'),
+    ('20260505040000'),
+    ('20260505050000'),
+    ('20260506035800');
