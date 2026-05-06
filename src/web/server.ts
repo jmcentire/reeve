@@ -16,6 +16,7 @@ import type { AgentTransport } from '../agents/runtime.js';
 import { registerDefaultAlarms } from '../alarms/index.js';
 import { registerDefaultCanaryThresholds } from '../canary/index.js';
 import { loadEnv } from '../config/env.js';
+import { getReeveVersion } from '../config/version.js';
 import { DefaultGreetingProvider, type VoicemailGreetingProvider } from '../jobs/inbound-voice.js';
 import { makeBossEnqueue } from '../jobs/pricing-bootstrap-from-onboarding.js';
 import { RestTelnyxProvisioningClient, provisionTenantNumber } from '../jobs/provision-tenant.js';
@@ -155,7 +156,7 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.get('/health/live', (c) =>
     c.json({
       status: 'ok',
-      version: process.env.npm_package_version ?? '0.0.0',
+      version: getReeveVersion(),
       env: env.NODE_ENV,
     }),
   );
@@ -621,7 +622,7 @@ async function readinessHandler(c: Context) {
 
   const body = {
     status: dbOk ? 'ok' : 'degraded',
-    version: process.env.npm_package_version ?? '0.0.0',
+    version: getReeveVersion(),
     env: env.NODE_ENV,
     checks: { db: dbOk ? 'ok' : 'unreachable' },
   } as const;

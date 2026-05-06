@@ -22,5 +22,6 @@ describe('GET /health/live', () => {
     const res = await app.request('/health/live');
     const body = (await res.json()) as { version: string };
     expect(typeof body.version).toBe('string');
+    expect(body.version).not.toBe('0.0.0');
   });
 });
