@@ -95,3 +95,33 @@ export async function recordOperation<T>(args: {
     throw err;
   }
 }
+
+// parkForReconcile — write an in_flight row WITHOUT executing fn. Used
+// by callers (slice 3 baton emit) that have already attempted the work
+// synchronously, observed a transient failure, and want the reconciler
+// to retry on the next pass. The caller's idempotent_retry strategy
+// re-invokes the registered execute() at reconcile time.
+//
+// Returns true on successful park; false if a row for this op_id is
+// already active (caller has nothing to do — someone else owns it).
+export async function parkForReconcile(args: {
+  opId: string;
+  opKind: string;
+  payload: Record<string, unknown>;
+  tenantId?: TenantId;
+}): Promise<boolean> {
+  if (!lookupOperation(args.opKind)) {
+    throw new Error(
+      `operations: opKind=${args.opKind} not registered. parkForReconcile requires a registered RecoveryStrategy so the reconciler can act on the row.`,
+    );
+  }
+  const instanceId = getInstanceId();
+  const row = await claimAndStart({
+    instanceId,
+    opId: args.opId,
+    opKind: args.opKind,
+    payload: args.payload,
+    ...(args.tenantId !== undefined ? { tenantId: args.tenantId } : {}),
+  });
+  return row !== null;
+}

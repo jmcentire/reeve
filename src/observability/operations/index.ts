@@ -5,7 +5,7 @@
 // reconcile / quarantine. Graceful-shutdown protocol is one consumer.
 
 export { registerOperation, lookupOperation, listRegisteredOperations } from './registry.js';
-export { recordOperation } from './wrap.js';
+export { parkForReconcile, recordOperation } from './wrap.js';
 export { reconcileStaleOperations } from './reconcile.js';
 export {
   __test_resetDraining,
