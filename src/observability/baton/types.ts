@@ -14,10 +14,27 @@
 // a non-backward-compatible way. Old reconcilers that see a version they
 // don't recognize quarantine the row (they DO NOT attempt to parse).
 
+import { z } from 'zod';
+
 // Latest schema version this codebase emits + understands. Bump when
 // adding non-backward-compatible fields. Recovery code reads
 // payload.schema_version BEFORE attempting to parse the event body.
 export const CURRENT_BATON_SCHEMA_VERSION = 1 as const;
+
+// Zod schema covenant uses to validate events before emit. Keep in sync
+// with the BatonEvent type below.
+export const BatonEventSchema = z.object({
+  event_id: z.string().uuid('event_id must be a UUID').min(1, 'event_id is required'),
+  schema_version: z.number().int().min(1),
+  event_type: z
+    .string()
+    .min(1, 'event_type is required')
+    .regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/, 'event_type must be dotted lowercase'),
+  occurred_at: z
+    .string()
+    .datetime({ offset: true, message: 'occurred_at must be an ISO 8601 timestamp' }),
+  payload: z.record(z.unknown()),
+});
 
 export type BatonEvent = {
   // UUIDv4 generated at the call site of emitToBaton. Baton dedupes by

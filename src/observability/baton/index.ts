@@ -24,3 +24,8 @@ export {
   registerBatonEmitOpKind,
   type EmitOptions,
 } from './emit.js';
+export {
+  BATON_EVENT_CONTRACT_ID,
+  __test_resetBatonEventContractRegistration,
+  registerBatonEventContract,
+} from './contract.js';

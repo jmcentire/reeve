@@ -293,6 +293,37 @@ ALTER TABLE ONLY public.business_analyses FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: component_health; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.component_health (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    instance_id text NOT NULL,
+    component text NOT NULL,
+    state text NOT NULL,
+    detail text,
+    observed_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: contract_violations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.contract_violations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    contract_id text NOT NULL,
+    environment text NOT NULL,
+    direction text NOT NULL,
+    reason text NOT NULL,
+    tenant_id uuid,
+    correlation_id text,
+    observed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT contract_violations_direction_check CHECK ((direction = ANY (ARRAY['in'::text, 'out'::text])))
+);
+
+
+--
 -- Name: conversations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1102,6 +1133,20 @@ ALTER TABLE ONLY public.signet_vault_stub FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: system_mode; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.system_mode (
+    id text DEFAULT 'current'::text NOT NULL,
+    mode text NOT NULL,
+    stack_state jsonb DEFAULT '{}'::jsonb NOT NULL,
+    derived_at timestamp with time zone DEFAULT now() NOT NULL,
+    derived_by text NOT NULL,
+    CONSTRAINT system_mode_id_check CHECK ((id = 'current'::text))
+);
+
+
+--
 -- Name: tenant_compliance_components; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1403,6 +1448,22 @@ ALTER TABLE ONLY public.bookings
 
 ALTER TABLE ONLY public.business_analyses
     ADD CONSTRAINT business_analyses_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: component_health component_health_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.component_health
+    ADD CONSTRAINT component_health_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: contract_violations contract_violations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contract_violations
+    ADD CONSTRAINT contract_violations_pkey PRIMARY KEY (id);
 
 
 --
@@ -1782,6 +1843,14 @@ ALTER TABLE ONLY public.signet_vault_stub
 
 
 --
+-- Name: system_mode system_mode_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.system_mode
+    ADD CONSTRAINT system_mode_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: tenant_compliance_components tenant_compliance_components_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2017,6 +2086,27 @@ CREATE INDEX business_analyses_operator_idx ON public.business_analyses USING bt
 --
 
 CREATE INDEX business_analyses_tenant_created_idx ON public.business_analyses USING btree (tenant_id, created_at DESC);
+
+
+--
+-- Name: component_health_component_time_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX component_health_component_time_idx ON public.component_health USING btree (component, observed_at DESC);
+
+
+--
+-- Name: component_health_recent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX component_health_recent_idx ON public.component_health USING btree (component, instance_id, observed_at DESC);
+
+
+--
+-- Name: contract_violations_window_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX contract_violations_window_idx ON public.contract_violations USING btree (contract_id, environment, observed_at DESC);
 
 
 --
@@ -2982,6 +3072,14 @@ ALTER TABLE ONLY public.business_analyses
 
 ALTER TABLE ONLY public.business_analyses
     ADD CONSTRAINT business_analyses_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: contract_violations contract_violations_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contract_violations
+    ADD CONSTRAINT contract_violations_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE SET NULL;
 
 
 --
@@ -4304,4 +4402,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260505030000'),
     ('20260505040000'),
     ('20260505050000'),
-    ('20260506035800');
+    ('20260506035800'),
+    ('20260506050051'),
+    ('20260506051358');

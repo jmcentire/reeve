@@ -14,11 +14,13 @@
 // the version is unknown, the recovery strategy quarantines (sim's
 // "old reconciler, new schema_version" scenario).
 
+import { validate } from '../../covenant/index.js';
 import { BudgetExceededError } from '../aegis/errors.js';
 import { withResourceBudget } from '../aegis/index.js';
 import { logger } from '../logger.js';
 import { parkForReconcile, registerOperation } from '../operations/index.js';
 import { recordComponentHealth } from '../stack-health/index.js';
+import { BATON_EVENT_CONTRACT_ID, registerBatonEventContract } from './contract.js';
 import {
   type BatonClient,
   BatonClientError,
@@ -102,6 +104,24 @@ export function __test_resetBatonEmitRegistration(): void {
 // failure. Throws on programmer errors (4xx) — caller must handle.
 export async function emitToBaton(event: BatonEvent, opts: EmitOptions): Promise<void> {
   registerBatonEmitOpKind(opts.client);
+  registerBatonEventContract();
+
+  // Slice 4 covenant validation: the BatonEvent shape MUST match the
+  // declared contract before anything hits the wire. Strict-reject in
+  // every env (egress contract; we control both sides).
+  const validation = await validate({
+    contractId: BATON_EVENT_CONTRACT_ID,
+    direction: 'in',
+    value: event,
+    ...(opts.tenantId !== undefined ? { context: { tenantId: opts.tenantId } } : {}),
+  });
+  if (!validation.ok) {
+    // Logged + persisted by validate(); throw a clean error to the caller.
+    throw new Error(
+      `baton: BatonEvent fails contract ${BATON_EVENT_CONTRACT_ID}: ${validation.violation.reason}`,
+    );
+  }
+
   const timeoutMs = opts.timeoutMs ?? 2_000;
 
   try {
