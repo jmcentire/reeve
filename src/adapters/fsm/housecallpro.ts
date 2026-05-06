@@ -1,4 +1,8 @@
-// Housecall Pro FSM adapter. REST API at https://api.housecallpro.com.
+// Housecall Pro FSM adapter. Public help docs describe MAX-plan API-key
+// access; partner OAuth and exact production headers must be verified against
+// a real account before this adapter is wired into tenant runtime.
+//
+// REST API base assumed at https://api.housecallpro.com.
 // V1 endpoints used:
 //   GET    /customers           (list)
 //   GET    /customers/:id       (get)
@@ -353,6 +357,8 @@ export class HousecallProAdapter implements FsmProvider {
       },
       async (signal) => {
         const headers: Record<string, string> = {
+          // Provisional until HCP auth is verified. If HCP remains API-key
+          // based, replace this with the vendor's documented key header.
           Authorization: `Bearer ${auth.accessToken}`,
           Accept: 'application/json',
         };

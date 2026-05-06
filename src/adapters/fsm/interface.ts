@@ -4,7 +4,7 @@
 // Each adapter wraps its vendor's REST/GraphQL surface and exposes
 // the same Reeve-facing operations. Authority + tenant scoping is
 // the CALLER's responsibility — the adapter trusts that the access
-// token belongs to the right tenant's connected FSM account.
+// credential belongs to the right tenant's connected FSM account.
 
 import type {
   CreateCustomerArgs,
@@ -20,9 +20,8 @@ import type {
 } from './types.js';
 
 export type FsmAuth = {
-  // OAuth access token. Adapters refresh via Reeve's OAuthProvider
-  // when they get a 401; this interface stays auth-shape-agnostic
-  // by accepting just the bearer token.
+  // Vendor credential secret. This may be an OAuth access token or an API key;
+  // each adapter owns the exact authorization header and refresh behavior.
   readonly accessToken: string;
   // Vendor-specific extras (e.g., HCP company_id when needed).
   readonly extras?: Readonly<Record<string, string>>;

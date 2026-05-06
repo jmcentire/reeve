@@ -1,3 +1,8 @@
+// PROVISIONAL: public Housecall Pro help docs currently describe MAX-plan
+// API-key access, not a public third-party OAuth app flow. Do not wire this
+// provider into production until HCP partner docs or a design-partner account
+// verifies the authorize/token endpoints and scopes below.
+//
 // Housecall Pro OAuth 2.0 provider. Mirrors the Intuit pattern.
 //
 // HCP's developer docs: https://docs.housecallpro.com/.  V1 production

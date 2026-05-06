@@ -10,7 +10,7 @@ Reeve's service-business tenants run their actual operational backbone
 on a Field Service Management (FSM) tool — work orders, dispatch,
 technician routing, estimates, invoicing. The dominant SMB choices:
 
-- **Housecall Pro** — REST + OAuth 2.0; ~200K customers; HVAC, plumbing, cleaning, locksmiths
+- **Housecall Pro** — public help docs currently describe MAX-plan API-key access; partner OAuth is unverified; HVAC, plumbing, cleaning, locksmiths
 - **Jobber** — GraphQL + OAuth 2.0; HVAC, landscaping, electrical
 - **ServiceTitan** — bigger-shop incumbent; OAuth + REST
 - **FieldEdge / Service Fusion / others** — long tail
@@ -36,7 +36,8 @@ V0 scope:
 - `HousecallProAdapter` — primary implementation; demo-bait for Nick
 - `JobberAdapter` — stubbed implementation that confirms the interface
   fits both. Real impl when a Jobber-using tenant lands.
-- OAuth provider for HCP (mirrors Intuit pattern)
+- Housecall Pro credential provider. API-key first unless partner docs or a
+  design-partner account proves OAuth is available for third-party apps.
 - Webhook route `/webhooks/housecallpro` for inbound updates
 - Per-tenant credential storage in Signet vault
 - Booking → Job sync hook in the existing booking pipeline (additive;
@@ -60,7 +61,8 @@ src/adapters/fsm/
 └── stub.ts             test/dev memory impl
 
 src/adapters/oauth/
-└── housecallpro.ts     OAuth 2.0 provider (mirrors intuit.ts)
+└── housecallpro.ts     provisional OAuth provider; do not wire until HCP
+                        partner docs/account access verifies OAuth endpoints
 
 src/web/webhooks/
 └── housecallpro.ts     inbound webhook handler (verify + dispatch)
@@ -147,13 +149,14 @@ hitting HCP per request.
 
 ## Sequencing
 
-1. **Now (this commit)**: ADR + interface + types + HCP OAuth + HCP
+1. **Now (this commit)**: ADR + interface + types + provisional HCP
    adapter skeleton + Jobber stub + webhook scaffold + correlation
-   tables. NOT wired into agent runtime yet — connection flow + tool
+   tables. NOT wired into agent runtime yet — credential flow + tool
    integration in slice 2.
-2. **Slice 2**: OAuth connection flow in `/operator/integrations/housecallpro`
-   (operator clicks Connect, OAuth dance, store credentials in Signet,
-   register webhook).
+2. **Slice 2**: verify Housecall Pro auth against a real MAX-plan or partner
+   account before building operator UI. If the surface is API-key based,
+   store the operator-provided key in Signet and register webhooks. If HCP
+   confirms partner OAuth, wire the OAuth provider then.
 3. **Slice 3**: Booking → Job sync hook in `src/persistence/bookings.ts`.
    Webhook handler updates booking status. Scheduler agent gets fsm
    tools when tenant has connected FSM.
