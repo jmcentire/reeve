@@ -485,3 +485,238 @@ against initial designs that were repeatedly too elegant for the runtime
 they were aimed at. The final ordering is the simulacrum's reorder + the
 operator's deploy-readiness-gate addition + the stack-aware framing
 (Baton + Sentinel + Tessera + Signet + Ledger + Chronicler + Apprentice).
+
+---
+
+# Round 5 amendments — NASA-bar review (after slice 1 shipped)
+
+A fresh simulacrum review at NASA-level rigor surfaced gaps the original
+roadmap waved past, and proposed cross-stack components that didn't
+belong inside Reeve at all. The amendments below are authoritative on
+top of the slices above.
+
+## A. Cross-cutting principles (additions)
+
+6. **Fallback dependency graph proven.** No fallback path can require a
+   resource more expensive than the primary path it replaces. If LLM
+   timeout falls back to cache, cache cannot require a Postgres round-trip
+   under load. Slice 2's primitive refuses registration of a fallback
+   whose declared resource set intersects the primary's already-stressed
+   resources.
+7. **Memory blast radius declared, not bounded.** Node cannot enforce
+   per-call memory limits cooperatively. The roadmap's primitive
+   ACKNOWLEDGES this: a single call's memory exhaustion kills the
+   process, Baton routes traffic to other instances, blast radius is
+   one process not one tenant. The primitive emits memory-pressure
+   samples so Baton can route earlier than process death.
+8. **Cross-tenant invariants verified empirically.** Per-tenant
+   containment is the load-bearing claim of the multi-tenant
+   architecture. Every slice that adds a shared resource (DB pool,
+   worker queue, cache, in-memory map) must add a multi-tenant test
+   that proves Tenant A cannot starve Tenant B.
+9. **Graceful shutdown is a state, not an event.** Process termination
+   is not a clean line; in-flight work has to be drained, manifested,
+   or quarantined. Slice 2.5 codifies the protocol; every slice that
+   adds long-running work must declare its drain semantics.
+10. **Cascade-map and stack-dependency failure-mode docs are
+    continuous, not one-time.** They live in `docs/production-
+    stability/` and are updated in the same commit as any change to
+    blocking-call registrations or stack-component dependencies.
+
+## B. New slices
+
+### Slice 0.5 — Degraded-mode state machine
+
+Slice 0 names "degraded-only" without defining what degraded operation
+means per stack component. A single label hides a state machine: Baton-
+down vs Sentinel-down vs Tessera-down vs Apprentice-down each have
+different operational implications.
+
+A typed state machine declared in code:
+
+```typescript
+type StackState = {
+  baton: 'healthy' | 'unreachable' | 'backpressured';
+  sentinel: 'healthy' | 'unreachable';
+  tessera: 'healthy' | 'unreachable' | 'lagging';
+  apprentice: 'healthy' | 'unreachable' | 'cold';
+  ledger: 'healthy' | 'unreachable';
+  chronicler: 'healthy' | 'unreachable';
+};
+type DegradedMode =
+  | 'safe'
+  | 'baton-paused'                 // canary promotions paused
+  | 'audit-degraded'               // tessera lagging; new appends queue
+  | 'classification-fail-closed'   // ledger down; reject classified writes
+  | 'manual-only'                  // multi-component down; block deploys
+  | 'emergency-readonly';          // critical; flip to read-only globally
+```
+
+Each `DegradedMode` has a runbook in
+`docs/production-stability/runbooks/`. The transition function is
+unit-tested. Slice 0's `pre-deploy` consults the state machine and
+returns the corresponding mode.
+
+### Slice 1.5 — Multi-tenant containment harness
+
+Slice 1 proves containment for single failures in a single process.
+Reeve is multi-tenant — a containment claim is meaningless without
+proof that one tenant cannot harm another.
+
+A multi-tenant harness running paired tenants asserts:
+- Tenant A's CPU burn does not delay Tenant B's request beyond
+  P95+slack.
+- Tenant A's connection-pool exhaustion does not deny Tenant B service
+  beyond declared budget.
+- Tenant A's poison message (malformed payload, oversized body,
+  recursive structure) does not corrupt Tenant B's queue depth or job
+  processing.
+- Tenant A's noisy-neighbor DB contention (large lock, long
+  transaction) does not block Tenant B's queries past
+  `statement_timeout`.
+
+Witnesses: per-tenant timing histograms; per-tenant
+connection-acquisition counts; per-tenant queue-drain rate while the
+adversary tenant is in its bad state.
+
+### Slice 2.5 — Graceful-shutdown protocol
+
+Slice 2 wraps in-flight work but says nothing about process
+termination (Fly SIGTERM, deploy rollover, scale-down). Without a
+declared protocol, partial writes leak across the shutdown boundary
+and the next instance starts up with state it cannot recognize.
+
+The protocol:
+
+- SIGTERM handler:
+  1. Flip `draining` flag — every new request returns 503 with
+     `Retry-After`.
+  2. Wait up to N seconds for in-flight work (each already wrapped in
+     `withResourceBudget`, so cannot run forever).
+  3. For requests still in flight at the deadline, write a **shutdown
+     manifest** to a durable location: `(request_id, op, started_at,
+     last_known_state)`.
+  4. Exit. SIGKILL if hung past N+grace.
+- Startup handler reads any prior shutdown manifest and reconciles or
+  quarantines pending operations as a first-thing.
+
+Forced failures: SIGTERM during 47 in-flight LLM calls; SIGTERM mid-
+transaction; SIGKILL with no chance to write the manifest (the next
+instance must notice the missing checkpoint and reconcile).
+
+### Slice 6.5 — Sub-threshold structured trace sampling
+
+Slice 6 alarms-as-code only fires when predicates trip. The most
+useful diagnostic data is the sample that *didn't* trip an alarm but
+should have caught your eye later.
+
+- Sample 1% of requests, capture full trace (every
+  `withResourceBudget` call, every fallback firing, every timing).
+- Tags: tenant_id, endpoint, outcome.
+- Stored in `trace_samples`; queryable from a forensic UI.
+- Catches: "47 LLM timeouts in an hour for tenant X on the same prompt
+  pattern" — no single one trips an alarm; the sample's pattern is the
+  signal.
+
+## C. Existing-slice amendments
+
+### Slice 3 amendment — WAL schema versioning + poison-pill quarantine
+
+A WAL whose schema can drift between write-time and reconcile-time is
+a time bomb. Add to slice 3:
+- Every WAL row carries `schema_version`.
+- Reconciler is versioned: knows how to migrate v(N) → v(current).
+  Forward-compatible migrations only.
+- Rows the reconciler cannot parse go to `wal_quarantine` with reason.
+  Alarm fires per quarantined row. Reconciler keeps draining.
+- Quarantine table has an operator UI: "delete it" / "edit/replay".
+
+### Slice 4 amendment — contract violation consequence budget
+
+"log-and-alarm" is meaningless without a budget for HOW MANY
+violations before action. Add per-contract per-environment violation
+budget:
+```
+{ window: '5min', max_violations: N,
+  action: 'rollback' | 'pause-vendor' | 'page-operator' }
+```
+Budget exhaustion produces a Baton control-port event; slice 5 canary
+thresholds can reference contract violation rates as one input.
+
+## D. New continuous artifacts
+
+### `docs/production-stability/cascade-map.md` (generated)
+
+For every blocking call: call site, primary resource, declared
+fallback, fallback's resource set, intersection check. Generated by a
+script that walks `withResourceBudget` registrations. CI gate fails if
+any registration's fallback hits a more expensive resource than the
+primary.
+
+### `docs/production-stability/stack-dependency-failure-modes.md`
+
+For every edge in the exemplar-stack dependency graph: edge,
+dependent's behavior on dependency failure, policy
+(fail-closed/fail-open/degrade-with-reconciliation), implementation
+reference, test reference. Edges to cover initially:
+- Reeve → Baton, Sentinel, Tessera, Ledger, Chronicler, Apprentice
+- Sentinel → Tessera
+- Chronicler → Baton
+
+### `docs/production-stability/observability-slos.md`
+
+Coverage requirement: every endpoint emits `latency_ms`, `error_count`,
+`error_rate`. Lint rule rejects PR adding endpoint without these.
+Alarm fatigue: every alarm tracks `fires_per_week`, `actioned_pct`,
+`false_positive_pct`. Quarterly review retires alarms with
+`actioned_pct < 10%`.
+
+## E. Net-new exemplar-stack components
+
+Several roadmap slices are not Reeve-internal modules — they are
+cross-stack primitives that other components also need. Pull them out:
+
+| Name | Charter | Implements slice | Why not Reeve |
+|------|---------|------------------|---------------|
+| **aegis** | Resource budget enforcement primitive | 2 | Apprentice, Chronicler, Baton all need budgets |
+| **covenant** | Contract validation runtime + per-env policy | 4 | Baton validates adapter health; Sentinel validates PACT keys; Ledger validates classifications |
+| **vigil** | Anomaly detection — pattern divergence below alarm threshold | 6.5 | Watches every component, not just Reeve |
+| **scram** | Emergency kill-switch with rollback to last safe state | new | Reactor terminology; user's `sentinel` is taken (PACT keys); cross-stack |
+| **witness** | Human-in-the-loop coordination primitive (notifications, timeouts, escalation, rationale capture) | new | Reeve's operator review queue is a USER of witness |
+
+Each lives at `~/Code/<name>/` with a SPEC.md. First implementation can
+live inside Reeve as a private module if faster, but the public
+interface must be stable from day one.
+
+## F. NASA-practice → engineering-primitive mapping
+
+| NASA practice | Engineering primitive | Where in our stack |
+|---------------|----------------------|--------------------|
+| Flight Readiness Review | Pre-flight checklist (covenant + witness composed) | slice 0; require human-witness sign-off for prod |
+| FMEA | Fault injection testing | slice 1 + 1.5; capability matrix is the FMEA artifact |
+| Hazard analysis | Cascade map | new artifact above |
+| Anomaly tracking | Vigil + sub-threshold trace sampling | slice 6.5 + new component |
+| Mission rules | Policy-as-code (signet rules + slice 4 contracts) | gap is the consequence budget |
+| Mission Control | Operator UI + witness | partial; witness formalizes it |
+| Quarantine | WAL quarantine + scram dead-state | slice 3 amendment + new component |
+
+## G. Re-ordered build sequence
+
+```
+0    Deploy-readiness gate
+0.5  Degraded-mode state machine    (NEW)
+1    Containment proof harness       ✅ shipped
+1.5  Multi-tenant containment       (NEW; build next)
+2    withResourceBudget             (lives in aegis)
+2.5  Graceful-shutdown protocol     (NEW)
+3    Baton + WAL + quarantine
+4    Contracts + violation budget   (lives in covenant)
+5    Canary thresholds
+6    Alarm-as-code
+6.5  Sub-threshold trace sampling   (NEW; partly in vigil)
+7    Taint analysis
+8    Smoke tests via Baton
++    Cascade map (continuous)
++    Stack-dependency failure-modes (continuous)
++    Observability SLOs (continuous)
+```
