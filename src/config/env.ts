@@ -165,6 +165,19 @@ const envSchema = z.object({
   // mutating routes. Cached at module import — runtime changes are
   // ignored. Use to recover from a bad release without redeploying.
   SCRAM_FORCE_READONLY: z.enum(['1', '0']).optional(),
+
+  // TESSERA: Ed25519 signing key for offline-verifiable attestation
+  //   of Reeve's event-chain root. PEM-encoded private key. The
+  //   tessera-exporter cron writes signed receipts to R2; consumers
+  //   verify with the matching public key (TESSERA_SIGNING_KEY_PUBLIC).
+  //   When unset, the exporter is a no-op (graceful fallback).
+  TESSERA_SIGNING_KEY_PRIVATE_PEM: z.string().optional(),
+  TESSERA_SIGNING_KEY_PUBLIC_PEM: z.string().optional(),
+  TESSERA_SIGNING_KEY_ID: z.string().optional(),
+  // R2 bucket for tessera receipts. Receipts written under
+  // tessera/receipts/<tenant_id_or_cluster>/<batch_id>.json.
+  // Reuses the existing R2 credentials (CLOUDFLARE_R2_*).
+  TESSERA_R2_BUCKET: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

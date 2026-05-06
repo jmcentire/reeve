@@ -533,7 +533,9 @@ CREATE TABLE public.events (
     prev_hash text,
     this_hash text DEFAULT ''::text NOT NULL,
     chain_seq bigint NOT NULL,
-    chronicler_shipped_at timestamp with time zone
+    chronicler_shipped_at timestamp with time zone,
+    tessera_attested_at timestamp with time zone,
+    tessera_batch_id uuid
 );
 
 ALTER TABLE ONLY public.events FORCE ROW LEVEL SECURITY;
@@ -1378,6 +1380,26 @@ COMMENT ON COLUMN public.tenants.vertical_id IS 'Snake_case vertical archetype i
 
 
 --
+-- Name: tessera_receipts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tessera_receipts (
+    batch_id uuid NOT NULL,
+    tenant_id uuid,
+    first_event_id uuid NOT NULL,
+    last_event_id uuid NOT NULL,
+    root_hash text NOT NULL,
+    prev_root_hash text,
+    signer_key_id text NOT NULL,
+    signature_b64 text NOT NULL,
+    signed_at timestamp with time zone NOT NULL,
+    r2_key text,
+    r2_uploaded_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: tickets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2089,6 +2111,14 @@ ALTER TABLE ONLY public.tenants
 
 
 --
+-- Name: tessera_receipts tessera_receipts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tessera_receipts
+    ADD CONSTRAINT tessera_receipts_pkey PRIMARY KEY (batch_id);
+
+
+--
 -- Name: tickets tickets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2556,6 +2586,13 @@ CREATE INDEX idx_events_chronicler_unshipped ON public.events USING btree (occur
 
 
 --
+-- Name: idx_events_tessera_unattested; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_events_tessera_unattested ON public.events USING btree (occurred_at) WHERE (tessera_attested_at IS NULL);
+
+
+--
 -- Name: idx_fsm_customers_reeve; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2574,6 +2611,13 @@ CREATE INDEX idx_fsm_jobs_pending_sync ON public.fsm_jobs USING btree (tenant_id
 --
 
 CREATE INDEX idx_fsm_jobs_reeve_booking ON public.fsm_jobs USING btree (tenant_id, reeve_booking_id) WHERE (reeve_booking_id IS NOT NULL);
+
+
+--
+-- Name: idx_tessera_receipts_signed_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_tessera_receipts_signed_at ON public.tessera_receipts USING btree (signed_at DESC);
 
 
 --
@@ -4708,4 +4752,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260506053857'),
     ('20260506133113'),
     ('20260506140000'),
-    ('20260506172348');
+    ('20260506172348'),
+    ('20260506172910');

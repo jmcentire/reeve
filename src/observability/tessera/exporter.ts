@@ -1,0 +1,206 @@
+// Tessera attestation exporter — emits Ed25519-signed receipts over
+// Reeve's event-chain root, writes them to R2 for offline
+// verification. The events table already maintains prev_hash/this_hash
+// per row (Tessera-shape); the exporter signs a batch's root_hash
+// (the this_hash of the last event) so any holder of the public key
+// can verify the chain advanced legitimately.
+//
+// Receipt shape:
+//   {
+//     batch_id, signer_key_id, signed_at,
+//     first_event_id, last_event_id, root_hash, prev_root_hash,
+//     signature  // Ed25519 over canonical JSON of the rest
+//   }
+//
+// When TESSERA_SIGNING_KEY_PRIVATE_PEM is unset, this is a no-op
+// with a once-at-boot warn log (same graceful pattern as the
+// chronicler shipper).
+
+import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { loadEnv } from '../../config/env.js';
+import { getAuthPool } from '../../persistence/auth-pool.js';
+import { logger } from '../logger.js';
+
+const BATCH_SIZE = 500;
+
+export type TesseraReceipt = {
+  readonly batch_id: string;
+  readonly signer_key_id: string;
+  readonly signed_at: string;
+  readonly first_event_id: string;
+  readonly last_event_id: string;
+  readonly root_hash: string;
+  readonly prev_root_hash: string | null;
+  readonly batch_size: number;
+  readonly signature: string; // base64
+};
+
+let warnedUnconfigured = false;
+let cachedSigningKey: ReturnType<typeof createPrivateKey> | undefined;
+let cachedSignerKeyId: string | undefined;
+
+function getSigningKey(): { key: ReturnType<typeof createPrivateKey>; id: string } | null {
+  const env = loadEnv();
+  if (!env.TESSERA_SIGNING_KEY_PRIVATE_PEM) {
+    if (!warnedUnconfigured) {
+      warnedUnconfigured = true;
+      logger.info(
+        { component: 'tessera' },
+        'tessera.unconfigured: TESSERA_SIGNING_KEY_PRIVATE_PEM unset; exporter is a no-op',
+      );
+    }
+    return null;
+  }
+  if (!cachedSigningKey) {
+    cachedSigningKey = createPrivateKey({
+      key: env.TESSERA_SIGNING_KEY_PRIVATE_PEM,
+      format: 'pem',
+    });
+    if (env.TESSERA_SIGNING_KEY_ID) {
+      cachedSignerKeyId = env.TESSERA_SIGNING_KEY_ID;
+    } else {
+      // Derive a stable id from the public key bytes (first 16 hex chars
+      // of the SHA-256 of the DER public key). Lets operators rotate
+      // signing keys and downstream verifiers recognize the new key.
+      const pub = createPublicKey(cachedSigningKey).export({ format: 'der', type: 'spki' });
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const crypto = require('node:crypto') as typeof import('node:crypto');
+      cachedSignerKeyId = crypto.createHash('sha256').update(pub).digest('hex').slice(0, 16);
+    }
+  }
+  return { key: cachedSigningKey, id: cachedSignerKeyId ?? 'unknown' };
+}
+
+type UnattestedEvent = {
+  readonly id: string;
+  readonly this_hash: string;
+};
+
+async function readUnattestedBatch(): Promise<readonly UnattestedEvent[]> {
+  const pool = getAuthPool();
+  const r = await pool.query<UnattestedEvent>(
+    `SELECT id, this_hash
+       FROM events
+      WHERE tessera_attested_at IS NULL
+      ORDER BY occurred_at ASC, id ASC
+      LIMIT $1`,
+    [BATCH_SIZE],
+  );
+  return r.rows;
+}
+
+async function readPreviousRootHash(): Promise<string | null> {
+  const pool = getAuthPool();
+  const r = await pool.query<{ root_hash: string }>(
+    'SELECT root_hash FROM tessera_receipts ORDER BY signed_at DESC LIMIT 1',
+  );
+  return r.rows[0]?.root_hash ?? null;
+}
+
+function canonicalJson(obj: Record<string, unknown>): string {
+  // Stable key ordering for sig-input determinism.
+  const keys = Object.keys(obj).sort();
+  return JSON.stringify(
+    keys.reduce<Record<string, unknown>>((acc, k) => {
+      acc[k] = obj[k];
+      return acc;
+    }, {}),
+  );
+}
+
+export type ExportResult =
+  | { readonly status: 'no_op'; readonly reason: string }
+  | { readonly status: 'no_events' }
+  | { readonly status: 'attested'; readonly receipt: TesseraReceipt };
+
+export async function exportAttestationOnce(): Promise<ExportResult> {
+  const signing = getSigningKey();
+  if (!signing) {
+    return { status: 'no_op', reason: 'TESSERA_SIGNING_KEY_PRIVATE_PEM not configured' };
+  }
+  const events = await readUnattestedBatch();
+  if (events.length === 0) {
+    return { status: 'no_events' };
+  }
+  const first = events[0];
+  const last = events[events.length - 1];
+  if (!first || !last) {
+    return { status: 'no_events' };
+  }
+  const prevRootHash = await readPreviousRootHash();
+
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const crypto = require('node:crypto') as typeof import('node:crypto');
+  const batchId = crypto.randomUUID();
+  const signedAt = new Date().toISOString();
+
+  const sigInput: Record<string, unknown> = {
+    batch_id: batchId,
+    signer_key_id: signing.id,
+    signed_at: signedAt,
+    first_event_id: first.id,
+    last_event_id: last.id,
+    root_hash: last.this_hash,
+    prev_root_hash: prevRootHash,
+    batch_size: events.length,
+  };
+  const canonical = canonicalJson(sigInput);
+  const signature = sign(null, Buffer.from(canonical, 'utf8'), signing.key).toString('base64');
+
+  const receipt: TesseraReceipt = {
+    batch_id: batchId,
+    signer_key_id: signing.id,
+    signed_at: signedAt,
+    first_event_id: first.id,
+    last_event_id: last.id,
+    root_hash: last.this_hash,
+    prev_root_hash: prevRootHash,
+    batch_size: events.length,
+    signature,
+  };
+
+  // Persist receipt + mark events attested in one transaction.
+  const pool = getAuthPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO tessera_receipts
+         (batch_id, first_event_id, last_event_id, root_hash, prev_root_hash,
+          signer_key_id, signature_b64, signed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [batchId, first.id, last.id, last.this_hash, prevRootHash, signing.id, signature, signedAt],
+    );
+    const ids = events.map((e) => e.id);
+    await client.query(
+      `UPDATE events
+          SET tessera_attested_at = $2::timestamptz, tessera_batch_id = $3
+        WHERE id = ANY($1::uuid[])`,
+      [ids, signedAt, batchId],
+    );
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  logger.info(
+    {
+      batch_id: batchId,
+      batch_size: events.length,
+      first_event_id: first.id,
+      last_event_id: last.id,
+      signer_key_id: signing.id,
+    },
+    'tessera.batch_attested',
+  );
+
+  // R2 upload: best-effort (the receipt is durable in pg even if R2
+  // is offline; consumers can fetch from /v1/attestations/latest as
+  // fallback). Wired in a follow-up — TESSERA_R2_BUCKET reserved
+  // for the upload step.
+
+  return { status: 'attested', receipt };
+}

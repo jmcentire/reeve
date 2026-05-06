@@ -32,6 +32,7 @@ import {
   runPricingBootstrapJob,
 } from './pricing-bootstrap-from-onboarding.js';
 import { shipEventsToChronicler } from './ship-to-chronicler.js';
+import { attestEventsToTessera } from './ship-to-tessera.js';
 
 const GMAIL_CYCLE_NAME = 'reeve.poll-gmail-all-tenants';
 const CALENDAR_CYCLE_NAME = 'reeve.poll-calendar-all-tenants';
@@ -39,6 +40,8 @@ const OUTBOUND_CYCLE_NAME = 'reeve.ship-outbound-actions';
 const DRAFT_CYCLE_NAME = 'reeve.draft-pending-messages';
 const MORNING_SUMMARY_CYCLE_NAME = 'reeve.morning-summary';
 const CHRONICLER_SHIP_CYCLE_NAME = 'reeve.ship-to-chronicler';
+const TESSERA_ATTEST_CYCLE_NAME = 'reeve.attest-to-tessera';
+const TESSERA_ATTEST_CRON = '*/5 * * * *'; // every 5 minutes
 const DEFAULT_CRON = '* * * * *'; // every minute
 // Morning summary fires at the top of each quarter hour. Tenant-local
 // 6 AM lands in the 06:00–06:14 window for everyone, regardless of
@@ -215,6 +218,21 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     }
   });
 
+  // Tessera attestation: every 5 minutes, sign the next batch of
+  // un-attested events with Ed25519 and persist a receipt. No-ops
+  // when TESSERA_SIGNING_KEY_PRIVATE_PEM is unset.
+  await boss.work(TESSERA_ATTEST_CYCLE_NAME, async () => {
+    try {
+      const result = await attestEventsToTessera();
+      if (result.status === 'attested') {
+        logger.info({ ...result }, 'tessera.cycle_complete');
+      }
+    } catch (err) {
+      logger.error({ err }, 'tessera-attest cycle failed');
+      throw err;
+    }
+  });
+
   const gmailCron = options.gmailCron ?? DEFAULT_CRON;
   const calendarCron = options.calendarCron ?? DEFAULT_CRON;
   const outboundCron = options.outboundCron ?? DEFAULT_CRON;
@@ -227,8 +245,17 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await boss.schedule(DRAFT_CYCLE_NAME, draftCron);
   await boss.schedule(MORNING_SUMMARY_CYCLE_NAME, morningSummaryCron);
   await boss.schedule(CHRONICLER_SHIP_CYCLE_NAME, chroniclerShipCron);
+  await boss.schedule(TESSERA_ATTEST_CYCLE_NAME, TESSERA_ATTEST_CRON);
   logger.info(
-    { gmailCron, calendarCron, outboundCron, draftCron, morningSummaryCron, chroniclerShipCron },
+    {
+      gmailCron,
+      calendarCron,
+      outboundCron,
+      draftCron,
+      morningSummaryCron,
+      chroniclerShipCron,
+      tesseraAttestCron: TESSERA_ATTEST_CRON,
+    },
     'scheduler started; all cycles armed',
   );
 }
