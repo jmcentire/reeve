@@ -71,24 +71,6 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     return;
   }
   const env = loadEnv();
-  if (!env.GCP_REEVE_OAUTH_CLIENT_ID || !env.GCP_REEVE_OAUTH_CLIENT_SECRET) {
-    logger.info('GCP OAuth not configured; scheduler not starting');
-    return;
-  }
-  if (!env.ANTHROPIC_API_KEY) {
-    logger.info('ANTHROPIC_API_KEY not configured; scheduler not starting');
-    return;
-  }
-
-  const oauthProvider = new GoogleOauthProvider({
-    clientId: env.GCP_REEVE_OAUTH_CLIENT_ID,
-    clientSecret: env.GCP_REEVE_OAUTH_CLIENT_SECRET,
-  });
-  const signet = getSignet();
-  const gmailFetcher = new GmailInboundFetcher({ signet, googleOauthProvider: oauthProvider });
-  const calendarFetcher = new GoogleCalendarFetcher({ signet, googleOauthProvider: oauthProvider });
-  const gmailSender = new GmailTenantSender({ signet, googleOauthProvider: oauthProvider });
-  const agentTransport = new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY });
   const morningEmailSender: EmailSender = env.RESEND_REEVE_API_KEY
     ? new ResendEmailSender({
         apiKey: env.RESEND_REEVE_API_KEY,
@@ -99,16 +81,10 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
           /* noop in dev when RESEND_REEVE_API_KEY is unset */
         },
       };
-
-  // The same EmailSender feeds operator notifications. Whenever the
-  // draft cycle queues an action for review, the publisher fans out
-  // an action_needs_review notification (in_app + email per the
-  // operator's preferences).
-  const notifications: NotificationPublisher = createNotificationPublisher({
-    emailSender: morningEmailSender,
-    senderAddress: env.REEVE_MAGIC_LINK_FROM,
-  });
-  const baseUrl = env.REEVE_BASE_URL;
+  const hasGoogleOauth = Boolean(
+    env.GCP_REEVE_OAUTH_CLIENT_ID && env.GCP_REEVE_OAUTH_CLIENT_SECRET,
+  );
+  const hasAnthropic = Boolean(env.ANTHROPIC_API_KEY);
 
   boss = new PgBoss(env.DATABASE_URL);
   boss.on('error', (err) => {
@@ -116,78 +92,109 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   });
   await boss.start();
 
-  await boss.work(GMAIL_CYCLE_NAME, async () => {
-    const start = Date.now();
-    try {
-      const result = await pollAllTenantsForEmail({ fetcher: gmailFetcher });
-      logger.info({ ...result, duration_ms: Date.now() - start }, 'gmail poll cycle complete');
-    } catch (err) {
-      logger.error({ err }, 'gmail poll cycle failed at the top level');
-      throw err;
-    }
-  });
+  if (hasGoogleOauth) {
+    const oauthProvider = new GoogleOauthProvider({
+      clientId: env.GCP_REEVE_OAUTH_CLIENT_ID ?? '',
+      clientSecret: env.GCP_REEVE_OAUTH_CLIENT_SECRET ?? '',
+    });
+    const signet = getSignet();
+    const gmailFetcher = new GmailInboundFetcher({ signet, googleOauthProvider: oauthProvider });
+    const calendarFetcher = new GoogleCalendarFetcher({
+      signet,
+      googleOauthProvider: oauthProvider,
+    });
+    const gmailSender = new GmailTenantSender({ signet, googleOauthProvider: oauthProvider });
 
-  await boss.work(CALENDAR_CYCLE_NAME, async () => {
-    const start = Date.now();
-    try {
-      const result = await pollAllTenantsForCalendar({ fetcher: calendarFetcher });
-      logger.info({ ...result, duration_ms: Date.now() - start }, 'calendar poll cycle complete');
-    } catch (err) {
-      logger.error({ err }, 'calendar poll cycle failed at the top level');
-      throw err;
-    }
-  });
-
-  await boss.work(OUTBOUND_CYCLE_NAME, async () => {
-    const start = Date.now();
-    try {
-      const result = await shipOutboundActions({ emailSender: gmailSender });
-      logger.info(
-        { ...result, duration_ms: Date.now() - start },
-        'outbound shipper cycle complete',
-      );
-    } catch (err) {
-      logger.error({ err }, 'outbound shipper cycle failed at the top level');
-      throw err;
-    }
-  });
-
-  await boss.work(DRAFT_CYCLE_NAME, async () => {
-    const start = Date.now();
-    try {
-      const result = await draftPendingMessages({
-        transport: agentTransport,
-        notifications,
-        baseUrl,
-      });
-      logger.info({ ...result, duration_ms: Date.now() - start }, 'draft cycle complete');
-    } catch (err) {
-      logger.error({ err }, 'draft cycle failed at the top level');
-      throw err;
-    }
-  });
-
-  // Pricing-bootstrap-from-onboarding is event-triggered (not cron):
-  // the onboarder enqueues it when an operator gives a website at
-  // step 3. pg-boss handles retry on transient failure.
-  await boss.work<PricingBootstrapJobData>(PRICING_BOOTSTRAP_QUEUE, async (jobs) => {
-    for (const job of jobs) {
+    await boss.work(GMAIL_CYCLE_NAME, async () => {
       const start = Date.now();
       try {
-        await runPricingBootstrapJob({ transport: agentTransport, data: job.data });
-        logger.info(
-          { tenantId: job.data.tenantId, duration_ms: Date.now() - start },
-          'pricing-bootstrap-from-onboarding job complete',
-        );
+        const result = await pollAllTenantsForEmail({ fetcher: gmailFetcher });
+        logger.info({ ...result, duration_ms: Date.now() - start }, 'gmail poll cycle complete');
       } catch (err) {
-        logger.error(
-          { err: err instanceof Error ? err.message : String(err), tenantId: job.data.tenantId },
-          'pricing-bootstrap-from-onboarding job failed; pg-boss will retry per the configured limit',
-        );
+        logger.error({ err }, 'gmail poll cycle failed at the top level');
         throw err;
       }
-    }
-  });
+    });
+
+    await boss.work(CALENDAR_CYCLE_NAME, async () => {
+      const start = Date.now();
+      try {
+        const result = await pollAllTenantsForCalendar({ fetcher: calendarFetcher });
+        logger.info({ ...result, duration_ms: Date.now() - start }, 'calendar poll cycle complete');
+      } catch (err) {
+        logger.error({ err }, 'calendar poll cycle failed at the top level');
+        throw err;
+      }
+    });
+
+    await boss.work(OUTBOUND_CYCLE_NAME, async () => {
+      const start = Date.now();
+      try {
+        const result = await shipOutboundActions({ emailSender: gmailSender });
+        logger.info(
+          { ...result, duration_ms: Date.now() - start },
+          'outbound shipper cycle complete',
+        );
+      } catch (err) {
+        logger.error({ err }, 'outbound shipper cycle failed at the top level');
+        throw err;
+      }
+    });
+  } else {
+    logger.info('GCP OAuth not configured; google scheduler cycles disabled');
+  }
+
+  if (hasAnthropic) {
+    const agentTransport = new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY ?? '' });
+    // The same EmailSender feeds operator notifications. Whenever the
+    // draft cycle queues an action for review, the publisher fans out
+    // an action_needs_review notification (in_app + email per the
+    // operator's preferences).
+    const notifications: NotificationPublisher = createNotificationPublisher({
+      emailSender: morningEmailSender,
+      senderAddress: env.REEVE_MAGIC_LINK_FROM,
+    });
+    const baseUrl = env.REEVE_BASE_URL;
+
+    await boss.work(DRAFT_CYCLE_NAME, async () => {
+      const start = Date.now();
+      try {
+        const result = await draftPendingMessages({
+          transport: agentTransport,
+          notifications,
+          baseUrl,
+        });
+        logger.info({ ...result, duration_ms: Date.now() - start }, 'draft cycle complete');
+      } catch (err) {
+        logger.error({ err }, 'draft cycle failed at the top level');
+        throw err;
+      }
+    });
+
+    // Pricing-bootstrap-from-onboarding is event-triggered (not cron):
+    // the onboarder enqueues it when an operator gives a website at
+    // step 3. pg-boss handles retry on transient failure.
+    await boss.work<PricingBootstrapJobData>(PRICING_BOOTSTRAP_QUEUE, async (jobs) => {
+      for (const job of jobs) {
+        const start = Date.now();
+        try {
+          await runPricingBootstrapJob({ transport: agentTransport, data: job.data });
+          logger.info(
+            { tenantId: job.data.tenantId, duration_ms: Date.now() - start },
+            'pricing-bootstrap-from-onboarding job complete',
+          );
+        } catch (err) {
+          logger.error(
+            { err: err instanceof Error ? err.message : String(err), tenantId: job.data.tenantId },
+            'pricing-bootstrap-from-onboarding job failed; pg-boss will retry per the configured limit',
+          );
+          throw err;
+        }
+      }
+    });
+  } else {
+    logger.info('ANTHROPIC_API_KEY not configured; agent scheduler cycles disabled');
+  }
 
   await boss.work(MORNING_SUMMARY_CYCLE_NAME, async () => {
     const start = Date.now();
@@ -239,10 +246,14 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const draftCron = options.draftCron ?? DEFAULT_CRON;
   const morningSummaryCron = options.morningSummaryCron ?? MORNING_SUMMARY_CRON;
   const chroniclerShipCron = options.chroniclerShipCron ?? DEFAULT_CRON;
-  await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
-  await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
-  await boss.schedule(OUTBOUND_CYCLE_NAME, outboundCron);
-  await boss.schedule(DRAFT_CYCLE_NAME, draftCron);
+  if (hasGoogleOauth) {
+    await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
+    await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
+    await boss.schedule(OUTBOUND_CYCLE_NAME, outboundCron);
+  }
+  if (hasAnthropic) {
+    await boss.schedule(DRAFT_CYCLE_NAME, draftCron);
+  }
   await boss.schedule(MORNING_SUMMARY_CYCLE_NAME, morningSummaryCron);
   await boss.schedule(CHRONICLER_SHIP_CYCLE_NAME, chroniclerShipCron);
   await boss.schedule(TESSERA_ATTEST_CYCLE_NAME, TESSERA_ATTEST_CRON);
@@ -255,8 +266,10 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
       morningSummaryCron,
       chroniclerShipCron,
       tesseraAttestCron: TESSERA_ATTEST_CRON,
+      googleCyclesArmed: hasGoogleOauth,
+      agentCyclesArmed: hasAnthropic,
     },
-    'scheduler started; all cycles armed',
+    'scheduler started',
   );
 }
 
