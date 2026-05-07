@@ -32,12 +32,21 @@ primary_region = 'sjc'
   REEVE_BASE_URL = 'https://staging.reeve.tools'
   QBO_ENV = 'sandbox'
 
+# Two process groups (mirrors fly.production.toml). Web + poller run
+# in separate machines so a poller crash doesn't take the web down.
+# Staging poller is the same shape as prod so we can verify scheduler
+# behavior end-to-end before promoting.
+[processes]
+  app = 'node dist/web/server.js'
+  poller = 'node dist/bin/poller.js'
+
 [http_service]
   internal_port = 8080
   force_https = true
   auto_stop_machines = true  # staging can sleep; no operator depends on it
   auto_start_machines = true
   min_machines_running = 0
+  processes = ['app']
 
   [[http_service.checks]]
     grace_period = '30s'
@@ -50,6 +59,12 @@ primary_region = 'sjc'
 [[vm]]
   size = 'shared-cpu-1x'
   memory = '512mb'
+  processes = ['app']
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '512mb'
+  processes = ['poller']
 
 [[restart]]
   policy = 'on-failure'

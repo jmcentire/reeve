@@ -42,12 +42,23 @@ primary_region = 'sjc'
   REEVE_BASE_URL = 'https://app.reeve.tools'
   QBO_ENV = 'sandbox'  # flip to 'production' once Intuit app approval lands
 
+# Two process groups. The web serves HTTP; the poller runs the
+# pg-boss-driven scheduler (gmail polling, calendar polling, outbound
+# action shipper, drafting, morning summary, chronicler emit, tessera
+# attestation). They scale and crash independently — a poller bug
+# must NEVER take down the web (the operator's phone routes through
+# /webhooks).
+[processes]
+  app = 'node dist/web/server.js'
+  poller = 'node dist/bin/poller.js'
+
 [http_service]
   internal_port = 8080
   force_https = true
   auto_stop_machines = false  # the operator's phone routes here; never stop
   auto_start_machines = true
   min_machines_running = 1
+  processes = ['app']
 
   [[http_service.checks]]
     grace_period = '30s'
@@ -60,6 +71,12 @@ primary_region = 'sjc'
 [[vm]]
   size = 'shared-cpu-2x'
   memory = '1gb'
+  processes = ['app']
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '512mb'
+  processes = ['poller']
 
 [[restart]]
   policy = 'on-failure'
