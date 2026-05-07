@@ -16,7 +16,7 @@
 // with a once-at-boot warn log (same graceful pattern as the
 // chronicler shipper).
 
-import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, randomUUID, sign } from 'node:crypto';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { loadEnv } from '../../config/env.js';
 import { getAuthPool } from '../../persistence/auth-pool.js';
@@ -64,9 +64,7 @@ function getSigningKey(): { key: ReturnType<typeof createPrivateKey>; id: string
       // of the SHA-256 of the DER public key). Lets operators rotate
       // signing keys and downstream verifiers recognize the new key.
       const pub = createPublicKey(cachedSigningKey).export({ format: 'der', type: 'spki' });
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const crypto = require('node:crypto') as typeof import('node:crypto');
-      cachedSignerKeyId = crypto.createHash('sha256').update(pub).digest('hex').slice(0, 16);
+      cachedSignerKeyId = createHash('sha256').update(pub).digest('hex').slice(0, 16);
     }
   }
   return { key: cachedSigningKey, id: cachedSignerKeyId ?? 'unknown' };
@@ -130,9 +128,7 @@ export async function exportAttestationOnce(): Promise<ExportResult> {
   }
   const prevRootHash = await readPreviousRootHash();
 
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const crypto = require('node:crypto') as typeof import('node:crypto');
-  const batchId = crypto.randomUUID();
+  const batchId = randomUUID();
   const signedAt = new Date().toISOString();
 
   const sigInput: Record<string, unknown> = {
