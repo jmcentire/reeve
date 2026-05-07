@@ -50,6 +50,11 @@ const MORNING_SUMMARY_CRON = '*/15 * * * *';
 
 let boss: PgBoss | undefined;
 
+async function ensureQueue(name: string): Promise<void> {
+  if (!boss) throw new Error('scheduler boss is not started');
+  await boss.createQueue(name);
+}
+
 export interface StartSchedulerOptions {
   // Override the gmail cron (tests). Default: every minute.
   readonly gmailCron?: string;
@@ -93,6 +98,10 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await boss.start();
 
   if (hasGoogleOauth) {
+    await ensureQueue(GMAIL_CYCLE_NAME);
+    await ensureQueue(CALENDAR_CYCLE_NAME);
+    await ensureQueue(OUTBOUND_CYCLE_NAME);
+
     const oauthProvider = new GoogleOauthProvider({
       clientId: env.GCP_REEVE_OAUTH_CLIENT_ID ?? '',
       clientSecret: env.GCP_REEVE_OAUTH_CLIENT_SECRET ?? '',
@@ -145,6 +154,9 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   }
 
   if (hasAnthropic) {
+    await ensureQueue(DRAFT_CYCLE_NAME);
+    await ensureQueue(PRICING_BOOTSTRAP_QUEUE);
+
     const agentTransport = new AnthropicTransport({ apiKey: env.ANTHROPIC_API_KEY ?? '' });
     // The same EmailSender feeds operator notifications. Whenever the
     // draft cycle queues an action for review, the publisher fans out
@@ -195,6 +207,10 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   } else {
     logger.info('ANTHROPIC_API_KEY not configured; agent scheduler cycles disabled');
   }
+
+  await ensureQueue(MORNING_SUMMARY_CYCLE_NAME);
+  await ensureQueue(CHRONICLER_SHIP_CYCLE_NAME);
+  await ensureQueue(TESSERA_ATTEST_CYCLE_NAME);
 
   await boss.work(MORNING_SUMMARY_CYCLE_NAME, async () => {
     const start = Date.now();
