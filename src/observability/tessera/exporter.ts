@@ -17,6 +17,7 @@
 // chronicler shipper).
 
 import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { loadEnv } from '../../config/env.js';
 import { getAuthPool } from '../../persistence/auth-pool.js';
 import { logger } from '../logger.js';
@@ -197,10 +198,59 @@ export async function exportAttestationOnce(): Promise<ExportResult> {
     'tessera.batch_attested',
   );
 
-  // R2 upload: best-effort (the receipt is durable in pg even if R2
-  // is offline; consumers can fetch from /v1/attestations/latest as
-  // fallback). Wired in a follow-up — TESSERA_R2_BUCKET reserved
-  // for the upload step.
+  // R2 upload: best-effort. The receipt is durable in pg already; R2
+  // gives consumers a public canonical artifact to verify offline.
+  await uploadReceiptToR2(receipt).catch((err) => {
+    logger.warn(
+      { batch_id: batchId, err: err instanceof Error ? err.message : String(err) },
+      'tessera.r2_upload_failed',
+    );
+  });
 
   return { status: 'attested', receipt };
+}
+
+let cachedS3Client: S3Client | undefined;
+
+function getR2Client(): { client: S3Client; bucket: string } | null {
+  const env = loadEnv();
+  if (!env.TESSERA_R2_BUCKET || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY) {
+    return null;
+  }
+  if (!cachedS3Client) {
+    const endpoint = env.R2_ENDPOINT ?? env.CF_R2_AWS_S3_API;
+    cachedS3Client = new S3Client({
+      region: 'auto',
+      ...(endpoint ? { endpoint } : {}),
+      credentials: {
+        accessKeyId: env.R2_ACCESS_KEY_ID,
+        secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+      },
+      forcePathStyle: true,
+    });
+  }
+  return { client: cachedS3Client, bucket: env.TESSERA_R2_BUCKET };
+}
+
+async function uploadReceiptToR2(receipt: TesseraReceipt): Promise<void> {
+  const r2 = getR2Client();
+  if (!r2) return;
+  const key = `tessera/receipts/${receipt.batch_id}.json`;
+  const body = JSON.stringify(receipt, null, 2);
+  await r2.client.send(
+    new PutObjectCommand({
+      Bucket: r2.bucket,
+      Key: key,
+      Body: body,
+      ContentType: 'application/json',
+    }),
+  );
+  // Mark uploaded in pg for the read endpoint to surface the URL.
+  const pool = getAuthPool();
+  await pool.query(
+    `UPDATE tessera_receipts
+        SET r2_key = $2, r2_uploaded_at = now()
+      WHERE batch_id = $1`,
+    [receipt.batch_id, key],
+  );
 }

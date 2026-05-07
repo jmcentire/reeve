@@ -14,8 +14,13 @@
 // /operator/witness inbox that reads witness.listOpen for the
 // canonical view.
 
+import type { Approval } from '@stack/witness';
 import { createWitness } from '@stack/witness';
-import type { Action } from '../../persistence/actions.js';
+import type { OperatorId, TenantId } from '../../domain/types.js';
+import { tenantId as toTenantId } from '../../domain/types.js';
+import type { Action, ActionId } from '../../persistence/actions.js';
+import { decideAction } from '../../persistence/actions.js';
+import { actionId as toActionId } from '../../persistence/actions.js';
 import { logger } from '../logger.js';
 
 // Cached witness instance. createWitness reads the canonical
@@ -86,10 +91,12 @@ export async function mirrorPendingActionToWitness(action: Action): Promise<void
         // visually when timeout passes; not a hard deadline.
         timeoutMs: 24 * 60 * 60_000, // 24h
       },
-      // onAnswered callback fires when an operator resolves via
-      // witness. Wired to a follow-up that maps approval/rejection
-      // back onto Reeve's actions table disposition.
-      () => {},
+      // onAnswered fires when an operator resolves via witness.
+      // Mirror the resolution back onto Reeve's actions disposition
+      // so the legacy review queue UI stays in sync.
+      (approval: Approval) => {
+        void mirrorApprovalToAction(action, approval);
+      },
     );
     logger.debug(
       {
@@ -109,6 +116,45 @@ export async function mirrorPendingActionToWitness(action: Action): Promise<void
         err: err instanceof Error ? err.message : String(err),
       },
       'witness.mirror_failed',
+    );
+  }
+}
+
+// When a witness decision resolves, mirror the operator's choice
+// onto Reeve's actions table. The action's disposition flips to
+// 'approved' or 'rejected' so the legacy review-queue UI shows the
+// resolution and the outbound shipper sees the disposition update.
+async function mirrorApprovalToAction(action: Action, approval: Approval): Promise<void> {
+  try {
+    const output = approval.output as { approved?: boolean } | null;
+    const approved = output?.approved === true || approval.status === 'approved';
+    const disposition = approved ? 'approved' : 'rejected';
+    const tenantId: TenantId = toTenantId(action.tenantId);
+    const aid: ActionId = toActionId(action.id);
+    const operatorId = approval.decidedBy as OperatorId;
+    await decideAction(tenantId, aid, {
+      disposition,
+      operatorId,
+    });
+    logger.info(
+      {
+        action_id: action.id,
+        decision_id: approval.decisionId,
+        disposition,
+        decided_by: approval.decidedBy,
+      },
+      'witness.approval_mirrored_to_action',
+    );
+  } catch (err) {
+    // Best-effort: if the action was already decided via the legacy
+    // review queue, decideAction throws. Log and continue.
+    logger.warn(
+      {
+        action_id: action.id,
+        decision_id: approval.decisionId,
+        err: err instanceof Error ? err.message : String(err),
+      },
+      'witness.approval_mirror_failed',
     );
   }
 }

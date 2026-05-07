@@ -39,6 +39,7 @@ import { R2Storage } from '../storage/r2.js';
 import type { ObjectStorage } from '../storage/r2.js';
 import { aboutRoutes } from './about.js';
 import { adminInjectRoutes, isInjectedFailure } from './admin/inject.js';
+import { attestationRoutes } from './attestations.js';
 import { acceptInviteRoutes } from './auth/accept-invite.js';
 import { type AuthFlows, createAuthFlows } from './auth/flows.js';
 import { sessionMiddleware } from './auth/middleware.js';
@@ -63,6 +64,7 @@ import { rolesRoutes } from './operator/roles.js';
 import { settingsRoutes } from './operator/settings.js';
 import { teamRoutes } from './operator/team.js';
 import { ticketsRoutes } from './operator/tickets.js';
+import { witnessInboxRoutes } from './operator/witness-inbox.js';
 import { publicBookingRoutes } from './public/booking.js';
 import { publicProfileRoutes } from './public/profile.js';
 import { smokeRoutes } from './smoke/routes.js';
@@ -245,6 +247,10 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // /v1/about + /about — version-drift surface for stack-smoke's
   // make stack-versions. Same shape as baton's /v1/about.
   app.route('/', aboutRoutes());
+  // /v1/attestations/latest — public read of the most recent Tessera
+  // receipt. Verifiers confirm the chain advanced via the Ed25519
+  // signature without standing DB access.
+  app.route('/', attestationRoutes());
   // FSM operator integrations (Housecall Pro Connect flow + status).
   app.route('/', integrationsRoutes({ signet }));
   // FSM webhook (per-tenant URL: /webhooks/housecallpro/:tenant_id).
@@ -259,6 +265,8 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', publicBookingRoutes({ baseUrl, notifications: bookingNotificationPublisher }));
   app.route('/', teamRoutes({ emailSender, baseUrl }));
   app.route('/', acceptInviteRoutes({ secureCookies, sessionMaxAgeMs: SESSION_MAX_AGE_MS }));
+  // Witness inbox — canonical cross-stack human-decision queue.
+  app.route('/', witnessInboxRoutes());
 
   // Marketing beta-interest form endpoint. Always-on (lead capture
   // is essential), with optional ingestion into the founder's

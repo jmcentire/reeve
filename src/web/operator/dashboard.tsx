@@ -213,6 +213,12 @@ const DashboardPage: FC<DashboardProps> = (props) => (
               Integrations
             </a>
           ) : null}
+          <a
+            href="/operator/witness"
+            class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+          >
+            Witness inbox
+          </a>
         </div>
       </main>
     </body>
