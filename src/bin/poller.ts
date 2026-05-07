@@ -17,6 +17,10 @@ async function main(): Promise<void> {
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
+
+  await new Promise<void>(() => {
+    // Keep the standalone poller alive after the scheduler is armed.
+  });
 }
 
 void main().catch((err) => {
