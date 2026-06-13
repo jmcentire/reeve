@@ -124,6 +124,34 @@ async function setupRoles(ownerUri: string): Promise<SetupResult> {
     await client.query(`
       GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO reeve, reeve_auth
     `);
+
+    // Append-only invariant (GAP-F-005): the application role must NOT be
+    // able to UPDATE or DELETE rows on the audit/append-only tables. The
+    // blanket GRANTs above (and the ALTER DEFAULT PRIVILEGES) hand reeve
+    // UPDATE/DELETE on every table, so we claw it back here for the
+    // append-only set. The matching forward migrations
+    // (20260505020000_business_analyses, 20260613075422_events_revoke_update_delete)
+    // do the same at migration time; this keeps the role bootstrap and the
+    // schema in agreement and makes a re-run of this script idempotent with
+    // the invariant rather than silently re-granting the privilege.
+    //
+    // Guarded by to_regclass so a fresh branch (tables not yet migrated)
+    // does not error — the migration revokes when the table is created.
+    // Only `reeve` (the NOBYPASSRLS application role) is targeted; the
+    // append-only constraint is about the application connection.
+    await client.query(`
+      DO $$
+      DECLARE
+        append_only_table text;
+      BEGIN
+        FOREACH append_only_table IN ARRAY ARRAY['events', 'business_analyses']
+        LOOP
+          IF to_regclass('public.' || append_only_table) IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE ON public.%I FROM reeve', append_only_table);
+          END IF;
+        END LOOP;
+      END$$;
+    `);
   } finally {
     await client.end();
   }

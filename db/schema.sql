@@ -1,7 +1,7 @@
 \restrict dbmate
 
--- Dumped from database version 17.9 (Homebrew)
--- Dumped by pg_dump version 17.9 (Homebrew)
+-- Dumped from database version 17.10 (Homebrew)
+-- Dumped by pg_dump version 17.10 (Homebrew)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -750,6 +750,8 @@ CREATE TABLE public.fsm_connections (
     CONSTRAINT fsm_connections_fsm_provider_check CHECK ((fsm_provider = ANY (ARRAY['housecallpro'::text, 'jobber'::text])))
 );
 
+ALTER TABLE ONLY public.fsm_connections FORCE ROW LEVEL SECURITY;
+
 
 --
 -- Name: fsm_customers; Type: TABLE; Schema: public; Owner: -
@@ -764,6 +766,8 @@ CREATE TABLE public.fsm_customers (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT fsm_customers_fsm_provider_check CHECK ((fsm_provider = ANY (ARRAY['housecallpro'::text, 'jobber'::text])))
 );
+
+ALTER TABLE ONLY public.fsm_customers FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -784,6 +788,8 @@ CREATE TABLE public.fsm_jobs (
     CONSTRAINT fsm_jobs_fsm_provider_check CHECK ((fsm_provider = ANY (ARRAY['housecallpro'::text, 'jobber'::text]))),
     CONSTRAINT fsm_jobs_sync_status_check CHECK ((sync_status = ANY (ARRAY['pending'::text, 'synced'::text, 'failed'::text, 'reconciled'::text])))
 );
+
+ALTER TABLE ONLY public.fsm_jobs FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -4283,7 +4289,7 @@ ALTER TABLE public.fsm_connections ENABLE ROW LEVEL SECURITY;
 -- Name: fsm_connections fsm_connections_tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY fsm_connections_tenant_isolation ON public.fsm_connections USING ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid));
+CREATE POLICY fsm_connections_tenant_isolation ON public.fsm_connections USING ((tenant_id = public.app_current_tenant_id())) WITH CHECK ((tenant_id = public.app_current_tenant_id()));
 
 
 --
@@ -4296,7 +4302,7 @@ ALTER TABLE public.fsm_customers ENABLE ROW LEVEL SECURITY;
 -- Name: fsm_customers fsm_customers_tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY fsm_customers_tenant_isolation ON public.fsm_customers USING ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid));
+CREATE POLICY fsm_customers_tenant_isolation ON public.fsm_customers USING ((tenant_id = public.app_current_tenant_id())) WITH CHECK ((tenant_id = public.app_current_tenant_id()));
 
 
 --
@@ -4309,7 +4315,7 @@ ALTER TABLE public.fsm_jobs ENABLE ROW LEVEL SECURITY;
 -- Name: fsm_jobs fsm_jobs_tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY fsm_jobs_tenant_isolation ON public.fsm_jobs USING ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid));
+CREATE POLICY fsm_jobs_tenant_isolation ON public.fsm_jobs USING ((tenant_id = public.app_current_tenant_id())) WITH CHECK ((tenant_id = public.app_current_tenant_id()));
 
 
 --
@@ -4869,4 +4875,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260506172348'),
     ('20260506172910'),
     ('20260507010000'),
-    ('20260527010000');
+    ('20260527010000'),
+    ('20260613075422'),
+    ('20260613075500');
