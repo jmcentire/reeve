@@ -16,7 +16,30 @@ This is the implementation. The plan is in [`docs/`](docs/).
 
 ## Status
 
-Pre-v0. Sprint 0 in progress. See `docs/sprint-deliverables.md` for the current state.
+The repo is beyond the original Sprint 0 plan. The foundation containment spine,
+operator surfaces, self-serve signup, provisioning control plane, and local test
+suite are implemented. The current release-readiness source of truth is
+[`docs/release-readiness-checklist.md`](docs/release-readiness-checklist.md).
+
+Current merged main includes:
+
+- tenant isolation, append-only audit chain, ship-time policy gates, system-mode
+  safety, operation-manifest recovery, and denial receipts;
+- operator chat, review queue, public booking/profile, notifications, customer
+  compliance, imports, Telnyx webhooks, Gmail/Calendar polling, and Stripe
+  Connect sandbox paths;
+- platform-admin console, pending-only self-serve signup, onboarding, tenant
+  lifecycle state machines, and authority gates.
+
+The latest merged slices are provisioning `ready` evidence gating plus
+self-serve tenant binding, the RLS meta-guard wildcard regression fix, and
+direct Stripe platform billing webhooks replacing Herald runtime coupling.
+
+There are no open PRs in the repository as of the readiness snapshot.
+
+The repo is not production-certified yet. Live staging proof, production manual
+validation, pager rehearsal, restore drill, vendor-console checks, legal
+artifacts, and design-partner evidence remain explicit checklist items.
 
 ## Dev quickstart
 

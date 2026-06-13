@@ -1,0 +1,181 @@
+# Reeve Release Readiness Checklist
+
+This is the current source of truth for whether Reeve is ready to claim
+"done." A checkbox is only checked when there is source code, a test result, a
+deployment receipt, a vendor-console artifact, or a written sign-off that can
+be pointed at.
+
+**Snapshot:** 2026-06-13
+**Merged main:** `ae525e2`
+**Open PRs:** none (`gh pr list --state open` returned `[]`)
+**Current local evidence:** `make verify` passed on merged main; `make
+test-integration` passed 123 files / 915 tests; `make test-e2e` passed 20 files
+/ 123 tests twice back-to-back.
+
+**Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve does
+not yet have an approved Reeve-owned staging or production target, so live
+manual validation remains intentionally unchecked.
+
+## Status Legend
+
+- `[x]` implemented and evidenced now.
+- `[-]` implemented in an open PR or documented but not merged/proven.
+- `[ ]` not done or requires live/manual evidence.
+- `N/A` not in v0 scope.
+
+## Gate 1: Design And Scope
+
+- [x] Architecture, phase model, hypervisor, tenant isolation, Signet boundary,
+      event log, and vertical-agnostic constraints are documented in
+      `docs/architecture.md`.
+- [x] Product scope, sprint exits, design-partner gate, and v0/v0.5/v1 boundaries
+      are documented in `docs/build-plan.md` and
+      `docs/sprint-deliverables.md`.
+- [x] Micro-business pain analysis, competitive scan, Reeve architecture
+      assessment, and gap analysis are recorded under `docs/research/`.
+- [x] Production-readiness and foundation gap registers exist:
+      `docs/production-readiness-gap-register.md` and
+      `docs/foundation-gap-register.md`.
+- [x] The MEA-level readiness claim boundary is explicit: local green tests are
+      not a production certification.
+- [x] This checklist is the canonical completion artifact.
+- [x] Feature inventory matrix exists in `docs/feature-inventory.md`; every
+      implemented surface has design, code, automated-test, and manual-proof
+      columns.
+
+## Gate 2: Core Safety Spine
+
+- [x] Tenant isolation uses FORCE RLS, tenant context guards, and integration
+      tests for cross-tenant reads/writes.
+- [x] Events are append-only with hash-chain verification and grant tests.
+- [x] Signet capability preflight exists and deny-by-default metadata is tested.
+- [x] Ship-time hypervisor re-decision exists; stale propose-time decisions are
+      not sufficient to ship.
+- [x] System mode is load-bearing at ship time and SCRAM remains the total write
+      override.
+- [x] Operation manifest, ship lease, reconciler, and crash-boundary tests exist.
+- [x] Distinct denial receipts exist for policy unavailable, capability denied,
+      security denied, and tenant authority denied.
+- [x] Dependency boundaries are enforced by dependency-cruiser.
+- [ ] F-008 risk-class matrix follow-up is still open: degraded-mode behavior is
+      currently broad and needs action-class-specific proof.
+- [ ] F-006/F-007 post-dispatch unknown-outcome recovery remains open for some
+      vendor paths.
+- [ ] Provisioning retry still has an order-number-to-assignment crash window.
+
+## Gate 3: Operator Product Surface
+
+- [x] Operator auth, magic links, sessions, invites, roles, and operator chat
+      have unit/integration/e2e coverage.
+- [x] Review queue, approve/edit/reject flow, apprentice feedback capture, and
+      pricing review flow have e2e coverage.
+- [x] Public booking, public profile, customer profile, notifications, analyst,
+      team management, and onboarding surfaces have e2e coverage.
+- [x] Agent roles exist for receptionist, scheduler, logistics, pricing
+      bootstrap, business analyst, operator, summarizer, and inbound classifier.
+- [x] Simulation coverage includes prompt injection, HIPAA/TCPA, cross-tenant
+      isolation, vertical gates, weather gates, and worker/marketing scenarios.
+- [ ] Live operator workflow proof is not recorded: real inbound message ->
+      draft -> review -> approved outbound response on staging or production.
+- [ ] Design-partner daily-use proof is not recorded.
+
+## Gate 4: Integrations
+
+- [x] Telnyx webhook verification, inbound SMS/voice ingestion, number
+      provisioning, and R2 recording paths have local tests.
+- [x] Gmail inbound/outbound, Google Calendar ingest/polling, QuickBooks import,
+      Stripe import, Housecall Pro sync, Stripe Connect sandbox, and web scrape
+      adapters have local tests.
+- [x] Stripe Connect sandbox integration passed locally during the current
+      merged-main integration run.
+- [ ] Telnyx production account, number, messaging profile, voice config, and
+      real phone walkthrough are not recorded.
+- [ ] Gmail/Calendar production OAuth walkthrough is not recorded.
+- [ ] QuickBooks production approval is deferred.
+- [ ] Housecall Pro live credential path is not recorded.
+- [x] Direct Stripe platform billing webhook path is merged with atomic
+      deduplication, transition, audit, and mapping updates.
+- [ ] Real Stripe platform billing sandbox/live webhook receipt is not recorded.
+
+## Gate 5: Control Plane And Billing
+
+- [x] Tenant lifecycle state machines, platform-admin console, pending-only
+      self-serve signup, and onboarding are merged and covered.
+- [x] Effective external authority composes status, provisioning, billing,
+      security, and system-mode gates.
+- [x] Provisioning `ready` authority is gated by provisioning evidence and
+      self-serve actors are bound to one session tenant.
+- [x] Herald runtime billing coupling is removed; direct Stripe webhook handling
+      performs atomic dedup + transition + audit + mapping updates.
+- [ ] Billing-state default hardening is still open: new tenants should not
+      inherit `billing_state='active'` as if they are paid.
+- [ ] Security-state semantics are still open: `healthy` is currently asserted,
+      not observed credential health.
+
+## Gate 6: Observability And Operations
+
+- [x] Structured logs, Sentry wiring, alarm registry, canary registry, smoke
+      endpoints, stack-health aggregator, SCRAM readonly mode, and local alert
+      tests exist.
+- [x] Fly liveness/readiness semantics are documented and `/health/live` versus
+      `/health/ready` is separated correctly.
+- [x] `make pre-deploy`, `check-prod-env`, smoke docs, containment matrix,
+      cascade map, SLOs, failure-mode map, and runbooks exist in this repo.
+- [x] `npm audit --omit=dev` reports zero production dependency vulnerabilities.
+- [ ] Dev-toolchain audit still reports five high `esbuild`/Vitest/Vite
+      advisories; tracked as Kindex task `5a06c35806e8`.
+- [ ] BetterStack monitor creation and pager receipt are not recorded.
+- [ ] Staging deploy of the current merged commit is not recorded.
+- [ ] Production deploy of the current merged commit is not recorded.
+- [ ] Backup restore drill, RPO/RTO evidence, secret rotation rehearsal, and
+      rollback drill are not recorded.
+- [ ] Remote CI / branch protection is intentionally absent for one developer,
+      but this must be revisited before a larger team or external audit.
+
+## Gate 7: Compliance And Legal
+
+- [x] HIPAA/TCPA code gates, privacy/deletion flows, compliance components,
+      retention policy, and DPA/BAA notes exist.
+- [x] Customer deletion/export e2e coverage exists locally.
+- [x] Control evidence is organized in the checklist and runbooks rather than
+      scattered future-tense references.
+- [ ] DPA template legal review and design-partner signature are not recorded.
+- [ ] BAA status, regulated-tenant scope, SBOM/secret-scan artifact, and legal
+      review evidence are not recorded.
+- [ ] Signet stub risk acceptance is not recorded for the first design partner.
+- [ ] Real regulated-data flow is not allowed until the regulated-tenant matrix
+      is explicitly signed off.
+
+## Gate 8: Manual Production Validation
+
+The manual proof sequence is tracked in
+`docs/manual-production-validation.md`.
+
+- [x] Manual proof is explicitly blocked on a Reeve-owned or separately
+      approved deployment target; it must not use MEA's GCP account.
+
+- [ ] Staging deploy current commit.
+- [ ] Health, smoke, and pager rehearsal.
+- [ ] Telnyx real SMS and voice.
+- [ ] Gmail inbound/outbound and Calendar round-trip.
+- [ ] Stripe Connect real sandbox/live onboarding.
+- [ ] Stripe platform billing webhook receipt.
+- [ ] Review queue real message -> approved outbound.
+- [ ] QBO/Stripe import walkthrough.
+- [ ] R2 recording retrieval.
+- [ ] DSAR/export walkthrough.
+- [ ] Backup restore drill.
+- [ ] Secret rotation drill.
+- [ ] Production deploy and founder sign-off.
+- [ ] 30 consecutive design-partner days with zero data-loss incidents.
+
+## Current Verdict
+
+Reeve is locally well-tested and has a serious safety substrate. It is not done
+in the sense of production certification. The remaining work is mostly
+evidence, live integration proof, operational rehearsal, and a few explicitly
+tracked hardening gaps. The next honest milestone is:
+
+1. close the billing default and security-state semantics gaps;
+2. run the staging manual checklist and attach receipts;
+3. only then decide whether production design-partner traffic is allowed.

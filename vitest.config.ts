@@ -53,7 +53,7 @@ export default defineConfig({
           name: 'e2e',
           include: ['tests/e2e/**/*.test.ts'],
           environment: 'node',
-          setupFiles: ['tests/setup-env.ts'],
+          setupFiles: ['tests/setup-env.ts', 'tests/e2e/setup.ts'],
           testTimeout: 60000,
           hookTimeout: 60000,
         },
