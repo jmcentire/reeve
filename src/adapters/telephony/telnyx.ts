@@ -77,13 +77,20 @@ export class TelnyxAdapter implements Telephony {
   async sendSms(args: SendSmsArgs): Promise<SendSmsResult> {
     const fromNumber = await this.senderNumberFor(args.tenantId);
     const url = `${this.apiBase}/v2/messages`;
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${this.config.apiKey}`,
+      'content-type': 'application/json',
+      accept: 'application/json',
+    };
+    // GAP-F-007: a deterministic Idempotency-Key so a retried send of the
+    // same shipper action does not dispatch a second message. Telnyx
+    // dedupes by this header within its idempotency window.
+    if (args.idempotencyKey) {
+      headers['Idempotency-Key'] = args.idempotencyKey;
+    }
     const response = await this.fetchImpl(url, {
       method: 'POST',
-      headers: {
-        authorization: `Bearer ${this.config.apiKey}`,
-        'content-type': 'application/json',
-        accept: 'application/json',
-      },
+      headers,
       body: JSON.stringify({ from: fromNumber, to: args.to, text: args.body }),
     });
     if (!response.ok) {

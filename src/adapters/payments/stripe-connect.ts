@@ -26,15 +26,24 @@ export class StripeConnectAdapter implements PaymentsConnect {
   }
 
   async createConnectedAccount(args: CreateConnectedAccountArgs): Promise<ConnectedAccountSummary> {
-    const account = await this.client.accounts.create({
-      type: 'express',
-      email: args.email,
-      country: args.country ?? 'US',
-      capabilities: {
-        card_payments: { requested: true },
-        transfers: { requested: true },
+    // GAP-F-007: pass the idempotency key as a Stripe request option so a
+    // retried create returns the original account instead of billing for
+    // a second one. Stripe's RequestOptions second-arg carries it.
+    const options: Stripe.RequestOptions | undefined = args.idempotencyKey
+      ? { idempotencyKey: args.idempotencyKey }
+      : undefined;
+    const account = await this.client.accounts.create(
+      {
+        type: 'express',
+        email: args.email,
+        country: args.country ?? 'US',
+        capabilities: {
+          card_payments: { requested: true },
+          transfers: { requested: true },
+        },
       },
-    });
+      options,
+    );
     return toSummary(account);
   }
 

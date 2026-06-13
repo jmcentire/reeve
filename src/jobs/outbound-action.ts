@@ -21,6 +21,11 @@ import { canGrantDataAccess, parseDataScope } from '../domain/privilege-context.
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { checkPolicies } from '../hypervisor/policies.js';
 import { logger } from '../observability/logger.js';
+import {
+  OperationOwnershipLost,
+  recordOperation,
+  registerOperation,
+} from '../observability/operations/index.js';
 import { enrichErrorWithPact, withPactKey } from '../observability/sentinel.js';
 import {
   type Action,
@@ -36,6 +41,58 @@ import { getOperatorById } from '../persistence/operators.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
+
+// GAP-F-006: op kind under which each irreversible outbound ship is
+// recorded in the operation_manifest. The manifest's single-active-owner
+// unique index (operation_manifest_active_op_idx on op_id) is the gate:
+// a concurrent or repeat attempt for the same action LOSES the claim and
+// never re-calls the vendor; a crash after the vendor call but before the
+// local markActionShipped commit leaves an in_flight row that the
+// reconciler (F-014) drains rather than the next OUTBOUND_CYCLE tick
+// re-shipping a duplicate.
+//
+// Recovery is `quarantine` for now: until F-014 wires a real
+// reconcile/check, a stranded in_flight ship goes to human review rather
+// than being blindly re-executed. The idempotency keys threaded to the
+// vendors (GAP-F-007) make a future idempotent_retry safe, but that is
+// F-014's call to make.
+export const OUTBOUND_SHIP_OP_KIND = 'reeve.outbound.action.ship';
+
+// Stable op id for an action's ship. Doubles as the idempotency key
+// passed to the vendor adapters — derived solely from the action id so a
+// retry of the same action produces the same key.
+export function shipOpId(actionId: ActionId): string {
+  return `ship:${actionId}`;
+}
+
+let shipOpRegistered = false;
+
+// Register the ship op kind. Idempotent — safe to call from module load
+// AND from tests that reset the registry. recordOperation refuses to run
+// for an unregistered kind, so this must happen before the first ship.
+export function registerOutboundShipOpKind(): void {
+  if (shipOpRegistered) return;
+  registerOperation({
+    opKind: OUTBOUND_SHIP_OP_KIND,
+    // execute() is only reached by the reconciler under a non-quarantine
+    // recovery. Our recovery is quarantine, so execute() is never called
+    // in v0; we provide a loud refusal in case a future strategy change
+    // forgets to supply a real re-ship path.
+    execute: async () => {
+      throw new Error(
+        'reeve.outbound.action.ship: no reconciler execute() in v0 (recovery is quarantine until F-014)',
+      );
+    },
+    recovery: { kind: 'quarantine' },
+  });
+  shipOpRegistered = true;
+}
+
+// Test-only: clear the registration so a test can re-register against a
+// freshly cleared operation registry.
+export function __test_resetOutboundShipOpRegistration(): void {
+  shipOpRegistered = false;
+}
 
 export interface ShipOutboundArgs {
   readonly emailSender: TenantEmailSender;
@@ -57,6 +114,9 @@ export interface ShipOutboundResult {
   readonly shipped: number;
   readonly failed: number;
   readonly skippedUnsupported: number;
+  // GAP-F-006: actions whose ship claim was lost to a concurrent or
+  // prior attempt (manifest single-active-owner). Not failures.
+  readonly skippedClaimLost: number;
   readonly errors: ReadonlyArray<{ actionId: ActionId; error: string }>;
 }
 
@@ -82,6 +142,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
   let failed = 0;
   let skippedUnsupported = 0;
   let skippedBackoff = 0;
+  let skippedClaimLost = 0;
   const errors: Array<{ actionId: ActionId; error: string }> = [];
 
   const now = Date.now();
@@ -104,6 +165,20 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
       if (outcome.kind === 'shipped') shipped += 1;
       else if (outcome.kind === 'unsupported') skippedUnsupported += 1;
     } catch (err) {
+      // GAP-F-006: losing the manifest claim is NOT a failure. Another
+      // owner (a concurrent tick, or this op's own in_flight row from a
+      // prior crashed attempt) holds the action; re-shipping or marking
+      // it failed would be exactly the double-ship/incorrect-fail we are
+      // preventing. Leave the action untouched (still approved/unshipped
+      // or in_flight on the manifest) and move on.
+      if (err instanceof OperationOwnershipLost) {
+        logger.info(
+          { actionId: action.id, tenantId: action.tenantId },
+          'outbound shipper: ship claim lost (concurrent or prior attempt owns it); skipping',
+        );
+        skippedClaimLost += 1;
+        continue;
+      }
       // Stamp the active PACT key onto the error before any captureException
       // call further up the stack — the symbol survives even when the
       // raw Error gets re-thrown / re-wrapped. Sentry reads it back via
@@ -147,12 +222,19 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
   if (skippedBackoff > 0) {
     logger.info({ skippedBackoff }, 'outbound shipper: actions skipped due to per-action backoff');
   }
+  if (skippedClaimLost > 0) {
+    logger.info(
+      { skippedClaimLost },
+      'outbound shipper: actions skipped because the manifest ship claim was lost',
+    );
+  }
 
   return {
     considered: actions.length,
     shipped,
     failed,
     skippedUnsupported,
+    skippedClaimLost,
     errors,
   };
 }
@@ -179,6 +261,10 @@ export interface ShipOneDeps {
   readonly telephony?: Telephony;
   // Capability hard-gate, re-checked before vendor dispatch.
   readonly signet: SignetClient;
+  // GAP-F-007: deterministic idempotency key for this ship (= shipOpId).
+  // Handlers pass it to the vendor adapters so a retry dedupes
+  // vendor-side. Present whenever shipOne dispatches a handler.
+  readonly idempotencyKey?: string;
 }
 
 export type ActionHandler = (action: Action, deps: ShipOneDeps) => Promise<ShipOneOutcome>;
@@ -267,9 +353,10 @@ async function enforceShipTimeCapability(action: Action, signet: SignetClient): 
 
 async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcome> {
   // Order matters: the capability hard-gate and policy gate both run
-  // BEFORE the handler dispatch, so a denial here means no vendor call
-  // ever happens. Either gate throwing bubbles to shipOutboundActions,
-  // which marks the action failed with the reason.
+  // BEFORE the handler dispatch (and before the manifest claim), so a
+  // denial here means no vendor call ever happens and no manifest row is
+  // burned. Either gate throwing bubbles to shipOutboundActions, which
+  // marks the action failed with the reason.
   await enforceShipTimeCapability(action, deps.signet);
   await enforceShipTimePolicies(action);
   const handler = actionHandlers.get(action.actionType);
@@ -285,10 +372,29 @@ async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcom
     );
     return { kind: 'unsupported' };
   }
-  return handler(action, deps);
+
+  // GAP-F-006: bracket the irreversible side effect (vendor call +
+  // markActionShipped) in the operation_manifest. opId is derived from
+  // the action id, so a concurrent or repeat attempt for the same action
+  // LOSES the claim (claimAndStart's INSERT ... ON CONFLICT DO NOTHING
+  // returns null → OperationOwnershipLost) and never re-calls the vendor.
+  // A crash after the vendor call leaves an in_flight row, recognized as
+  // already-attempted, so the next tick will not re-ship.
+  const opId = shipOpId(action.id);
+  return recordOperation({
+    opId,
+    opKind: OUTBOUND_SHIP_OP_KIND,
+    tenantId: action.tenantId,
+    payload: { actionId: action.id, actionType: action.actionType },
+    fn: async () => handler(action, { ...deps, idempotencyKey: opId }),
+  });
 }
 
-async function shipSmsReply(action: Action, telephony: Telephony): Promise<void> {
+async function shipSmsReply(
+  action: Action,
+  telephony: Telephony,
+  idempotencyKey?: string,
+): Promise<void> {
   // payload_final wins when present (operator edited the draft); else
   // we ship the original payload.
   const payload = (action.payloadFinal ?? action.payload) as {
@@ -327,6 +433,7 @@ async function shipSmsReply(action: Action, telephony: Telephony): Promise<void>
     tenantId,
     to,
     body,
+    ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
   });
   await markActionShipped(action.tenantId, action.id, result.externalId);
 }
@@ -401,7 +508,11 @@ async function shipAccessRequest(action: Action): Promise<void> {
   await markActionShipped(action.tenantId as TenantId, action.id, capsule.id);
 }
 
-async function shipEmailReply(action: Action, sender: TenantEmailSender): Promise<void> {
+async function shipEmailReply(
+  action: Action,
+  sender: TenantEmailSender,
+  idempotencyKey?: string,
+): Promise<void> {
   // payload_final wins when present (operator edited the draft); else
   // we ship the original payload.
   const payload = (action.payloadFinal ?? action.payload) as {
@@ -454,7 +565,11 @@ async function shipEmailReply(action: Action, sender: TenantEmailSender): Promis
     ...(externalThreadId !== undefined ? { externalThreadId } : {}),
   };
 
-  const result = await sender.send({ tenantId: action.tenantId as TenantId, message });
+  const result = await sender.send({
+    tenantId: action.tenantId as TenantId,
+    message,
+    ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+  });
   await markActionShipped(action.tenantId, action.id, result.externalId);
 }
 
@@ -467,8 +582,12 @@ function readString(value: unknown): string | null {
 // (action, deps) → ShipOneOutcome signature. New action types add a
 // helper above and a registerActionHandler call here; nothing else
 // in this file changes.
+// Register the operation_manifest op kind for outbound ships at module
+// load, alongside the action handlers. Idempotent.
+registerOutboundShipOpKind();
+
 registerActionHandler('send_email_reply', async (action, deps) => {
-  await shipEmailReply(action, deps.emailSender);
+  await shipEmailReply(action, deps.emailSender, deps.idempotencyKey);
   return { kind: 'shipped' };
 });
 
@@ -480,7 +599,7 @@ registerActionHandler('send_sms_reply', async (action, deps) => {
     );
     return { kind: 'unsupported' };
   }
-  await shipSmsReply(action, deps.telephony);
+  await shipSmsReply(action, deps.telephony, deps.idempotencyKey);
   return { kind: 'shipped' };
 });
 
@@ -506,7 +625,7 @@ for (const aliasType of [
   'send_payment_reminder',
 ] as const) {
   registerActionHandler(aliasType, async (action, deps) => {
-    await shipEmailReply(action, deps.emailSender);
+    await shipEmailReply(action, deps.emailSender, deps.idempotencyKey);
     return { kind: 'shipped' };
   });
 }

@@ -25,6 +25,13 @@ export interface SendSmsArgs {
   // from a customer record where it was normalized at ingest time.
   readonly to: string;
   readonly body: string;
+  // GAP-F-007: deterministic idempotency key derived from the source
+  // action / operation id. Passed to Telnyx as the `Idempotency-Key`
+  // header so a retry of the same send (e.g. the reconciler re-runs the
+  // op after a crash) dedupes vendor-side rather than dispatching a
+  // second message. Optional so non-shipper callers (tests, ad-hoc
+  // sends) need not supply one.
+  readonly idempotencyKey?: string;
 }
 
 export interface SendSmsResult {

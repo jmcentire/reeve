@@ -26,5 +26,15 @@ export interface TenantOutboundResult {
 
 export interface TenantEmailSender {
   readonly vendor: string;
-  send(args: { tenantId: TenantId; message: TenantOutboundEmail }): Promise<TenantOutboundResult>;
+  send(args: {
+    tenantId: TenantId;
+    message: TenantOutboundEmail;
+    // GAP-F-007: deterministic idempotency key derived from the source
+    // action / operation id. Gmail has no native Idempotency-Key header,
+    // so the adapter uses this to check-then-send: probe the user's
+    // mailbox for an already-sent message carrying this key (stamped as a
+    // custom header) and skip the send if found. Optional so non-shipper
+    // callers need not supply one.
+    idempotencyKey?: string;
+  }): Promise<TenantOutboundResult>;
 }

@@ -422,20 +422,65 @@ export async function markActionFailed(
   });
 }
 
-// Privileged cross-tenant lister. Returns actions that have been
-// approved or edited by the operator but not yet shipped to the vendor.
-// Used by the outbound shipper cycle; bypasses RLS the same way the
-// gmail polling cycle does its tenant enumeration. Application code
-// outside the jobs layer should never call this.
+// Default ship lease window. Long enough that a single shipper pass
+// (capability + policy gate + one vendor call) finishes well inside it,
+// short enough that a crashed pass's actions are re-leased on the next
+// tick rather than stranded. The operation_manifest (GAP-F-006) is the
+// durable guard against a duplicate VENDOR call; this lease only stops
+// two overlapping ticks from doing redundant work on the same row.
+const SHIP_LEASE_MS = 5 * 60_000;
+
+// Privileged cross-tenant lister + leaser. Returns actions that have
+// been approved or edited by the operator but not yet shipped to the
+// vendor, AND atomically stamps a ship lease on the rows it returns so a
+// concurrent shipper tick does not grab the same actions (GAP-F-007c).
+//
+// The claim runs in one transaction:
+//   1. SELECT candidate rows FOR UPDATE SKIP LOCKED — a row another tick
+//      is currently leasing inside its own transaction is skipped rather
+//      than blocked on.
+//   2. Filter out rows whose ship_lease_until is still in the future
+//      (a prior tick leased them and is presumably still working).
+//   3. UPDATE the surviving rows' ship_lease_until = now() + window in
+//      the SAME transaction, so the lease is visible to the next tick the
+//      moment this one commits.
+// Bypasses RLS the same way the gmail polling cycle does its tenant
+// enumeration. Application code outside the jobs layer should never
+// call this.
 export async function listShippableActions(limit = 200): Promise<readonly Action[]> {
-  const result = await getAuthPool().query<Row>(
-    `SELECT ${ACTION_COLUMNS}
-       FROM actions
-      WHERE disposition IN ('approved', 'edited')
-        AND shipped_at IS NULL
-      ORDER BY created_at ASC
-      LIMIT $1`,
-    [limit],
-  );
-  return result.rows.map(rowToAction);
+  const pool = getAuthPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const candidates = await client.query<{ id: string }>(
+      `SELECT id
+         FROM actions
+        WHERE disposition IN ('approved', 'edited')
+          AND shipped_at IS NULL
+          AND (ship_lease_until IS NULL OR ship_lease_until < now())
+        ORDER BY created_at ASC
+        LIMIT $1
+        FOR UPDATE SKIP LOCKED`,
+      [limit],
+    );
+    const ids = candidates.rows.map((r) => r.id);
+    if (ids.length === 0) {
+      await client.query('COMMIT');
+      return [];
+    }
+    const leased = await client.query<Row>(
+      `UPDATE actions
+          SET ship_lease_until = now() + ($2::int || ' milliseconds')::interval
+        WHERE id = ANY($1::uuid[])
+        RETURNING ${ACTION_COLUMNS}`,
+      [ids, SHIP_LEASE_MS],
+    );
+    await client.query('COMMIT');
+    return leased.rows.map(rowToAction);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
 }

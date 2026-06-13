@@ -12,6 +12,13 @@
 export interface CreateConnectedAccountArgs {
   readonly email: string;
   readonly country?: string; // ISO-3166-1 alpha-2; defaults to 'US'
+  // GAP-F-007: deterministic idempotency key derived from the source
+  // operation id. Passed to Stripe as the `idempotencyKey` request
+  // option so a retried account-create (crash before the local commit,
+  // reconciler re-run) returns the same connected account rather than
+  // creating — and billing for — a second one. Optional so callers that
+  // do not need crash safety can omit it.
+  readonly idempotencyKey?: string;
 }
 
 export interface ConnectedAccountSummary {
