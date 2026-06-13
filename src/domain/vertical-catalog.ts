@@ -839,6 +839,45 @@ registerVertical({
   ],
 });
 
+// Solo professional services — the NARROW v1 self-serve archetype
+// (speaker / consultant / coach). The self-serve SaaS signup surface
+// (src/web/saas/*) offers ONLY this archetype at v1: a single-person
+// knowledge-work practice that books sessions/engagements, quotes a
+// day-rate or retainer, and serves a defined territory or "remote".
+// Unregulated, non-route-based, recurring engagements are common.
+registerVertical({
+  id: 'solo_professional_services',
+  label: 'Solo Professional Services (Speaker / Consultant / Coach)',
+  description:
+    'Single-person knowledge-work practice — keynote speaker, consultant, or coach. Engagement- and session-based; day-rate or retainer pricing; defined service area or remote.',
+  canonicalScenario: 'Self-serve v1 — solo speaker / consultant / coach',
+  typicalServices: [
+    'Discovery call',
+    'Coaching session',
+    'Consulting engagement (day rate)',
+    'Keynote / speaking engagement',
+    'Workshop / training',
+    'Monthly retainer',
+  ],
+  typicalPricingUnits: ['per_session', 'per_hour', 'flat', 'tiered_by_complexity'],
+  shape: {
+    multiResource: false,
+    routeBased: false,
+    recurring: true,
+    emergencyEligible: false,
+    householdCustomer: false,
+    regulated: false,
+  },
+  suggestedComplianceComponents: ['tcpa'],
+  commonOperatorPolicies: [
+    'No engagements below the configured day-rate / session-fee floor',
+    'Discovery call required before quoting a custom engagement',
+    'Travel beyond the defined service area quoted separately',
+    'No bookings on days marked off (e.g. no Sundays)',
+  ],
+  defaultTagline: 'Speaking, consulting, and coaching — booked without the back-and-forth.',
+});
+
 // Generic fallback. The onboarder records this when the operator's
 // vertical doesn't match any catalog entry; defaults are minimal so
 // reeve doesn't impose vertical-specific assumptions on a business

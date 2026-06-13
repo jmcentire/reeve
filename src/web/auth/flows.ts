@@ -9,6 +9,7 @@
 
 import type { EmailSender } from '../../adapters/email/interface.js';
 import type { Operator, Tenant } from '../../domain/types.js';
+import { provisionTenant, selfServeActor } from '../../jobs/provisioning-service.js';
 import { logger } from '../../observability/logger.js';
 import { appendAuthEvent } from '../../persistence/auth-events.js';
 import {
@@ -25,7 +26,6 @@ import {
   createSession,
   revokeSession,
 } from '../../persistence/sessions.js';
-import { createTenant } from '../../persistence/tenants.js';
 
 export interface AuthFlowsConfig {
   readonly emailSender: EmailSender;
@@ -268,10 +268,20 @@ async function finishSignup(args: {
     });
   }
 
-  const tenant = await createTenant({
+  // Route tenant creation through the provisioning service with a
+  // self_serve actor (kindex C-provisioning-authority). This is the SAME
+  // authority boundary the self-serve SaaS surface (src/web/saas) uses: a
+  // self_serve actor may ONLY mint a PENDING tenant — never an active one.
+  // (Previously this called createTenant({status:'active'}) directly,
+  // bypassing the service and making the boundary non-structural.) The
+  // tenant is born pending+unprovisioned; activation is a separate gated
+  // transition (platform-admin / future auto-gate), and the per-tenant
+  // effective_external_authority gate keeps a pending tenant inert until
+  // it is both activated AND provisioned.
+  const tenant = await provisionTenant({
+    actor: selfServeActor(`signup:${args.link.email}`),
     name: businessName,
     timezone,
-    status: 'active',
   });
   const operator = await createOperator(tenant.id, {
     email: args.link.email,

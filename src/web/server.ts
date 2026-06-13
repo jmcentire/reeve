@@ -73,6 +73,8 @@ import { ticketsRoutes } from './operator/tickets.js';
 import { witnessInboxRoutes } from './operator/witness-inbox.js';
 import { publicBookingRoutes } from './public/booking.js';
 import { publicProfileRoutes } from './public/profile.js';
+import { saasOnboardingRoutes } from './saas/onboarding.js';
+import { saasSignupRoutes } from './saas/signup.js';
 import { smokeRoutes } from './smoke/routes.js';
 import { housecallProWebhookRoutes } from './webhooks/housecallpro.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
@@ -214,6 +216,23 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
       sessionMaxAgeMs: SESSION_MAX_AGE_MS,
     }),
   );
+
+  // Self-serve SaaS surface. PUBLIC signup (GET/POST /saas/signup) mints a
+  // PENDING tenant via the provisioning service with a self_serve
+  // LifecycleActor, creates the owner operator, and establishes the owner
+  // session — then redirects into the AUTHENTICATED owner onboarding step
+  // flow (/saas/onboarding), which configures the commitment envelope and
+  // drives provisioning_state. ACTIVATION STAYS GATED: a self_serve actor
+  // cannot self-activate (the provisioning service refuses it); a platform
+  // admin activates from the super-admin console above.
+  app.route(
+    '/',
+    saasSignupRoutes({
+      secureCookies,
+      sessionMaxAgeMs: SESSION_MAX_AGE_MS,
+    }),
+  );
+  app.route('/', saasOnboardingRoutes());
 
   const signet = options.signet ?? getSignet();
   const paymentsConnect =
