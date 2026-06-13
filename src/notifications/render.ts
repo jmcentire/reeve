@@ -2,7 +2,7 @@
 // One module per channel renderer keeps the email-specific HTML
 // out of the publisher loop.
 
-import type { NotificationPayload } from './publisher.js';
+import type { NotificationPayload } from './types.js';
 
 const EMAIL_SUBJECT_PREFIX = 'Reeve';
 

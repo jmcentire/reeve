@@ -26,7 +26,7 @@ import type { FsmProvider } from '../adapters/fsm/interface.js';
 import type { CreateCustomerArgs, FsmCustomerId } from '../adapters/fsm/types.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { classifyAction } from '../hypervisor/classifier.js';
-import { decideWithPolicies } from '../hypervisor/decision.js';
+import { decideWithPolicies, policyRationaleFields } from '../hypervisor/decision.js';
 import { getCurrentPhase } from '../hypervisor/phase.js';
 import { logger } from '../observability/logger.js';
 import { type Action, createAction, createAutoShippedAction } from '../persistence/actions.js';
@@ -81,7 +81,7 @@ export async function proposeFsmSyncAction(args: {
   const reviewClass = classifyAction({ actionType, payload });
   const phase = await getCurrentPhase(tenantId, actionType);
   const signetPreflight = await getSignet().preflight({ tenantId, actionType });
-  const { decision } = await decideWithPolicies({
+  const decisionResult = await decideWithPolicies({
     tenantId,
     actionType,
     reviewClass,
@@ -90,12 +90,16 @@ export async function proposeFsmSyncAction(args: {
     payload,
     signetPreflight,
   });
+  const { decision } = decisionResult;
 
   const rationale: Record<string, unknown> = {
     hypervisor_decision: decision.kind,
     hypervisor_reason: decision.reason,
     origin: 'booking_created',
     reeve_booking_id: booking.id,
+    // GAP-F-016: preserve the structured policy violations + snapshot hash +
+    // any policy-unavailability on the action instead of discarding them.
+    ...policyRationaleFields(decisionResult),
   };
 
   const base = {

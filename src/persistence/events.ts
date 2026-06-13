@@ -24,7 +24,12 @@ import {
   getChainHead,
   lockTenantChain,
 } from './event-chain.js';
-import { withTenant } from './tenant-context.js';
+import {
+  buildTenantIsolationReceipt,
+  isTenantIsolationError,
+  markEmittingReceipt,
+} from './security-receipts.js';
+import { setTenantIsolationSink, withTenant } from './tenant-context.js';
 
 export interface DomainEvent {
   readonly id: string;
@@ -108,6 +113,35 @@ function rowToDomainEvent(row: EventRow): DomainEvent {
     thisHash: row.this_hash,
   };
 }
+
+// GAP-F-016: wire the tamper-evident tenant-isolation receipt at module
+// load. withTenant calls this sink on a DB-level RLS/policy rejection; the
+// sink detects the SQLSTATE (security-receipts, pure) and appends the
+// receipt on a FRESH connection (the failed txn is already rolled back).
+// The re-entrancy guard prevents an infinite loop if the append itself
+// hits the tenant guard. Best-effort: any failure here is swallowed so the
+// original rejection still propagates.
+setTenantIsolationSink(async ({ tenantId, err, operation }) => {
+  if (!isTenantIsolationError(err)) return;
+  const receipt = buildTenantIsolationReceipt({
+    tenantId,
+    actor: 'system:tenant_guard',
+    err,
+    operation,
+  });
+  markEmittingReceipt(true);
+  try {
+    await appendEvent(tenantId, {
+      eventType: receipt.eventType,
+      actor: receipt.actor,
+      payload: receipt.payload,
+    });
+  } catch {
+    // Best-effort — never mask the original rejection.
+  } finally {
+    markEmittingReceipt(false);
+  }
+});
 
 export async function appendEvent(tenantId: TenantId, args: EmitEventArgs): Promise<DomainEvent> {
   return withTenant(tenantId, async (client) => {

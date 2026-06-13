@@ -19,6 +19,19 @@ export type NotificationType =
 
 export type NotificationChannel = 'email' | 'in_app' | 'sms' | 'push';
 
+// The fan-out payload. Lives here (not in publisher.ts) so render.ts can
+// type its argument without importing from publisher.ts — that back-edge
+// (render → publisher, type-only) closed an intra-module cycle that the
+// GAP-F-010 cycle gate flagged. publisher.ts re-exports this for existing
+// importers.
+export interface NotificationPayload {
+  readonly type: NotificationType;
+  readonly title: string;
+  readonly body: string;
+  readonly linkUrl?: string | null;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
 export interface NotificationTypeMetadata {
   readonly type: NotificationType;
   // Short label for the preferences UI.

@@ -35,6 +35,9 @@ import {
   classifyAction,
   decideWithPolicies,
   getCurrentPhase,
+  knownPolicyKeys,
+  policyRationaleFields,
+  validatePolicyValue,
 } from '../hypervisor/index.js';
 import type { PricingBootstrapEnqueue } from '../jobs/pricing-bootstrap-from-onboarding.js';
 import { logger } from '../observability/logger.js';
@@ -1038,7 +1041,7 @@ async function proposeAccessRequest(
   });
   const phase = await getCurrentPhase(tenantId, actionType);
   const signetPreflight = await getSignet().preflight({ tenantId, actionType });
-  const { decision } = await decideWithPolicies({
+  const decisionResult = await decideWithPolicies({
     tenantId,
     actionType,
     reviewClass,
@@ -1047,6 +1050,7 @@ async function proposeAccessRequest(
     payload,
     signetPreflight,
   });
+  const { decision } = decisionResult;
   const action = await createAction(tenantId, {
     proposedBy: 'operator-facing',
     actionType,
@@ -1059,6 +1063,9 @@ async function proposeAccessRequest(
       origin: 'operator_chat',
       requested_scope: requestedScope,
       requested_for_hat: requestedForHat,
+      // GAP-F-016: preserve structured policy violations / snapshot hash /
+      // unavailability rather than discarding them.
+      ...policyRationaleFields(decisionResult),
     },
     disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
   });
@@ -1101,14 +1108,30 @@ async function proposeTenantPolicy(
     };
   }
 
+  // GAP-F-013: reject a malformed value or an unknown key at the propose
+  // boundary so the operator gets immediate, specific feedback rather than
+  // a queued policy that turns out to do nothing (or that the shipper
+  // later rejects). The shipper re-validates on the write path as a
+  // backstop; this is the early, operator-facing gate.
+  const validation = validatePolicyValue(key, value);
+  if (!validation.ok) {
+    const hint = validation.unknownKey
+      ? ` Known policy keys: ${knownPolicyKeys().join(', ')}.`
+      : '';
+    return {
+      summary: `I couldn’t queue that policy — ${validation.reason}.${hint}`,
+      actionId: null,
+    };
+  }
+
   const actionType = 'set_tenant_policy';
-  const payload: Record<string, unknown> = { key, value };
+  const payload: Record<string, unknown> = { key, value: validation.value };
   if (notes) payload.notes = notes;
 
   const reviewClass: ReviewClass = classifyAction({ actionType, payload, proposerRole });
   const phase = await getCurrentPhase(tenantId, actionType);
   const signetPreflight = await getSignet().preflight({ tenantId, actionType });
-  const { decision } = await decideWithPolicies({
+  const decisionResult = await decideWithPolicies({
     tenantId,
     actionType,
     reviewClass,
@@ -1117,6 +1140,7 @@ async function proposeTenantPolicy(
     payload,
     signetPreflight,
   });
+  const { decision } = decisionResult;
 
   // Even rejected proposals get persisted as actions (with disposition
   // 'rejected' on insert) so the operator can see them and the audit
@@ -1131,6 +1155,9 @@ async function proposeTenantPolicy(
       hypervisor_decision: decision.kind,
       hypervisor_reason: decision.reason,
       origin: 'operator_chat',
+      // GAP-F-016: preserve structured policy violations / snapshot hash /
+      // unavailability rather than discarding them.
+      ...policyRationaleFields(decisionResult),
     },
     disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
   });

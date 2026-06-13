@@ -22,8 +22,15 @@ import { canGrantDataAccess, parseDataScope } from '../domain/privilege-context.
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { classifyAction } from '../hypervisor/classifier.js';
 import { type Decision, decideWithPolicies } from '../hypervisor/decision.js';
+import {
+  CAPABILITY_DENIED_EVENT,
+  POLICY_DENIED_EVENT,
+  POLICY_UNAVAILABLE_EVENT,
+  type PolicyUnavailableReason,
+} from '../hypervisor/denial-receipts.js';
 import { getCurrentPhase } from '../hypervisor/phase.js';
 import { checkPolicies } from '../hypervisor/policies.js';
+import { validatePolicyValue } from '../hypervisor/policy-schema.js';
 import { logger } from '../observability/logger.js';
 import {
   OperationOwnershipLost,
@@ -247,6 +254,10 @@ export interface ShipOutboundResult {
   // auto-shipped ones are also counted in `requeued`; human-approved
   // ones are held untouched for the next cycle.
   readonly skippedSystemMode: number;
+  // GAP-F-013/F-021: actions deferred because the policy verdict was
+  // UNAVAILABLE (store unreachable, or an active policy unknown/malformed) —
+  // a fail-closed deferral, distinct from a degraded-mode skip. NOT a failure.
+  readonly skippedPolicyUnavailable: number;
   // GAP-F-002: auto-shipped actions the ship-time decision gate sent
   // back to human review (phase demotion / re-classification since the
   // auto-decision). Not failures — they re-appear in the review queue.
@@ -278,6 +289,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
   let skippedBackoff = 0;
   let skippedClaimLost = 0;
   let skippedSystemMode = 0;
+  let skippedPolicyUnavailable = 0;
   let requeued = 0;
   const errors: Array<{ actionId: ActionId; error: string }> = [];
 
@@ -382,6 +394,44 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
         }
         continue;
       }
+      // GAP-F-013/F-021: an UNAVAILABLE policy verdict (store unreachable,
+      // or an active policy unknown/malformed) is NOT a failure — the
+      // action did nothing wrong; the policy machine is blind. Fail closed
+      // by deferring the ship: an auto-shipped action goes back to human
+      // review (requeue); a human-approved action is held (retried next
+      // cycle, when the store may have recovered). Distinct disposition
+      // from a genuine policy VIOLATION (which marks failed). The vendor
+      // was never called (this gate runs before dispatch).
+      if (err instanceof PolicyUnavailableError) {
+        skippedPolicyUnavailable += 1; // fail-closed deferral; distinct from a degraded-mode skip, not a failure
+        if (action.autoShipped) {
+          logger.warn(
+            { actionId: action.id, tenantId: action.tenantId, reasonCode: err.reasonCode },
+            'outbound shipper: policy unavailable — requeuing auto-shipped action for human review (fail-closed)',
+          );
+          try {
+            await requeueAutoShippedAction(action.tenantId, action.id, err.message);
+            requeued += 1;
+          } catch (requeueErr) {
+            logger.error(
+              {
+                actionId: action.id,
+                err: requeueErr instanceof Error ? requeueErr.message : requeueErr,
+              },
+              'outbound shipper: failed to requeue policy-unavailable action; backing off',
+            );
+            retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+          }
+        } else {
+          logger.warn(
+            { actionId: action.id, tenantId: action.tenantId, reasonCode: err.reasonCode },
+            'outbound shipper: policy unavailable — holding human-approved action; will retry when the policy store recovers (fail-closed)',
+          );
+          // Back off so we don't hammer a down policy store every tick.
+          retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+        }
+        continue;
+      }
       // Stamp the active PACT key onto the error before any captureException
       // call further up the stack — the symbol survives even when the
       // raw Error gets re-thrown / re-wrapped. Sentry reads it back via
@@ -446,6 +496,12 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
       'outbound shipper: actions deferred because the degraded-mode state machine forbids shipping',
     );
   }
+  if (skippedPolicyUnavailable > 0) {
+    logger.warn(
+      { skippedPolicyUnavailable },
+      'outbound shipper: actions deferred because the policy verdict was unavailable (fail-closed)',
+    );
+  }
 
   return {
     considered: actions.length,
@@ -454,6 +510,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
     skippedUnsupported,
     skippedClaimLost,
     skippedSystemMode,
+    skippedPolicyUnavailable,
     requeued,
     errors,
   };
@@ -520,19 +577,45 @@ export function hasActionHandler(actionType: string): boolean {
 //
 // The check uses the effective payload (payloadFinal wins over payload)
 // because that is what the shipper is about to act on. Throws a typed
-// error on violation; the outer try/catch in shipOutboundActions will
-// mark the action failed with the policy reason.
+// error; the outer try/catch in shipOutboundActions handles disposition.
+//
+// GAP-F-013/F-021: checkPolicies now distinguishes a clean verdict from an
+// UNAVAILABLE one (store read failed, or an active policy is unknown/
+// malformed). An unavailable verdict must NOT ship — it queues for human
+// review (PolicyUnavailableError, disposition 'requeue'), distinct from a
+// genuine policy VIOLATION (PolicyViolationError → failed) so the audit
+// trail and the operator-facing outcome differ. GAP-F-016: each emits its
+// own security receipt rather than a generic action_failed.
 async function enforceShipTimePolicies(action: Action): Promise<void> {
   const effectivePayload = (action.payloadFinal ?? action.payload) as Readonly<
     Record<string, unknown>
   >;
-  const violations = await checkPolicies({
+  const result = await checkPolicies({
     tenantId: action.tenantId as TenantId,
     actionType: action.actionType,
     payload: effectivePayload,
   });
-  if (violations.length > 0) {
-    const reason = violations.map((v) => `${v.policyKey}: ${v.reason}`).join('; ');
+
+  if (result.kind === 'unavailable') {
+    // F-021/F-013: fail closed. The policy verdict could not be trusted;
+    // the action goes to human review, NOT to the vendor.
+    await emitPolicyUnavailableReceipt(action, {
+      reason: result.reason,
+      reasonCode: result.reasonCode,
+      ...(result.snapshotHash !== undefined ? { snapshotHash: result.snapshotHash } : {}),
+    });
+    throw new PolicyUnavailableError(result.reason, result.reasonCode);
+  }
+
+  if (result.violations.length > 0) {
+    const reason = result.violations.map((v) => `${v.policyKey}: ${v.reason}`).join('; ');
+    // F-016: a distinct policy-denied receipt carrying the structured
+    // violation list + the policy-snapshot hash (reproducible, tamper-
+    // evident) — not a generic action_failed.
+    await emitPolicyDeniedReceipt(action, {
+      violations: result.violations,
+      snapshotHash: result.snapshotHash,
+    });
     throw new PolicyViolationError(reason);
   }
 }
@@ -544,6 +627,38 @@ class PolicyViolationError extends Error {
   constructor(reason: string) {
     super(`policy denied at ship time — ${reason}`);
     this.name = 'PolicyViolationError';
+  }
+}
+
+// GAP-F-013/F-021: the policy verdict was UNAVAILABLE (store unreachable,
+// or an active policy unknown/malformed). The action did nothing wrong, so
+// like the system-mode defer this is NOT a failure — it requeues for human
+// review (auto-shipped) or holds (human-approved). Distinct error type so
+// the shipper's catch routes it to requeue, not markActionFailed.
+export class PolicyUnavailableError extends Error {
+  constructor(
+    reason: string,
+    readonly reasonCode: PolicyUnavailableReason,
+  ) {
+    super(`policy unavailable at ship time — ${reason}`);
+    this.name = 'PolicyUnavailableError';
+  }
+}
+
+// GAP-F-013: a set_tenant_policy whose value is malformed or whose key is
+// unknown to this build. The write is rejected (the policy never persists)
+// and the action is marked failed — there is no vendor side effect and no
+// human-review path that would make an invalid policy valid; the operator
+// must re-propose a well-formed one. The failure reason names the key + the
+// schema problem so the operator can fix it.
+export class InvalidPolicyError extends Error {
+  constructor(
+    readonly policyKey: string,
+    reason: string,
+    readonly unknownKey: boolean,
+  ) {
+    super(`invalid tenant policy '${policyKey}' — ${reason}`);
+    this.name = 'InvalidPolicyError';
   }
 }
 
@@ -564,13 +679,114 @@ export class CapabilityDeniedError extends Error {
 // agents) can go stale: a credential may be revoked or expire between
 // operator approval and execution. F-001 scope is this capability
 // re-check only; a full decide() re-run (phase/class/policy) is F-002.
+//
+// GAP-F-016: a denial emits a DISTINCT security.capability_denied receipt
+// (no shipped_at; before any vendor call) rather than masquerading as a
+// generic action_failed.
 async function enforceShipTimeCapability(action: Action, signet: SignetClient): Promise<void> {
   const preflight = await signet.preflight({
     tenantId: action.tenantId as TenantId,
     actionType: action.actionType,
   });
   if (!preflight.allowed) {
-    throw new CapabilityDeniedError(preflight.reason ?? 'no reason given');
+    const reason = preflight.reason ?? 'no reason given';
+    await emitCapabilityDeniedReceipt(action, reason);
+    throw new CapabilityDeniedError(reason);
+  }
+}
+
+// ── GAP-F-016 denial receipts ────────────────────────────────────────────
+// Each helper appends a DISTINCT security event (no shipped_at — these are
+// emitted strictly before any side effect). Best-effort: a receipt-emit
+// failure must not stop the gate from throwing its typed error, which the
+// outer catch turns into the right disposition.
+
+async function emitCapabilityDeniedReceipt(action: Action, reason: string): Promise<void> {
+  try {
+    await appendEvent(action.tenantId as TenantId, {
+      eventType: CAPABILITY_DENIED_EVENT,
+      actor: 'hypervisor:ship_time_capability_gate',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        reason,
+        auto_shipped: action.autoShipped,
+        proposed_disposition: action.disposition,
+      },
+    });
+  } catch (err) {
+    logger.error(
+      { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
+      'outbound shipper: failed to emit capability-denied receipt',
+    );
+  }
+}
+
+async function emitPolicyDeniedReceipt(
+  action: Action,
+  details: {
+    readonly violations: readonly { policyKey: string; reason: string }[];
+    readonly snapshotHash: string;
+  },
+): Promise<void> {
+  try {
+    await appendEvent(action.tenantId as TenantId, {
+      eventType: POLICY_DENIED_EVENT,
+      actor: 'hypervisor:ship_time_policy_gate',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        // F-016: the STRUCTURED violation list, no longer discarded.
+        policy_violations: details.violations.map((v) => ({
+          policy_key: v.policyKey,
+          reason: v.reason,
+        })),
+        // F-016: the policy-snapshot hash the denial was computed against.
+        policy_snapshot_hash: details.snapshotHash,
+        auto_shipped: action.autoShipped,
+        proposed_disposition: action.disposition,
+      },
+    });
+  } catch (err) {
+    logger.error(
+      { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
+      'outbound shipper: failed to emit policy-denied receipt',
+    );
+  }
+}
+
+async function emitPolicyUnavailableReceipt(
+  action: Action,
+  details: {
+    readonly reason: string;
+    readonly reasonCode: PolicyUnavailableReason;
+    readonly snapshotHash?: string;
+  },
+): Promise<void> {
+  try {
+    await appendEvent(action.tenantId as TenantId, {
+      eventType: POLICY_UNAVAILABLE_EVENT,
+      actor: 'hypervisor:ship_time_policy_gate',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        reason: details.reason,
+        reason_code: details.reasonCode,
+        ...(details.snapshotHash !== undefined
+          ? { policy_snapshot_hash: details.snapshotHash }
+          : {}),
+        auto_shipped: action.autoShipped,
+        proposed_disposition: action.disposition,
+      },
+    });
+  } catch (err) {
+    logger.error(
+      { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
+      'outbound shipper: failed to emit policy-unavailable receipt',
+    );
   }
 }
 
@@ -946,9 +1162,20 @@ async function shipTenantPolicy(action: Action): Promise<void> {
   if (!payload.value || typeof payload.value !== 'object') {
     throw new Error(`set_tenant_policy missing value for action ${action.id}`);
   }
+  // GAP-F-013: validate at the WRITE boundary. A malformed value or an
+  // unknown key must NOT persist — otherwise enforcement later silently
+  // skips it (fail-open). validatePolicyValue rejects both; a typo'd key
+  // ('no_sunday') or wrong-shape value ({enabled:'yes'}) fails the ship,
+  // and the operator sees the reason rather than a policy that does
+  // nothing. (Enforcement also re-checks defensively for rows that
+  // predate this guard.)
+  const validation = validatePolicyValue(payload.key, payload.value);
+  if (!validation.ok) {
+    throw new InvalidPolicyError(payload.key, validation.reason, validation.unknownKey);
+  }
   await applyTenantPolicy(action.tenantId as TenantId, {
     key: payload.key,
-    value: payload.value,
+    value: validation.value,
     setByActionId: action.id,
     notes: payload.notes ?? null,
   });

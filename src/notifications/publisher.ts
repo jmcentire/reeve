@@ -26,15 +26,12 @@ import { effectivePreferenceFor } from '../persistence/operator-notification-pre
 import { insertOperatorNotification } from '../persistence/operator-notifications.js';
 import { listActiveOperatorsForTenant } from '../persistence/operators.js';
 import { renderNotificationEmail } from './render.js';
-import type { NotificationChannel, NotificationType } from './types.js';
-
-export interface NotificationPayload {
-  readonly type: NotificationType;
-  readonly title: string;
-  readonly body: string;
-  readonly linkUrl?: string | null;
-  readonly metadata?: Readonly<Record<string, unknown>>;
-}
+import type { NotificationChannel } from './types.js';
+// NotificationPayload's canonical home is ./types.ts (GAP-F-010 cycle
+// break); re-exported here so existing importers of publisher.ts are
+// unaffected.
+export type { NotificationPayload } from './types.js';
+import type { NotificationPayload } from './types.js';
 
 export interface PublishToOperatorArgs {
   readonly tenantId: TenantId;

@@ -10,10 +10,29 @@ export type {
   Phase,
   SignetPreflight,
 } from './decision.js';
-export { decide, decideWithPolicies } from './decision.js';
+export { decide, decideWithPolicies, policyRationaleFields } from './decision.js';
+export {
+  CAPABILITY_DENIED_EVENT,
+  isTenantIsolationSqlState,
+  POLICY_DENIED_EVENT,
+  POLICY_UNAVAILABLE_EVENT,
+  policySnapshotHash,
+  TENANT_ISOLATION_VIOLATION_EVENT,
+} from './denial-receipts.js';
+export type {
+  DenialReceiptEventType,
+  PolicyUnavailableReason,
+  SecuritySqlstate,
+} from './denial-receipts.js';
 export { getCurrentPhase } from './phase.js';
-export type { PolicyCheckInput, PolicyViolation } from './policies.js';
+export type { PolicyCheckInput, PolicyCheckResult, PolicyViolation } from './policies.js';
 export { checkPolicies } from './policies.js';
+export {
+  isKnownPolicyKey,
+  knownPolicyKeys,
+  registerPolicySchema,
+  validatePolicyValue,
+} from './policy-schema.js';
 export type { ActionType, ReviewClass } from './review-classes.js';
 export {
   DEFAULT_REVIEW_CLASS,

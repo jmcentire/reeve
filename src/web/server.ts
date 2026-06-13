@@ -4,6 +4,7 @@ import { type Context, Hono } from 'hono';
 import PgBoss from 'pg-boss';
 import type { EmailSender } from '../adapters/email/interface.js';
 import { ResendEmailSender } from '../adapters/email/resend.js';
+import { HousecallProAdapter } from '../adapters/fsm/housecallpro.js';
 import { AnthropicTransport } from '../adapters/llm/anthropic.js';
 import { GoogleOauthProvider } from '../adapters/oauth/google.js';
 import type { OauthProvider } from '../adapters/oauth/interface.js';
@@ -257,8 +258,11 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', attestationRoutes());
   // FSM operator integrations (Housecall Pro Connect flow + status).
   app.route('/', integrationsRoutes({ signet }));
-  // FSM webhook (per-tenant URL: /webhooks/housecallpro/:tenant_id).
-  app.route('/', housecallProWebhookRoutes({ signet }));
+  // FSM webhook (per-tenant URL: /webhooks/housecallpro/:tenant_id). The
+  // concrete HCP adapter is constructed HERE (the composition root is the
+  // only web file allowed to import an adapter VALUE — GAP-F-010) and
+  // injected as the interface-typed webhook parser.
+  app.route('/', housecallProWebhookRoutes({ signet, webhookParser: new HousecallProAdapter() }));
   // Public booking surface — wires the same EmailSender into a
   // NotificationPublisher so the operator gets the action_needs_review
   // notification per slice #3.
