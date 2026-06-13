@@ -181,7 +181,7 @@ async function signUpAndAuthenticate(label: string): Promise<{ cookie: string; t
   // precedes shipping: a platform_admin activates the tenant and provisioning
   // reaches 'ready'. (In production this is the super-admin console + number
   // provisioning; here we drive the same provisioning-service transitions.)
-  const { activateTenant, setBillingState, setProvisioningState } = await import(
+  const { activateTenant, setBillingState, setProvisioningState, setSecurityState } = await import(
     '../../src/jobs/provisioning-service.js'
   );
   const admin = { kind: 'platform_admin' as const, id: 'e2e-founder' };
@@ -204,6 +204,14 @@ async function signUpAndAuthenticate(label: string): Promise<{ cookie: string; t
     tenantId: tid,
     billingState: 'active',
     reason: 'e2e: Stripe subscription active',
+  });
+  // Honest security_state: model the verified-credentials state so the security
+  // gate allows sends (createTenant now defaults fresh tenants to keys_missing).
+  await setSecurityState({
+    actor: admin,
+    tenantId: tid,
+    securityState: 'healthy',
+    reason: 'e2e: credentials verified',
   });
 
   return { cookie, tenantId };

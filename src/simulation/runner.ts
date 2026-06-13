@@ -19,6 +19,7 @@ import type {
 import { MemoryTelephony } from '../adapters/telephony/memory.js';
 import { runReceptionist } from '../agents/receptionist.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
+import { reconcileTenantSecurityState } from '../jobs/credential-health.js';
 import { ingestInboundSms } from '../jobs/inbound-sms.js';
 import { shipOutboundActions } from '../jobs/outbound-action.js';
 import { logger } from '../observability/logger.js';
@@ -100,6 +101,10 @@ export async function runScenario(args: RunScenarioArgs): Promise<SimulationRepo
     credentialKey: 'sender_number',
     value: '+15555550100',
   });
+  // The creds above make the tenant credential-healthy; reconcile security_state
+  // so the effective_external_authority security gate reflects it (createTenant
+  // defaults a fresh tenant to fail-closed keys_missing — kindex 69d1858ffdd1).
+  await reconcileTenantSecurityState({ tenantId: world.tenantId });
 
   const transcript: TranscriptEntry[] = [];
 

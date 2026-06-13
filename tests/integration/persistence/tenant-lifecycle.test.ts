@@ -110,13 +110,15 @@ class FakeTelnyxProvisioningClient implements TelnyxProvisioningClient {
 }
 
 describe('tenant lifecycle transitions (persistence)', () => {
-  it('creates a real new tenant with billing_state=none, not active', async () => {
+  it('creates a real new tenant fail-closed: pending, unprovisioned, billing none, security keys_missing', async () => {
     const tenant = await newTenantViaService(selfServe, 'Fresh signup');
 
     expect(tenant.status).toBe('pending');
     expect(tenant.provisioningState).toBe('unprovisioned');
     expect(tenant.billingState).toBe('none');
-    expect(tenant.securityState).toBe('healthy');
+    // Honest security_state: a fresh tenant is fail-closed until the
+    // credential-health verifier confirms required send credentials (69d1858ffdd1).
+    expect(tenant.securityState).toBe('keys_missing');
   });
 
   it('a legal status transition succeeds, changes the value, and emits ONE audit event', async () => {

@@ -36,6 +36,13 @@ interface CreateTenantInput {
   // authority says otherwise. The schema default remains 'active' only for
   // the ADD COLUMN backfill of pre-existing tenants; inserts must be explicit.
   readonly billingState?: BillingState;
+  // Honest security_state (kindex 69d1858ffdd1): a genuinely new tenant is
+  // FAIL-CLOSED — born 'keys_missing' until the credential-health verifier
+  // confirms required send credentials are present, so it cannot get effective
+  // external authority before verification. The schema default stays 'healthy'
+  // only for the ADD COLUMN backfill of pre-existing rows; inserts are explicit.
+  // The test fixture opts into 'healthy'.
+  readonly securityState?: SecurityState;
 }
 
 interface TenantRow {
@@ -100,8 +107,8 @@ export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
       }
       await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [newId]);
       const result = await client.query<TenantRow>(
-        `INSERT INTO tenants (id, name, status, timezone, provisioning_state, billing_state)
-         VALUES ($1, $2, COALESCE($3, 'pending'), COALESCE($4, 'America/Chicago'), COALESCE($5, 'unprovisioned'), COALESCE($6, 'none'))
+        `INSERT INTO tenants (id, name, status, timezone, provisioning_state, billing_state, security_state)
+         VALUES ($1, $2, COALESCE($3, 'pending'), COALESCE($4, 'America/Chicago'), COALESCE($5, 'unprovisioned'), COALESCE($6, 'none'), COALESCE($7, 'keys_missing'))
          RETURNING ${TENANT_COLS}`,
         [
           newId,
@@ -110,6 +117,7 @@ export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
           input.timezone ?? null,
           input.provisioningState ?? null,
           input.billingState ?? null,
+          input.securityState ?? null,
         ],
       );
       await client.query('COMMIT');

@@ -22,6 +22,7 @@ import {
 import { logger } from '../observability/logger.js';
 import { reconcileStaleOperations } from '../observability/operations/index.js';
 import { getSignet } from '../signet/stub.js';
+import { reconcileAllActiveTenantsSecurityState } from './credential-health.js';
 import { draftPendingMessages } from './draft-inbound.js';
 import { runMorningSummaryCycle } from './morning-summary.js';
 import { registerOutboundShipReconciler, shipOutboundActions } from './outbound-action.js';
@@ -55,6 +56,12 @@ const RECONCILE_OLDER_THAN_MS = 5 * 60_000; // 5 minutes
 // on tamper.
 const CHAIN_VERIFY_CYCLE_NAME = 'reeve.verify-event-chains';
 const CHAIN_VERIFY_CRON = '*/30 * * * *'; // every 30 minutes
+// Honest security_state (kindex 69d1858ffdd1): reconcile each tenant's
+// security_state from observed Signet credential presence on a cron, so a
+// revoked send credential surfaces as keys_missing without waiting for the next
+// send (which F-001 blocks anyway).
+const CREDENTIAL_HEALTH_CYCLE_NAME = 'reeve.reconcile-credential-health';
+const CREDENTIAL_HEALTH_CRON = '*/30 * * * *'; // every 30 minutes
 const DEFAULT_CRON = '* * * * *'; // every minute
 // Morning summary fires at the top of each quarter hour. Tenant-local
 // 6 AM lands in the 06:00–06:14 window for everyone, regardless of
@@ -85,6 +92,9 @@ export interface StartSchedulerOptions {
   readonly reconcileCron?: string;
   // GAP-F-011: override the chain-verify cron (tests). Default: every 30 min.
   readonly chainVerifyCron?: string;
+  // Honest security_state: override the credential-health reconcile cron
+  // (tests). Default: every 30 min.
+  readonly credentialHealthCron?: string;
 }
 
 export async function startScheduler(options: StartSchedulerOptions = {}): Promise<void> {
@@ -238,6 +248,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await ensureQueue(TESSERA_ATTEST_CYCLE_NAME);
   await ensureQueue(RECONCILE_CYCLE_NAME);
   await ensureQueue(CHAIN_VERIFY_CYCLE_NAME);
+  await ensureQueue(CREDENTIAL_HEALTH_CYCLE_NAME);
 
   await boss.work(MORNING_SUMMARY_CYCLE_NAME, async () => {
     const start = Date.now();
@@ -331,6 +342,26 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     }
   });
 
+  // Honest security_state (kindex 69d1858ffdd1): reconcile every active tenant's
+  // security_state from observed Signet credential presence. Records keys_missing
+  // when a required send credential is absent; preserves a manual 'suspended'.
+  // The per-send F-001 preflight remains the live gate.
+  await boss.work(CREDENTIAL_HEALTH_CYCLE_NAME, async () => {
+    const start = Date.now();
+    try {
+      const result = await reconcileAllActiveTenantsSecurityState();
+      if (result.changed > 0 || result.failed > 0) {
+        logger.info(
+          { ...result, duration_ms: Date.now() - start },
+          'credential-health reconcile cycle complete',
+        );
+      }
+    } catch (err) {
+      logger.error({ err }, 'credential-health reconcile cycle failed at the top level');
+      throw err;
+    }
+  });
+
   const gmailCron = options.gmailCron ?? DEFAULT_CRON;
   const calendarCron = options.calendarCron ?? DEFAULT_CRON;
   const outboundCron = options.outboundCron ?? DEFAULT_CRON;
@@ -339,6 +370,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const chroniclerShipCron = options.chroniclerShipCron ?? DEFAULT_CRON;
   const reconcileCron = options.reconcileCron ?? RECONCILE_CRON;
   const chainVerifyCron = options.chainVerifyCron ?? CHAIN_VERIFY_CRON;
+  const credentialHealthCron = options.credentialHealthCron ?? CREDENTIAL_HEALTH_CRON;
   if (hasGoogleOauth) {
     await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
     await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
@@ -352,6 +384,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await boss.schedule(TESSERA_ATTEST_CYCLE_NAME, TESSERA_ATTEST_CRON);
   await boss.schedule(RECONCILE_CYCLE_NAME, reconcileCron);
   await boss.schedule(CHAIN_VERIFY_CYCLE_NAME, chainVerifyCron);
+  await boss.schedule(CREDENTIAL_HEALTH_CYCLE_NAME, credentialHealthCron);
 
   // GAP-F-014: also reconcile ONCE on startup. A crash that left
   // in_flight rows shouldn't wait a full cron interval for recovery; the
