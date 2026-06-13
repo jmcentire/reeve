@@ -7,7 +7,7 @@ TEST_DATABASE_URL ?= postgres://reeve:reeve_dev_password@localhost:5432/reeve_te
 export DATABASE_URL
 
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
-        verify build hooks-install \
+        depcruise verify build hooks-install \
         preflight containment-probe pre-deploy \
         ledger-publish ledger-publish-dry-run \
         migrate migrate-create migrate-status migrate-rollback psql \
@@ -25,6 +25,7 @@ help:
 	@echo "  test-integration   Run integration tests (requires Postgres)"
 	@echo "  test-e2e           Run end-to-end tests"
 	@echo "  lint               Run Biome linter"
+	@echo "  depcruise          Static module-boundary + import-cycle gate (GAP-F-010)"
 	@echo "  lint-fix           Auto-fix lint issues"
 	@echo "  type-check         Run TypeScript type checker"
 	@echo "  build              Compile TypeScript to dist/"
@@ -45,7 +46,7 @@ hooks-install:
 	git config core.hooksPath .githooks
 	@echo "Git hooks wired to .githooks/ — pre-push will run 'make verify'."
 
-verify: lint type-check test build
+verify: lint depcruise type-check test build
 	@echo "All pre-push gates passed."
 
 # Slice 0 of the production-stability roadmap: pre-deploy gate. Verifies the
@@ -98,6 +99,13 @@ test-e2e: migrate-test
 
 lint:
 	npm run lint
+
+# GAP-F-010: static module-boundary + import-cycle gate. Encodes the
+# CLAUDE.md "Module Dependency Rules" in .dependency-cruiser.cjs. A
+# violation FAILS the verify gate (the CLAUDE.md "Enforced by Biome" claim
+# was false; this makes it real).
+depcruise:
+	npm run depcruise
 
 lint-fix:
 	npm run lint:fix

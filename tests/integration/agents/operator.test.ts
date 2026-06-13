@@ -336,6 +336,67 @@ describe('runOperatorTurn', () => {
     expect(result.agentTurn.actionId).toBeNull();
   });
 
+  it('propose_tenant_policy with an UNKNOWN key or MALFORMED value is rejected write-time and persists no action (GAP-F-013)', async () => {
+    const { listPendingActions } = await import('../../../src/persistence/actions.js');
+
+    // (1) Unknown policy key — a valid object value, but the key is not in
+    // the schema registry. validatePolicyValue rejects it at the propose
+    // boundary (it must NOT become a queued policy that silently does
+    // nothing, nor reach the shipper).
+    const tenantA = await createTestTenant();
+    const opA = await createOperator(tenantA.id, {
+      email: 'op-policy-unknown@example.com',
+      displayName: 'Op',
+    });
+    const unknown = await runOperatorTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('propose_tenant_policy', {
+          key: 'totally_made_up_key',
+          value: { enabled: true },
+          summary: 'should be rejected — unknown key',
+        }),
+      ]),
+      tenantId: tenantA.id,
+      tenantName: 'Op',
+      operatorId: opA.id,
+      operatorRole: opA.role,
+      operatorMessage: 'set a made-up policy',
+    });
+    expect(unknown.agentTurn.content).toMatch(/couldn[’']t queue/);
+    expect(unknown.agentTurn.actionId).toBeNull();
+    expect(
+      (await listPendingActions(tenantA.id)).some((a) => a.actionType === 'set_tenant_policy'),
+    ).toBe(false);
+
+    // (2) Malformed value for a KNOWN key — an object, but the wrong shape
+    // (enabled must be a boolean). Exercises the per-key schema, not the
+    // earlier missing-value guard.
+    const tenantB = await createTestTenant();
+    const opB = await createOperator(tenantB.id, {
+      email: 'op-policy-malformed@example.com',
+      displayName: 'Op',
+    });
+    const malformed = await runOperatorTurn({
+      transport: new ScriptedTransport([
+        toolUseResponse('propose_tenant_policy', {
+          key: 'no_sundays',
+          value: { enabled: 'yes' },
+          summary: 'should be rejected — malformed value',
+        }),
+      ]),
+      tenantId: tenantB.id,
+      tenantName: 'Op',
+      operatorId: opB.id,
+      operatorRole: opB.role,
+      operatorMessage: 'set a malformed policy',
+    });
+    expect(malformed.agentTurn.content).toMatch(/couldn[’']t queue/);
+    expect(malformed.agentTurn.actionId).toBeNull();
+    expect(
+      (await listPendingActions(tenantB.id)).some((a) => a.actionType === 'set_tenant_policy'),
+    ).toBe(false);
+  });
+
   it('find_eligible_operators ranks the tenants technicians and renders the card', async () => {
     const tenant = await createTestTenant();
     const owner = await createOperator(tenant.id, {

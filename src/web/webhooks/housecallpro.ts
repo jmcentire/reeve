@@ -9,7 +9,11 @@
 // reading the events table instead of round-tripping HCP.
 
 import { type Context, Hono } from 'hono';
-import { HousecallProAdapter } from '../../adapters/fsm/housecallpro.js';
+// GAP-F-010 web↛adapters boundary: the webhook depends on the FsmProvider
+// INTERFACE (type only), not the concrete HousecallProAdapter. The real
+// adapter is constructed at the composition root (src/web/server.ts) and
+// injected via options.webhookParser. Only parseWebhook is needed here.
+import type { FsmProvider } from '../../adapters/fsm/interface.js';
 import type { TenantId } from '../../domain/types.js';
 import { tenantId as toTenantId } from '../../domain/types.js';
 import { logger } from '../../observability/logger.js';
@@ -18,8 +22,16 @@ import type { FsmProviderName } from '../../persistence/fsm.js';
 import { findFsmJobByVendorId, getFsmConnection, linkJobToFsm } from '../../persistence/fsm.js';
 import type { SignetClient } from '../../signet/interface.js';
 
+// Just the webhook-verify+parse slice of an FsmProvider — all this handler
+// uses. The composition root passes its HousecallProAdapter (which
+// satisfies FsmProvider); tests pass a stub.
+export type FsmWebhookParser = Pick<FsmProvider, 'parseWebhook'>;
+
 export interface HousecallProWebhookOptions {
   readonly signet: SignetClient;
+  // The HMAC-verify + parse implementation. Injected so the web layer
+  // never imports the concrete adapter VALUE (GAP-F-010).
+  readonly webhookParser: FsmWebhookParser;
   // Resolves the tenant from the inbound webhook. HCP webhooks don't
   // include Reeve's tenant_id natively; the operator sets a per-tenant
   // `webhook_id` query param when configuring HCP, and Reeve looks it
@@ -27,8 +39,6 @@ export interface HousecallProWebhookOptions {
   // in the URL — operators paste a unique URL into HCP per tenant.
   readonly tenantFromRequest?: (c: Context) => Promise<TenantId | null>;
 }
-
-const adapter = new HousecallProAdapter();
 
 export function housecallProWebhookRoutes(opts: HousecallProWebhookOptions): Hono {
   const app = new Hono();
@@ -61,7 +71,7 @@ export function housecallProWebhookRoutes(opts: HousecallProWebhookOptions): Hon
     c.req.raw.headers.forEach((v, k) => {
       headers[k.toLowerCase()] = v;
     });
-    const event = adapter.parseWebhook({
+    const event = opts.webhookParser.parseWebhook({
       rawBody,
       headers,
       signingSecret: cred.value,

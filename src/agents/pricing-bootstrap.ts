@@ -1,6 +1,7 @@
-// Pricing-bootstrap agent role. Reads the operator's website (via the
-// web-scrape adapter), optionally cross-references recent invoice line
-// items, and proposes a structured pricing model. The proposal lands
+// Pricing-bootstrap agent role. Reads the operator's website (via an
+// INJECTED web scraper — the agent never imports the adapter directly,
+// per the GAP-F-010 module boundary), optionally cross-references recent
+// invoice line items, and proposes a structured pricing model. The proposal lands
 // as a queued action of type `propose_pricing_model` for operator
 // review — never auto-shipped, even in Phase 3 (sensitive review class).
 //
@@ -10,10 +11,10 @@
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { type ScrapeArgs, type ScrapeResult, scrapeWebsite } from '../adapters/web-scrape/index.js';
 import type { PricingEntry, PricingProposal } from '../domain/pricing.js';
 import { type CatalogActionSpec, registerRole } from '../domain/role-catalog.js';
 import type { TenantId } from '../domain/types.js';
+import type { ScrapeResult, Scraper } from '../domain/web-scrape.js';
 import {
   type Decision,
   type ReviewClass,
@@ -164,14 +165,17 @@ export interface PricingBootstrapInput {
   readonly correlationId: string | null;
 }
 
-// Injectable scraper so the test path doesn't go to the network.
-// Default uses the real fetch-based scraper; tests pass a function
-// returning a canned ScrapeResult.
-export type Scraper = (args: ScrapeArgs) => Promise<ScrapeResult>;
+// The injectable scraper signature (Scraper) is defined in
+// domain/web-scrape.ts and re-exported here for existing importers
+// (the onboarder threads a Scraper through its DispatchContext).
+export type { Scraper };
 
 export interface PricingBootstrapRunArgs {
   readonly transport: AgentTransport;
-  readonly scraper?: Scraper;
+  // Required: the agent cannot construct the real fetch-based scraper
+  // (that lives in adapters/, which agents/ must not import). The jobs
+  // layer wires the concrete scrapeWebsite; tests inject a stub.
+  readonly scraper: Scraper;
   readonly input: PricingBootstrapInput;
 }
 
@@ -184,8 +188,7 @@ export interface PricingBootstrapRunResult {
 export async function runPricingBootstrap(
   args: PricingBootstrapRunArgs,
 ): Promise<PricingBootstrapRunResult> {
-  const { transport, input } = args;
-  const scraper = args.scraper ?? scrapeWebsite;
+  const { transport, input, scraper } = args;
 
   const scrapeResult = await scraper({ startUrl: input.websiteUrl });
 

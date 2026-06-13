@@ -17,6 +17,26 @@
 //     no trailing-slash dedup beyond the obvious). Cap on max pages
 //     means worst case is "we scraped the same page twice."
 
+import type {
+  ScrapeArgs,
+  ScrapeError,
+  ScrapeResult,
+  ScrapedPage,
+} from '../../domain/web-scrape.js';
+
+// Re-export the pure types from domain/ so existing importers of the
+// adapter (which historically owned these types) keep working. The
+// canonical definitions now live in src/domain/web-scrape.ts so the
+// pricing-bootstrap agent can depend on them without importing adapters/
+// (GAP-F-010 module boundary).
+export type {
+  ScrapeArgs,
+  ScrapeError,
+  ScrapeResult,
+  ScrapedPage,
+  Scraper,
+} from '../../domain/web-scrape.js';
+
 const DEFAULT_MAX_PAGES = 5;
 const DEFAULT_MAX_BYTES_PER_PAGE = 200_000;
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -35,33 +55,6 @@ const PRICING_LINK_HINTS: readonly string[] = [
   'fee',
   'cost',
 ];
-
-export interface ScrapedPage {
-  readonly url: string;
-  readonly title: string | null;
-  readonly text: string;
-  readonly fetchedAt: Date;
-  readonly httpStatus: number;
-}
-
-export interface ScrapeError {
-  readonly url: string;
-  readonly error: string;
-}
-
-export interface ScrapeArgs {
-  readonly startUrl: string;
-  readonly maxPages?: number;
-  readonly maxBytesPerPage?: number;
-  readonly timeoutMs?: number;
-  readonly fetchImpl?: typeof fetch;
-  readonly userAgent?: string;
-}
-
-export interface ScrapeResult {
-  readonly pages: readonly ScrapedPage[];
-  readonly errors: readonly ScrapeError[];
-}
 
 export async function scrapeWebsite(args: ScrapeArgs): Promise<ScrapeResult> {
   const maxPages = args.maxPages ?? DEFAULT_MAX_PAGES;

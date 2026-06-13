@@ -32,6 +32,7 @@ import type { DegradedMode } from '../observability/stack-health/types.js';
 // existing importers.
 import type { SignetPreflight } from '../signet/interface.js';
 import { meetsConfidenceThreshold } from './confidence.js';
+import type { PolicyUnavailableReason } from './denial-receipts.js';
 import { type PolicyViolation, checkPolicies } from './policies.js';
 import type { ReviewClass } from './review-classes.js';
 
@@ -156,6 +157,32 @@ export function systemModeOverride(args: {
   }
 }
 
+// GAP-F-016: build the structured policy fields a proposal's rationale
+// should carry from a decide-with-policies result, so the violation list
+// + policy-snapshot hash + any unavailability are PERSISTED on the action
+// rather than discarded at the call site. Returns an empty object when the
+// policy verdict was clean-empty (nothing to record). Callers spread this
+// into the action's `rationale`.
+export function policyRationaleFields(result: DecideWithPoliciesResult): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  if (result.policyViolations.length > 0) {
+    fields.policy_violations = result.policyViolations.map((v) => ({
+      policy_key: v.policyKey,
+      reason: v.reason,
+    }));
+  }
+  if (result.policySnapshotHash !== undefined) {
+    fields.policy_snapshot_hash = result.policySnapshotHash;
+  }
+  if (result.policyUnavailable !== undefined) {
+    fields.policy_unavailable = {
+      reason: result.policyUnavailable.reason,
+      reason_code: result.policyUnavailable.reasonCode,
+    };
+  }
+  return fields;
+}
+
 // I/O-aware wrapper around `decide`. Fetches active tenant policies
 // for this action, short-circuits to reject if any vote against it,
 // reads the degraded-mode state machine and forces queue/reject when
@@ -169,21 +196,58 @@ export interface DecideWithPoliciesInput extends DecisionInput {
 export interface DecideWithPoliciesResult {
   readonly decision: Decision;
   readonly policyViolations: readonly PolicyViolation[];
+  // GAP-F-016: the hash of the policy set the verdict was computed against
+  // (when the store was readable). Persisted on policy denial receipts so
+  // the decision is reproducible + tamper-evident. Undefined only when the
+  // store read itself failed.
+  readonly policySnapshotHash?: string;
+  // GAP-F-013/F-021: set when the policy verdict was UNAVAILABLE (store
+  // read failed, or an active policy was unknown/malformed). The decision
+  // is forced to 'queue' (fail-closed); this carries the machine-readable
+  // reason so the caller can emit a security.policy_unavailable receipt.
+  readonly policyUnavailable?: {
+    readonly reason: string;
+    readonly reasonCode: PolicyUnavailableReason;
+  };
 }
 
 export async function decideWithPolicies(
   input: DecideWithPoliciesInput,
 ): Promise<DecideWithPoliciesResult> {
-  const violations = await checkPolicies({
+  const policyResult = await checkPolicies({
     tenantId: input.tenantId,
     actionType: input.actionType,
     payload: input.payload,
   });
+
+  // GAP-F-013/F-021: an UNAVAILABLE policy verdict fails closed. The
+  // action must not ship on a verdict we could not trust; route it to
+  // human review (queue). This is a containment decision, not an error —
+  // the action did nothing wrong, the policy machine is blind.
+  if (policyResult.kind === 'unavailable') {
+    return {
+      decision: {
+        kind: 'queue',
+        reason: `policy unavailable — ${policyResult.reason}; routing to human review`,
+      },
+      policyViolations: [],
+      ...(policyResult.snapshotHash !== undefined
+        ? { policySnapshotHash: policyResult.snapshotHash }
+        : {}),
+      policyUnavailable: {
+        reason: policyResult.reason,
+        reasonCode: policyResult.reasonCode,
+      },
+    };
+  }
+
+  const { violations, snapshotHash } = policyResult;
   if (violations.length > 0) {
     const reason = violations.map((v) => `${v.policyKey}: ${v.reason}`).join('; ');
     return {
       decision: { kind: 'reject', reason: `policy denied — ${reason}` },
       policyViolations: violations,
+      policySnapshotHash: snapshotHash,
     };
   }
 
@@ -194,12 +258,12 @@ export async function decideWithPolicies(
   // 'ship' the stack-state forbids must not slip through.
   const baseDecision = decide(input);
   if (baseDecision.kind === 'reject') {
-    return { decision: baseDecision, policyViolations: [] };
+    return { decision: baseDecision, policyViolations: [], policySnapshotHash: snapshotHash };
   }
   const systemMode = await getSystemMode();
   const override = systemModeOverride({ mode: systemMode.mode, stale: systemMode.stale });
   if (override) {
-    return { decision: override, policyViolations: [] };
+    return { decision: override, policyViolations: [], policySnapshotHash: snapshotHash };
   }
-  return { decision: baseDecision, policyViolations: [] };
+  return { decision: baseDecision, policyViolations: [], policySnapshotHash: snapshotHash };
 }

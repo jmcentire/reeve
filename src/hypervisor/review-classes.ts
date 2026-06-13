@@ -12,14 +12,12 @@
 // more as new agent roles ship. Any action_type the classifier doesn't
 // recognize falls back to 'sensitive' — fail-safe default.
 
-export type ReviewClass = 'routine' | 'standard' | 'sensitive' | 'restricted';
-
-export const REVIEW_CLASSES: readonly ReviewClass[] = [
-  'routine',
-  'standard',
-  'sensitive',
-  'restricted',
-] as const;
+// ReviewClass + REVIEW_CLASSES are a pure domain type; their canonical
+// home is domain/review-class.ts (so persistence/ can depend on them
+// without importing hypervisor/ — GAP-F-010 cycle break). Re-exported here
+// so existing importers of hypervisor/review-classes keep working.
+export { type ReviewClass, REVIEW_CLASSES } from '../domain/review-class.js';
+import type { ReviewClass } from '../domain/review-class.js';
 
 // Action types known to the hypervisor at v0. New action types add an
 // entry here; classifier.ts may override based on payload contents.

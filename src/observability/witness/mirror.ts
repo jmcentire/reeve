@@ -19,9 +19,25 @@ import { createWitness } from '@stack/witness';
 import type { OperatorId, TenantId } from '../../domain/types.js';
 import { tenantId as toTenantId } from '../../domain/types.js';
 import type { Action, ActionId } from '../../persistence/actions.js';
-import { decideAction } from '../../persistence/actions.js';
-import { actionId as toActionId } from '../../persistence/actions.js';
 import { logger } from '../logger.js';
+
+// GAP-F-010 cycle break: persistence/actions.ts statically imports this
+// module (createAction fires mirrorPendingActionToWitness). To avoid a
+// RUNTIME import cycle (actions ⇄ witness/mirror), the back-reference into
+// actions (decideAction + the actionId brand caster) is resolved lazily
+// inside the witness onAnswered callback — which only runs long after
+// module init, when an operator resolves a decision. This is an init-order
+// cycle break between two layers that may legally reference each other
+// (observability → persistence is allowed); it is NOT a layer-rule evasion
+// (contrast the F-003 persistence→jobs dynamic import, which evaded the
+// agents-can't-reach-vendors boundary). The TYPE imports above stay static.
+async function loadActionsWriter(): Promise<{
+  decideAction: typeof import('../../persistence/actions.js').decideAction;
+  toActionId: typeof import('../../persistence/actions.js').actionId;
+}> {
+  const mod = await import('../../persistence/actions.js');
+  return { decideAction: mod.decideAction, toActionId: mod.actionId };
+}
 
 // Cached witness instance. createWitness reads the canonical
 // configuration (in-memory store unless setStore() was called at
@@ -129,6 +145,7 @@ async function mirrorApprovalToAction(action: Action, approval: Approval): Promi
     const output = approval.output as { approved?: boolean } | null;
     const approved = output?.approved === true || approval.status === 'approved';
     const disposition = approved ? 'approved' : 'rejected';
+    const { decideAction, toActionId } = await loadActionsWriter();
     const tenantId: TenantId = toTenantId(action.tenantId);
     const aid: ActionId = toActionId(action.id);
     const operatorId = approval.decidedBy as OperatorId;

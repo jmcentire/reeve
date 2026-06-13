@@ -18,6 +18,25 @@ import { getPool } from './pool.js';
 
 export type TenantQuery<T> = (client: PoolClient) => Promise<T>;
 
+// GAP-F-016: sink for the tamper-evident tenant-isolation receipt. The
+// emit needs appendEvent (events.ts), but events.ts imports withTenant from
+// THIS module — a direct dependency the other way would be a cycle. So
+// events.ts REGISTERS its emitter here at module load via
+// setTenantIsolationSink; until then the default is a no-op (the receipt is
+// best-effort and must never mask the original DB rejection). One-way edge
+// (events → tenant-context), no cycle.
+export type TenantIsolationSink = (args: {
+  tenantId: TenantId;
+  err: unknown;
+  operation: string;
+}) => Promise<void>;
+
+let isolationSink: TenantIsolationSink | null = null;
+
+export function setTenantIsolationSink(sink: TenantIsolationSink | null): void {
+  isolationSink = sink;
+}
+
 export async function withTenant<T>(tenantId: TenantId, fn: TenantQuery<T>): Promise<T> {
   const pool = getPool();
   const client = await pool.connect();
@@ -31,6 +50,21 @@ export async function withTenant<T>(tenantId: TenantId, fn: TenantQuery<T>): Pro
     return result;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
+    // GAP-F-016: a DB-level tenant-isolation rejection (RLS 42501 /
+    // fail-closed tenant guard P0001 / WITH CHECK 23514) is recorded as a
+    // tamper-evident security receipt on a fresh connection so the
+    // attempt is auditable even though the write was refused. The receipt
+    // is best-effort and never masks the original error. Guard against
+    // recursion: a receipt-emit that itself hits the guard is swallowed
+    // inside recordTenantIsolationViolation.
+    //
+    // Route the rejection to the registered isolation sink (events.ts wires
+    // it). The sink owns SQLSTATE detection + the best-effort append; it
+    // must never throw (a receipt-emit failure cannot mask the original DB
+    // rejection, which is re-thrown below). No-op until registered.
+    if (isolationSink) {
+      await isolationSink({ tenantId, err, operation: 'withTenant' }).catch(() => undefined);
+    }
     throw err;
   } finally {
     client.release();

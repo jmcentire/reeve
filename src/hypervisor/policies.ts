@@ -29,6 +29,12 @@
 
 import type { TenantId } from '../domain/types.js';
 import { type TenantPolicy, listTenantPolicies } from '../persistence/tenant-policies.js';
+import {
+  type PolicySnapshotEntry,
+  type PolicyUnavailableReason,
+  policySnapshotHash,
+} from './denial-receipts.js';
+import { isKnownPolicyKey, validatePolicyValue } from './policy-schema.js';
 
 export interface PolicyViolation {
   readonly policyKey: string;
@@ -41,25 +47,101 @@ export interface PolicyCheckInput {
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
-// Returns the list of policies that vote reject. Empty array means
-// nothing blocked the action. The caller decides what to do with the
-// violations (the hypervisor's `decideWithPolicies` short-circuits to
-// `kind: 'reject'` when the array is non-empty).
-export async function checkPolicies(input: PolicyCheckInput): Promise<readonly PolicyViolation[]> {
-  const policies = await listTenantPolicies(input.tenantId);
+// GAP-F-021 / F-013: the result of consulting the policy store is one of
+// THREE outcomes, not two. The old shape (a violation array) conflated
+// "no policy blocked this" with "we couldn't read/trust the policies" —
+// both became an empty array → SHIP, i.e. fail-OPEN.
+//
+//   clean   — the read completed and every active policy was recognized,
+//             well-formed, and evaluated. `violations` may be empty
+//             (ship-eligible) or non-empty (reject).
+//   unavailable — the policy verdict could NOT be trusted: the store read
+//             failed, OR an active enabled policy referenced a key with no
+//             rule (unknown to this build), OR a persisted value was
+//             malformed. The action must NOT ship; the caller QUEUES it
+//             (fail-closed). `reason`/`reasonCode` say why.
+//
+// `snapshotHash` is a deterministic hash of the policy set the verdict was
+// computed against — persisted on the denial receipt so the decision is
+// reproducible and tamper-evident (GAP-F-016).
+export type PolicyCheckResult =
+  | {
+      readonly kind: 'clean';
+      readonly violations: readonly PolicyViolation[];
+      readonly snapshotHash: string;
+    }
+  | {
+      readonly kind: 'unavailable';
+      readonly reason: string;
+      readonly reasonCode: PolicyUnavailableReason;
+      // Present when the read succeeded but a row was unknown/malformed;
+      // absent when the read itself failed.
+      readonly snapshotHash?: string;
+    };
+
+// Consult the active tenant policies, fail-closed. See PolicyCheckResult.
+//
+// GAP-F-021: a failed read (listTenantPolicies throws) returns
+// `unavailable` (queue), never an empty `clean` (ship).
+// GAP-F-013: an active enabled policy whose key has no rule, or whose
+// value fails its schema, returns `unavailable` (queue) — an unrecognized
+// enabled policy is treated as "we can't evaluate this", not "it doesn't
+// apply".
+export async function checkPolicies(input: PolicyCheckInput): Promise<PolicyCheckResult> {
+  let policies: readonly TenantPolicy[];
+  try {
+    policies = await listTenantPolicies(input.tenantId);
+  } catch (err) {
+    // F-021: the store could not be read cleanly. Do NOT treat this as
+    // "no policies" — fail closed.
+    return {
+      kind: 'unavailable',
+      reason: `policy store read failed: ${err instanceof Error ? err.message : String(err)}`,
+      reasonCode: 'policy_store_read_failed',
+    };
+  }
+
+  const snapshot: PolicySnapshotEntry[] = policies.map((p) => ({ key: p.key, value: p.value }));
+  const snapshotHash = policySnapshotHash(snapshot);
+
   const violations: PolicyViolation[] = [];
   for (const policy of policies) {
+    // F-013 enforcement: an ENABLED policy we can't recognize or whose
+    // value is malformed makes the verdict untrustworthy → unavailable
+    // (queue). A DISABLED unknown/malformed policy is inert by the
+    // operator's own choice, so it does not block (it can't apply anyway).
+    const enabled = policy.value.enabled === true;
+    if (enabled && !isKnownPolicyKey(policy.key)) {
+      return {
+        kind: 'unavailable',
+        reason: `active policy '${policy.key}' is unknown to this build; cannot evaluate — failing closed`,
+        reasonCode: 'unknown_policy_key',
+        snapshotHash,
+      };
+    }
+    if (enabled) {
+      const validation = validatePolicyValue(policy.key, policy.value);
+      if (!validation.ok) {
+        return {
+          kind: 'unavailable',
+          reason: `active policy '${policy.key}' has a malformed value; cannot evaluate — failing closed: ${validation.reason}`,
+          reasonCode: 'malformed_policy_value',
+          snapshotHash,
+        };
+      }
+    }
     const violation = applyRule(policy, input);
     if (violation) violations.push(violation);
   }
-  return violations;
+  return { kind: 'clean', violations, snapshotHash };
 }
 
 // Pure rule dispatch via a registry. Each known policy key maps to a
 // rule function that examines the action and returns a violation or
-// null. Unknown keys are silently ignored — policies on the wire that
-// this version of reeve doesn't recognize are forward compat, not
-// failures.
+// null. A DISABLED unknown key is inert (forward-compat). An ENABLED
+// unknown key is NOT silently ignored: checkPolicies treats it as
+// `unavailable` (fail-closed -> queue, GAP-F-013) so an unrecognized
+// active brake can never let a guarded action ship.
 //
 // The registry shape (vs. a switch) keeps each rule's registration
 // adjacent to its definition AND becomes the natural extension point

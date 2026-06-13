@@ -755,11 +755,26 @@ async function triggerPricingBootstrap(
   websiteUrl: string,
   ctx: DispatchContext,
 ): Promise<void> {
+  // The inline path needs a real scraper, but agents/ must not import the
+  // web-scrape adapter (GAP-F-010). The concrete scraper is therefore
+  // injected via DispatchContext. Production always takes the enqueue path
+  // (the jobs worker wires scrapeWebsite); this inline branch only runs in
+  // dev/test, where a Scraper is injected. With no injected scraper there
+  // is nothing to run — skip rather than reach into the adapter layer.
+  if (!ctx.pricingBootstrapScraper || ctx.pricingBootstrapScraper === 'disabled') {
+    logger.info(
+      { tenantId, websiteUrl },
+      'pricing-bootstrap inline trigger skipped: no scraper injected and no enqueue configured',
+    );
+    return;
+  }
+  const scraper = ctx.pricingBootstrapScraper;
   try {
     const tenant = await getTenantById(tenantId);
     if (!tenant) return;
-    const runArgs: Parameters<typeof runPricingBootstrap>[0] = {
+    await runPricingBootstrap({
       transport: ctx.transport,
+      scraper,
       input: {
         tenantId,
         operatorBusinessName: tenant.name,
@@ -767,11 +782,7 @@ async function triggerPricingBootstrap(
         invoiceSamples: [],
         correlationId: null,
       },
-    };
-    if (ctx.pricingBootstrapScraper && ctx.pricingBootstrapScraper !== 'disabled') {
-      Object.assign(runArgs, { scraper: ctx.pricingBootstrapScraper });
-    }
-    await runPricingBootstrap(runArgs);
+    });
   } catch (err) {
     logger.error(
       { err: err instanceof Error ? err.message : String(err), tenantId, websiteUrl },

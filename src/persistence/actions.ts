@@ -4,9 +4,8 @@
 // decision and tracks the operator's eventual disposition.
 
 import { actionCategoryFor, canViewActionForRole } from '../domain/operator-authority.js';
+import type { ReviewClass } from '../domain/review-class.js';
 import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
-import type { ReviewClass } from '../hypervisor/index.js';
-import { mirrorPendingActionToWitness } from '../observability/witness/mirror.js';
 import { getAuthPool } from './auth-pool.js';
 import type { ConversationId } from './conversations.js';
 import { emitEventIn } from './events.js';
@@ -198,8 +197,19 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
     // Fire-and-forget — witness failure must not poison the action
     // lifecycle. Operators can still resolve via the legacy review
     // queue if witness is unavailable.
+    //
+    // GAP-F-010 cycle break: the mirror is loaded lazily here rather than
+    // statically imported. observability/witness/mirror imports Action +
+    // decideAction back from this module; a static import in both
+    // directions is a runtime cycle. The dual-write is already async and
+    // fire-and-forget, so deferring the module load to first-call (post
+    // module-init) removes the cycle without changing behavior. This is an
+    // init-order break between two legal layers (persistence ⇄
+    // observability), NOT a layer-rule evasion.
     if (action.disposition === 'pending') {
-      void mirrorPendingActionToWitness(action);
+      void import('../observability/witness/mirror.js').then((m) =>
+        m.mirrorPendingActionToWitness(action),
+      );
     }
     return action;
   });

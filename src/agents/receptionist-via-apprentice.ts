@@ -46,11 +46,14 @@ import { logger } from '../observability/logger.js';
 import { withPactKey } from '../observability/sentinel.js';
 import { type Action, createAction } from '../persistence/actions.js';
 import { getSignet } from '../signet/stub.js';
-import {
-  type ReceptionistInput,
-  type ReceptionistRunResult,
-  buildReceptionistSystemPrompt,
-} from './receptionist.js';
+// GAP-F-010 cycle break: receptionist.ts dynamically imports this module
+// (runReceptionist routes here behind the REEVE_RECEPTIONIST_VIA_APPRENTICE
+// flag). Importing buildReceptionistSystemPrompt back synchronously closed a
+// runtime cycle (receptionist ⇄ receptionist-via-apprentice). The TYPES are
+// kept as static type-only imports (compile-erased, no cycle); the one
+// VALUE we need (buildReceptionistSystemPrompt) is loaded lazily at its call
+// site below, after module init. Both directions are then init-order-safe.
+import type { ReceptionistInput, ReceptionistRunResult } from './receptionist.js';
 
 const ALLOWED_TOOL_NAMES = new Set([
   'propose_email_reply',
@@ -79,6 +82,7 @@ async function runReceptionistViaApprenticeInner(
   // parity gap with the Claude tool-use path — without it, apprentice's
   // bare YAML templates produce lower-quality drafts. Constructing
   // once means the second call (drafting) reuses the string in memory.
+  const { buildReceptionistSystemPrompt } = await import('./receptionist.js');
   const systemPrompt = await buildReceptionistSystemPrompt({
     tenantId: input.tenantId,
     operatorBusinessName: input.operatorBusinessName,
