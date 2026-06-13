@@ -17,12 +17,14 @@ import {
   type Action,
   type ActionId,
   createAction,
+  createAutoShippedAction,
   decideAction,
   getActionById,
 } from '../../../src/persistence/actions.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { createConversation } from '../../../src/persistence/conversations.js';
 import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
+import { listEvents } from '../../../src/persistence/events.js';
 import { createOperator } from '../../../src/persistence/operators.js';
 import type {
   PreflightArgs,
@@ -554,4 +556,182 @@ describe('shipOutboundActions', () => {
     expect(typeof id).toBe('string');
   }
   void expectActionId;
+});
+
+// GAP-F-002: ship-time decision gate. Ship-time is the authoritative
+// containment point. The gate re-runs the hypervisor decision with the
+// action's CURRENT phase / review-class / confidence, but treats a
+// genuine HUMAN approval differently from an un-reviewed AUTO-ship:
+//   - human-approved (auto_shipped=false): the approval STANDS. In the
+//     test env phase is 1 (apprentice not configured), so the re-run
+//     decision is 'queue' — but a human-approved action must NOT be
+//     re-queued merely because phase==1. It ships (unless preflight /
+//     policy / decision REJECT).
+//   - auto-shipped (auto_shipped=true): no human reviewed it, so the
+//     re-run must still say 'ship'. Phase-1 (demotion from the phase-3
+//     auto-decision) or a re-classification to sensitive flips it to
+//     'queue' → the action is requeued for human review, not shipped.
+describe('shipOutboundActions — ship-time decision gate (GAP-F-002)', () => {
+  it('STILL ships a human-approved action even though the re-run decision is phase-1 queue', async () => {
+    // The operator approved this in the review queue (auto_shipped=false).
+    // The test env is Phase 1, so a naive decision re-run says 'queue' —
+    // but the operator's deliberate approval must stand. It ships.
+    const tenant = await createTestTenant();
+    const action = await approvedAction(tenant.id, {
+      payload: {
+        to: 'human@cust.example',
+        subject: 'Re: approved by a human',
+        body: 'The operator approved this in the queue.',
+      },
+    });
+    expect(action.autoShipped).toBe(false);
+
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    expect(sender.sends.filter((s) => s.tenantId === tenant.id)).toHaveLength(1);
+    expect(result.errors.find((e) => e.actionId === action.id)).toBeUndefined();
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.shippedAt).toBeInstanceOf(Date);
+    expect(stored.disposition).toBe('approved');
+  });
+
+  it('requeues an AUTO-shipped action whose re-run decision is no longer ship (phase demoted to 1)', async () => {
+    // Simulates a phase-3 auto-ship action that since demoted to phase 1.
+    // The shipper picks it up (disposition='approved') but, because it
+    // was auto-shipped (no human review) and the re-run decision is now
+    // 'queue' (phase 1), it is requeued for human review rather than
+    // shipped. No vendor call.
+    const tenant = await createTestTenant();
+    await provisionEmailCapability(tenant.id as never);
+    const action = await createAutoShippedAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'routine',
+      confidence: 0.95,
+      payload: {
+        to: 'auto@cust.example',
+        subject: 'Re: auto-shipped',
+        body: 'This was auto-decided at phase 3, now phase 1.',
+      },
+    });
+    expect(action.autoShipped).toBe(true);
+    expect(action.disposition).toBe('approved');
+
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    // No external side effect.
+    expect(sender.sends.filter((s) => s.tenantId === tenant.id)).toHaveLength(0);
+    // Counted as a requeue, NOT a failure.
+    expect(result.requeued).toBeGreaterThanOrEqual(1);
+    expect(result.errors.find((e) => e.actionId === action.id)).toBeUndefined();
+
+    // The action is back to pending for human review, auto_shipped cleared.
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('pending');
+    expect(stored.autoShipped).toBe(false);
+    expect(stored.shippedAt).toBeNull();
+    expect(stored.rationale).toMatchObject({
+      ship_time_requeue_reason: expect.stringContaining('phase 1'),
+    });
+  });
+
+  it('requeues an AUTO-shipped action that re-classifies to sensitive at ship time', async () => {
+    // A send_quote auto-shipped at a small amount; the operator (or a
+    // payload edit) pushed the effective amount past the large-quote
+    // threshold ($5,000), which re-classifies it to sensitive. Even at a
+    // phase that would ship routine/standard, sensitive always queues —
+    // so the auto-shipped action is requeued.
+    const tenant = await createTestTenant();
+    await provisionEmailCapability(tenant.id as never);
+    const action = await createAutoShippedAction(tenant.id, {
+      proposedBy: 'pricing',
+      actionType: 'send_quote',
+      reviewClass: 'standard',
+      confidence: 0.95,
+      // Effective payload (no payload_final) re-classifies to sensitive
+      // via the large-quote rule.
+      payload: { amountCents: 750000, summary: 'big job', to: 'q@cust.example' },
+    });
+    expect(action.autoShipped).toBe(true);
+
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    expect(result.requeued).toBeGreaterThanOrEqual(1);
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('pending');
+    expect(stored.autoShipped).toBe(false);
+    expect(stored.shippedAt).toBeNull();
+  });
+
+  it('emits a DISTINCT ship-time decision receipt (action_ship_blocked) on a requeue', async () => {
+    // The receipt is NOT the generic action_failed event — it records
+    // the hypervisor re-run verdict at the external-mutation moment, with
+    // provenance (auto vs human, re-run decision kind, current phase).
+    const tenant = await createTestTenant();
+    await provisionEmailCapability(tenant.id as never);
+    const action = await createAutoShippedAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'routine',
+      confidence: 0.95,
+      payload: {
+        to: 'receipt@cust.example',
+        subject: 'Re: receipt',
+        body: 'Should produce a ship-time decision receipt.',
+      },
+    });
+
+    const sender = new StubSender();
+    await shipOutboundActions({ emailSender: sender });
+
+    const receipts = await listEvents(tenant.id, { eventType: 'action_ship_blocked' });
+    const ours = receipts.find((e) => e.payload.action_id === action.id);
+    expect(ours).toBeDefined();
+    expect(ours?.actor).toBe('hypervisor:ship_time_gate');
+    expect(ours?.payload).toMatchObject({
+      outcome: 'requeue',
+      auto_shipped: true,
+      rerun_decision_kind: 'queue',
+      current_phase: 1,
+    });
+
+    // And NO generic action_failed event was emitted for it (requeue is
+    // not a failure).
+    const failures = await listEvents(tenant.id, { eventType: 'action_failed' });
+    expect(failures.find((e) => e.payload.action_id === action.id)).toBeUndefined();
+  });
+
+  it('REJECTS (fails) an auto-shipped action at ship time when the capability is revoked', async () => {
+    // A capability denial is a hard gate for BOTH paths. For an
+    // auto-shipped action with no credential, the ship-time gate rejects
+    // and the action ends 'failed' (a reject cannot be rescued by human
+    // review the way a requeue can). The standalone capability gate fires
+    // first with its specific error.
+    const tenant = await createTestTenant();
+    // Intentionally do NOT provision the email capability.
+    const action = await createAutoShippedAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'routine',
+      confidence: 0.95,
+      payload: {
+        to: 'norevoke@cust.example',
+        subject: 'Re: no capability',
+        body: 'No credential present — must not ship.',
+      },
+    });
+
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    expect(sender.sends.filter((s) => s.tenantId === tenant.id)).toHaveLength(0);
+    const ourErr = result.errors.find((e) => e.actionId === action.id);
+    expect(ourErr?.error).toContain('capability');
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('failed');
+    expect(stored.shippedAt).toBeNull();
+  });
 });

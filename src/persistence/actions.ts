@@ -55,6 +55,14 @@ export interface Action {
   readonly assignedOperatorId: OperatorId | null;
   readonly shippedAt: Date | null;
   readonly externalSendId: string | null;
+  // GAP-F-002: ship-time provenance. true when the hypervisor decided
+  // 'ship' with NO human in the loop (phase-2/3 auto path). false (the
+  // default) when an operator approved/edited the action in the review
+  // queue. The ship-time decision gate re-runs the hypervisor decision
+  // and treats the two differently — a human-approved action ships
+  // unless preflight/policy/decision REJECT; an auto-shipped action
+  // ships only if the re-run decision is still 'ship'.
+  readonly autoShipped: boolean;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -78,6 +86,7 @@ interface Row {
   readonly assigned_operator_id: string | null;
   readonly shipped_at: Date | null;
   readonly external_send_id: string | null;
+  readonly auto_shipped: boolean;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
@@ -85,7 +94,8 @@ interface Row {
 const ACTION_COLUMNS = `id, tenant_id, proposed_by, action_type, review_class, confidence,
         payload, rationale, disposition, payload_final,
         operator_id, decided_at, customer_id, conversation_id, correlation_id,
-        assigned_operator_id, shipped_at, external_send_id, created_at, updated_at`;
+        assigned_operator_id, shipped_at, external_send_id, auto_shipped,
+        created_at, updated_at`;
 
 function rowToAction(row: Row): Action {
   return {
@@ -107,6 +117,7 @@ function rowToAction(row: Row): Action {
     assignedOperatorId: row.assigned_operator_id ? (row.assigned_operator_id as OperatorId) : null,
     shippedAt: row.shipped_at,
     externalSendId: row.external_send_id,
+    autoShipped: row.auto_shipped,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -124,6 +135,13 @@ export interface CreateActionArgs {
   readonly conversationId?: ConversationId | null;
   readonly correlationId?: string | null;
   readonly assignedOperatorId?: OperatorId | null;
+  // GAP-F-002: mark the action as auto-shipped (hypervisor decided
+  // 'ship' with no human review). Only meaningful when disposition is a
+  // shippable state ('approved'/'edited'). Defaults to false — every
+  // human-reviewed action and every pending/rejected proposal is
+  // auto_shipped=false. See createAutoShippedAction for the typical
+  // caller.
+  readonly autoShipped?: boolean;
 }
 
 // withTenant already opens BEGIN/COMMIT around its callback (see
@@ -137,9 +155,9 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
           tenant_id, proposed_by, action_type, review_class, confidence,
           payload, rationale, disposition,
           customer_id, conversation_id, correlation_id,
-          assigned_operator_id
+          assigned_operator_id, auto_shipped
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         RETURNING ${ACTION_COLUMNS}`,
       [
         tenantId,
@@ -154,6 +172,7 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
         args.conversationId ?? null,
         args.correlationId ?? null,
         args.assignedOperatorId ?? null,
+        args.autoShipped ?? false,
       ],
     );
     const row = result.rows[0];
@@ -183,6 +202,27 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
       void mirrorPendingActionToWitness(action);
     }
     return action;
+  });
+}
+
+// GAP-F-002: create an action the hypervisor decided to AUTO-ship
+// (phase-2/3 path, no human review). It lands in disposition 'approved'
+// so it flows through the existing outbound shipper, but is stamped
+// auto_shipped=true so the ship-time decision gate treats it as
+// un-reviewed: it ships only if the re-run hypervisor decision is still
+// 'ship'. A phase demotion or re-classification since proposal flips the
+// re-run to 'queue' and the gate requeues it rather than shipping.
+//
+// This is a thin wrapper over createAction so the witness mirror, the
+// action_proposed event, and the column set stay in one place.
+export async function createAutoShippedAction(
+  tenantId: TenantId,
+  args: Omit<CreateActionArgs, 'disposition' | 'autoShipped'>,
+): Promise<Action> {
+  return createAction(tenantId, {
+    ...args,
+    disposition: 'approved',
+    autoShipped: true,
   });
 }
 
@@ -282,7 +322,13 @@ export async function decideAction(
           SET disposition = $1,
               operator_id = $2,
               payload_final = $3,
-              decided_at = now()
+              decided_at = now(),
+              -- GAP-F-002: an operator decision is, by definition, a
+              -- HUMAN review. Stamp provenance so the ship-time gate
+              -- honors the approval (ships unless preflight/policy/
+              -- decision REJECT) rather than re-queuing it on a
+              -- phase-1 'queue' re-run.
+              auto_shipped = false
         WHERE id = $4 AND disposition = 'pending'
         RETURNING ${ACTION_COLUMNS}`,
       [args.disposition, args.operatorId, args.payloadFinal ?? null, id],
@@ -411,6 +457,63 @@ export async function markActionFailed(
     await emitEventIn(client, tenantId, {
       eventType: 'action_failed',
       actor: 'system',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        reason,
+      },
+    });
+    return action;
+  });
+}
+
+// GAP-F-002: send an AUTO-shipped action back to human review. Called by
+// the ship-time decision gate when an un-reviewed (auto_shipped=true)
+// action's re-run decision is no longer 'ship' (phase demotion or
+// re-classification to sensitive/restricted since the auto-decision).
+// This is NOT a failure: the action returns to disposition='pending'
+// with auto_shipped cleared and its ship lease released, so it re-appears
+// in the operator review queue. Guarded to (disposition='approved' AND
+// auto_shipped=true) — a genuine human-approved action ('edited', or
+// approved with auto_shipped=false) is never silently demoted to pending.
+export async function requeueAutoShippedAction(
+  tenantId: TenantId,
+  id: ActionId,
+  reason: string,
+): Promise<Action> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `UPDATE actions
+          SET disposition = 'pending',
+              auto_shipped = false,
+              operator_id = NULL,
+              decided_at = NULL,
+              ship_lease_until = NULL,
+              rationale = COALESCE(rationale, '{}'::jsonb) || $2::jsonb
+        WHERE id = $1
+          AND disposition = 'approved'
+          AND auto_shipped = true
+          AND shipped_at IS NULL
+        RETURNING ${ACTION_COLUMNS}`,
+      [
+        id,
+        JSON.stringify({
+          ship_time_requeue_reason: reason,
+          requeued_at: new Date().toISOString(),
+        }),
+      ],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      throw new Error(
+        `requeueAutoShippedAction: action ${id} not an un-shipped auto-shipped approved action`,
+      );
+    }
+    const action = rowToAction(row);
+    await emitEventIn(client, tenantId, {
+      eventType: 'action_requeued',
+      actor: 'hypervisor:ship_time_gate',
       correlationId: action.correlationId,
       payload: {
         action_id: action.id,

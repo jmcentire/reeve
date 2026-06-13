@@ -8,7 +8,6 @@
 // operator approves.
 
 import type { CustomerId, TenantId } from '../domain/types.js';
-import { logger } from '../observability/logger.js';
 import { withTenant } from './tenant-context.js';
 
 export interface Booking {
@@ -69,6 +68,15 @@ export interface CreateBookingArgs {
 }
 
 export async function createBooking(tenantId: TenantId, args: CreateBookingArgs): Promise<Booking> {
+  // GAP-F-003: createBooking persists the booking ONLY. It used to
+  // fire-and-forget the FSM sync via a dynamic import('../jobs/...') — a
+  // persistence → jobs boundary evasion that ran real external HCP
+  // mutations with no decision / policy / preflight / idempotency /
+  // audit. The FSM sync is now a first-class proposed action
+  // ('sync_booking_to_fsm') routed through the hypervisor + shipper;
+  // the SHIPPER's book_appointment handler calls proposeFsmSyncAction
+  // after createBooking (jobs layer, which may import the hypervisor).
+  // Persistence stays a pure DB write with no cross-layer coupling.
   return withTenant(tenantId, async (client) => {
     const result = await client.query<BookingRow>(
       `INSERT INTO bookings (
@@ -93,28 +101,6 @@ export async function createBooking(tenantId: TenantId, args: CreateBookingArgs)
     const row = result.rows[0];
     if (!row) throw new Error('insert booking returned no row');
     return rowToBooking(row);
-  }).then((booking) => {
-    // FSM booking sync hook — additive. If the tenant has an active
-    // FSM connection (Housecall Pro), fire-and-forget create the
-    // corresponding job. Failure does not poison the booking.
-    void (async () => {
-      try {
-        // Lazy-load to avoid coupling persistence directly to jobs.
-        const { syncBookingToFsm } = await import('../jobs/sync-booking-to-fsm.js');
-        const { getSignet } = await import('../signet/stub.js');
-        await syncBookingToFsm({ tenantId, booking, signet: getSignet() });
-      } catch (err) {
-        logger.warn(
-          {
-            tenantId,
-            booking_id: booking.id,
-            err: err instanceof Error ? err.message : String(err),
-          },
-          'fsm.sync_dispatch_failed',
-        );
-      }
-    })();
-    return booking;
   });
 }
 

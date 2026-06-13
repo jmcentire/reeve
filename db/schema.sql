@@ -212,6 +212,7 @@ CREATE TABLE public.actions (
     external_send_id text,
     assigned_operator_id uuid,
     ship_lease_until timestamp with time zone,
+    auto_shipped boolean DEFAULT false NOT NULL,
     CONSTRAINT actions_confidence_check CHECK (((confidence >= (0)::double precision) AND (confidence <= (1)::double precision))),
     CONSTRAINT actions_disposition_check CHECK ((disposition = ANY (ARRAY['pending'::text, 'approved'::text, 'edited'::text, 'rejected'::text, 'shipped_auto'::text, 'failed'::text]))),
     CONSTRAINT actions_review_class_check CHECK ((review_class = ANY (ARRAY['routine'::text, 'standard'::text, 'sensitive'::text, 'restricted'::text])))
@@ -4879,4 +4880,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260527010000'),
     ('20260613075422'),
     ('20260613075500'),
-    ('20260613081446');
+    ('20260613081446'),
+    ('20260613083707');

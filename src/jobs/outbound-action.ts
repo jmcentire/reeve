@@ -15,10 +15,14 @@
 // tests can run it directly with stub adapters.
 
 import type { TenantEmailSender } from '../adapters/email/tenant-sender-interface.js';
+import type { FsmProvider } from '../adapters/fsm/interface.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
 import { evaluateShipTimeGates } from '../compliance/ship-time-gates.js';
 import { canGrantDataAccess, parseDataScope } from '../domain/privilege-context.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
+import { classifyAction } from '../hypervisor/classifier.js';
+import { type Decision, decideWithPolicies } from '../hypervisor/decision.js';
+import { getCurrentPhase } from '../hypervisor/phase.js';
 import { checkPolicies } from '../hypervisor/policies.js';
 import { logger } from '../observability/logger.js';
 import {
@@ -33,14 +37,26 @@ import {
   listShippableActions,
   markActionFailed,
   markActionShipped,
+  requeueAutoShippedAction,
 } from '../persistence/actions.js';
-import { cancelBooking, createBooking, rescheduleBooking } from '../persistence/bookings.js';
+import {
+  cancelBooking,
+  createBooking,
+  getBookingById,
+  rescheduleBooking,
+} from '../persistence/bookings.js';
 import { getConversationById } from '../persistence/conversations.js';
+import { appendEvent } from '../persistence/events.js';
 import { createCapsuleFromAccessRequestAction } from '../persistence/operator-context-capsules.js';
 import { getOperatorById } from '../persistence/operators.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
+import {
+  SYNC_BOOKING_TO_FSM_ACTION_TYPE,
+  performFsmSync,
+  proposeFsmSyncAction,
+} from './sync-booking-to-fsm.js';
 
 // GAP-F-006: op kind under which each irreversible outbound ship is
 // recorded in the operation_manifest. The manifest's single-active-owner
@@ -105,6 +121,10 @@ export interface ShipOutboundArgs {
   // only at propose time) so a credential revoked between approval and
   // ship still blocks the vendor call.
   readonly signet?: SignetClient;
+  // GAP-F-003: FSM adapter for sync_booking_to_fsm. Optional — defaults
+  // to the real HousecallProAdapter inside performFsmSync. Tests inject
+  // a stub so the sync exercises the governed path without hitting HCP.
+  readonly fsmProvider?: FsmProvider;
   // Soft cap on actions per cycle so a backlog doesn't monopolize the run.
   readonly limit?: number;
 }
@@ -117,6 +137,10 @@ export interface ShipOutboundResult {
   // GAP-F-006: actions whose ship claim was lost to a concurrent or
   // prior attempt (manifest single-active-owner). Not failures.
   readonly skippedClaimLost: number;
+  // GAP-F-002: auto-shipped actions the ship-time decision gate sent
+  // back to human review (phase demotion / re-classification since the
+  // auto-decision). Not failures — they re-appear in the review queue.
+  readonly requeued: number;
   readonly errors: ReadonlyArray<{ actionId: ActionId; error: string }>;
 }
 
@@ -143,6 +167,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
   let skippedUnsupported = 0;
   let skippedBackoff = 0;
   let skippedClaimLost = 0;
+  let requeued = 0;
   const errors: Array<{ actionId: ActionId; error: string }> = [];
 
   const now = Date.now();
@@ -161,6 +186,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
         emailSender: args.emailSender,
         signet,
         ...(args.telephony ? { telephony: args.telephony } : {}),
+        ...(args.fsmProvider ? { fsmProvider: args.fsmProvider } : {}),
       });
       if (outcome.kind === 'shipped') shipped += 1;
       else if (outcome.kind === 'unsupported') skippedUnsupported += 1;
@@ -179,6 +205,34 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
         skippedClaimLost += 1;
         continue;
       }
+      // GAP-F-002: a ship-time decision-gate REQUEUE is not a failure.
+      // The auto-shipped action's re-run decision is no longer 'ship'
+      // (phase demotion / re-classification); it goes back to human
+      // review (disposition='pending', auto_shipped cleared) rather than
+      // being marked failed. A REJECT (the other ShipTimeDecisionRejected
+      // case) falls through to markActionFailed like the other hard
+      // gates, since a rejected action must not ship and there is no
+      // human review that would rescue it.
+      if (err instanceof ShipTimeDecisionRejectedError && err.disposition === 'requeue') {
+        logger.info(
+          { actionId: action.id, tenantId: action.tenantId, reason: err.message },
+          'outbound shipper: ship-time decision gate requeued an auto-shipped action for human review',
+        );
+        try {
+          await requeueAutoShippedAction(action.tenantId, action.id, err.message);
+          requeued += 1;
+        } catch (requeueErr) {
+          logger.error(
+            {
+              actionId: action.id,
+              err: requeueErr instanceof Error ? requeueErr.message : requeueErr,
+            },
+            'outbound shipper: failed to requeue action; backing off',
+          );
+          retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+        }
+        continue;
+      }
       // Stamp the active PACT key onto the error before any captureException
       // call further up the stack — the symbol survives even when the
       // raw Error gets re-thrown / re-wrapped. Sentry reads it back via
@@ -190,12 +244,15 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
       // between approve and ship); log at info, not warn.
       const isPolicyViolation = err instanceof PolicyViolationError;
       const isCapabilityDenial = err instanceof CapabilityDeniedError;
-      const expected = isPolicyViolation || isCapabilityDenial;
+      const isDecisionRejection = err instanceof ShipTimeDecisionRejectedError;
+      const expected = isPolicyViolation || isCapabilityDenial || isDecisionRejection;
       const logLine = isPolicyViolation
         ? 'outbound shipper: policy denied at ship time'
         : isCapabilityDenial
           ? 'outbound shipper: signet capability denied at ship time'
-          : 'outbound shipper: action failed';
+          : isDecisionRejection
+            ? 'outbound shipper: ship-time decision gate rejected'
+            : 'outbound shipper: action failed';
       if (expected) {
         logger.info({ actionId: action.id, tenantId: action.tenantId, err: msg }, logLine);
       } else {
@@ -228,6 +285,12 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
       'outbound shipper: actions skipped because the manifest ship claim was lost',
     );
   }
+  if (requeued > 0) {
+    logger.info(
+      { requeued },
+      'outbound shipper: auto-shipped actions requeued for human review by the ship-time decision gate',
+    );
+  }
 
   return {
     considered: actions.length,
@@ -235,6 +298,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
     failed,
     skippedUnsupported,
     skippedClaimLost,
+    requeued,
     errors,
   };
 }
@@ -259,6 +323,9 @@ interface ShipOneOutcome {
 export interface ShipOneDeps {
   readonly emailSender: TenantEmailSender;
   readonly telephony?: Telephony;
+  // GAP-F-003: FSM adapter for sync_booking_to_fsm (defaults to the real
+  // HousecallProAdapter when absent).
+  readonly fsmProvider?: FsmProvider;
   // Capability hard-gate, re-checked before vendor dispatch.
   readonly signet: SignetClient;
   // GAP-F-007: deterministic idempotency key for this ship (= shipOpId).
@@ -351,14 +418,177 @@ async function enforceShipTimeCapability(action: Action, signet: SignetClient): 
   }
 }
 
+// Distinguishable error type for a ship-time decision-gate denial
+// (GAP-F-002). Thrown when the re-run hypervisor decision blocks an
+// action at the external-mutation moment — either an explicit REJECT
+// (capability/policy regression) or, for an UN-reviewed auto-shipped
+// action, a re-run that no longer says 'ship' (phase demotion or
+// re-classification since proposal). Like the capability/policy errors,
+// this is expected behavior, not a shipper bug.
+export class ShipTimeDecisionRejectedError extends Error {
+  constructor(
+    reason: string,
+    // 'reject' = the decision itself rejected (hard gate, both human and
+    // auto paths). 'requeue' = the auto-ship action's re-run decision is
+    // no longer 'ship' (demotion/re-classification); it must go back to
+    // human review rather than ship.
+    readonly disposition: 'reject' | 'requeue',
+  ) {
+    super(`ship-time decision gate ${disposition} — ${reason}`);
+    this.name = 'ShipTimeDecisionRejectedError';
+  }
+}
+
+// GAP-F-002 / partial F-016: emit a DISTINCT decision/security receipt
+// when the ship-time decision gate blocks an action. This is NOT the
+// generic action_failed event the outer catch emits — it records the
+// hypervisor's re-run verdict at the external-mutation moment, with
+// enough provenance (auto vs human, re-run decision kind, current phase
+// + re-classified review class) to audit a near-miss containment event.
+// Best-effort: a receipt-emit failure must not stop the outer flow from
+// marking the action failed with the reason.
+async function emitShipTimeDecisionReceipt(
+  action: Action,
+  details: {
+    readonly outcome: 'reject' | 'requeue';
+    readonly reason: string;
+    readonly rerunDecisionKind: Decision['kind'];
+    readonly currentPhase: number;
+    readonly proposedReviewClass: string;
+    readonly currentReviewClass: string;
+  },
+): Promise<void> {
+  try {
+    await appendEvent(action.tenantId as TenantId, {
+      eventType: 'action_ship_blocked',
+      actor: 'hypervisor:ship_time_gate',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        outcome: details.outcome,
+        reason: details.reason,
+        auto_shipped: action.autoShipped,
+        proposed_review_class: details.proposedReviewClass,
+        current_review_class: details.currentReviewClass,
+        current_phase: details.currentPhase,
+        rerun_decision_kind: details.rerunDecisionKind,
+        proposed_disposition: action.disposition,
+      },
+    });
+  } catch (err) {
+    logger.error(
+      { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
+      'outbound shipper: failed to emit ship-time decision receipt',
+    );
+  }
+}
+
+// GAP-F-002: the ship-time decision gate. Ship-time — not propose-time —
+// is the authoritative containment point. The propose-time disposition
+// can go stale between approval/auto-decision and execution: the phase
+// can be demoted (3 → 1), the action can re-classify (an edited payload
+// crossing the large-quote threshold → sensitive), or a policy can land.
+// This gate re-runs decideWithPolicies with the action's CURRENT inputs
+// and blocks the ship if the verdict warrants it — WITHOUT discarding a
+// genuine operator approval.
+//
+// Provenance-aware (action.autoShipped):
+//   - Human-approved (auto_shipped=false): the operator's approval
+//     STANDS. We ship provided the re-run does not REJECT (capability
+//     denial / policy violation). A 'queue' verdict — e.g. phase==1, or
+//     a re-classification to sensitive that would normally force review
+//     — does NOT requeue an action a human already approved. Re-queuing
+//     a human-approved action merely because phase==1 is exactly the
+//     behavior F-002 forbids.
+//   - Auto-shipped (auto_shipped=true): NO human reviewed this. We
+//     REQUIRE the re-run decision kind === 'ship'. Anything else
+//     (reject OR queue) blocks the ship: a reject hard-fails, a queue
+//     means the action must go back to human review (requeue) because
+//     the conditions that earned the auto-decision no longer hold.
+async function enforceShipTimeDecision(action: Action, signet: SignetClient): Promise<void> {
+  const tenantId = action.tenantId as TenantId;
+  const effectivePayload = (action.payloadFinal ?? action.payload) as Readonly<
+    Record<string, unknown>
+  >;
+
+  // Re-classify from the current action_type + effective payload. This
+  // catches a payload the operator edited up across an escalation
+  // threshold (e.g. a quote raised past the large-quote line). We do not
+  // re-apply proposer-role escalation here: that is a propose-time input
+  // tied to who drafted it, not a property of the action at ship time.
+  const currentReviewClass = classifyAction({
+    actionType: action.actionType,
+    payload: effectivePayload,
+  });
+  const currentPhase = await getCurrentPhase(tenantId, action.actionType);
+  const signetPreflight = await signet.preflight({ tenantId, actionType: action.actionType });
+
+  const { decision } = await decideWithPolicies({
+    tenantId,
+    actionType: action.actionType,
+    reviewClass: currentReviewClass,
+    confidence: action.confidence,
+    phase: currentPhase,
+    payload: effectivePayload,
+    signetPreflight,
+  });
+
+  const receiptBase = {
+    rerunDecisionKind: decision.kind,
+    currentPhase,
+    proposedReviewClass: action.reviewClass,
+    currentReviewClass,
+  } as const;
+
+  // A REJECT is a hard gate for BOTH paths: a capability denial or
+  // policy violation discovered at the re-run must never ship, even
+  // for a human-approved action (the operator could not have foreseen a
+  // credential revocation or a policy added after approval).
+  if (decision.kind === 'reject') {
+    await emitShipTimeDecisionReceipt(action, {
+      outcome: 'reject',
+      reason: decision.reason,
+      ...receiptBase,
+    });
+    throw new ShipTimeDecisionRejectedError(decision.reason, 'reject');
+  }
+
+  // Human-approved + non-reject re-run → ship. The approval stands; a
+  // 'queue' verdict does not override a deliberate human decision.
+  if (!action.autoShipped) {
+    return;
+  }
+
+  // Auto-shipped path: require the re-run to still say 'ship'. A 'queue'
+  // means the auto-decision is stale (phase demotion / re-classification
+  // to sensitive|restricted) — requeue for human review rather than ship.
+  if (decision.kind !== 'ship') {
+    await emitShipTimeDecisionReceipt(action, {
+      outcome: 'requeue',
+      reason: decision.reason,
+      ...receiptBase,
+    });
+    throw new ShipTimeDecisionRejectedError(decision.reason, 'requeue');
+  }
+}
+
 async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcome> {
-  // Order matters: the capability hard-gate and policy gate both run
-  // BEFORE the handler dispatch (and before the manifest claim), so a
-  // denial here means no vendor call ever happens and no manifest row is
-  // burned. Either gate throwing bubbles to shipOutboundActions, which
-  // marks the action failed with the reason.
+  // Order matters: the capability hard-gate, policy gate, and decision
+  // gate all run BEFORE the handler dispatch (and before the manifest
+  // claim), so a denial here means no vendor call ever happens and no
+  // manifest row is burned. Any gate throwing bubbles to
+  // shipOutboundActions, which marks the action failed with the reason.
+  //
+  // GAP-F-002: the decision gate is the authoritative containment point.
+  // The capability + policy gates are subsumed by decideWithPolicies in
+  // the decision gate, but we keep them as explicit standalone checks so
+  // a denial there short-circuits with its specific, well-tested error
+  // type (and the decision gate stays the place re-classification /
+  // phase-demotion / auto-vs-human provenance is enforced).
   await enforceShipTimeCapability(action, deps.signet);
   await enforceShipTimePolicies(action);
+  await enforceShipTimeDecision(action, deps.signet);
   const handler = actionHandlers.get(action.actionType);
   if (!handler) {
     // Unsupported action types stay 'approved' but un-shipped. They
@@ -671,6 +901,58 @@ async function shipBookAppointment(action: Action): Promise<void> {
     notes: typeof payload.notes === 'string' ? payload.notes : null,
   });
   await markActionShipped(action.tenantId as TenantId, action.id, booking.id);
+
+  // GAP-F-003: propose the governed FSM-sync action for this booking
+  // (no-op when the tenant has no active Housecall Pro connection). This
+  // replaces the old fire-and-forget hook in persistence/bookings.ts —
+  // the sync now flows through the hypervisor + shipper with a Signet
+  // capability gate and operation_manifest idempotency. Proposing here
+  // (jobs layer) keeps the hypervisor dependency out of persistence.
+  // Best-effort: a failure to PROPOSE must not fail the booking ship
+  // that already committed; the sync re-proposes on a future booking
+  // event or is retried by a reconciler.
+  try {
+    await proposeFsmSyncAction({
+      tenantId: action.tenantId as TenantId,
+      booking,
+      correlationId: action.correlationId,
+    });
+  } catch (err) {
+    logger.warn(
+      {
+        actionId: action.id,
+        bookingId: booking.id,
+        err: err instanceof Error ? err.message : String(err),
+      },
+      'outbound shipper: failed to propose fsm-sync action for booking',
+    );
+  }
+}
+
+// GAP-F-003: ship a governed sync_booking_to_fsm action. Re-reads the
+// booking (the source of truth in Reeve) by id, then performs the HCP
+// customer + job creation. Runs INSIDE the operation_manifest wrap
+// (idempotency) and behind the Signet capability gate (housecallpro/
+// api_key) that shipOne applies. A vendor error propagates so the
+// shipper marks the action failed — no silent swallowing.
+async function shipSyncBookingToFsm(action: Action, deps: ShipOneDeps): Promise<void> {
+  const payload = (action.payloadFinal ?? action.payload) as { bookingId?: string };
+  const bookingId = readString(payload.bookingId);
+  if (!bookingId) {
+    throw new Error(`sync_booking_to_fsm missing bookingId for action ${action.id}`);
+  }
+  const tenantId = action.tenantId as TenantId;
+  const booking = await getBookingById(tenantId, bookingId);
+  if (!booking) {
+    throw new Error(`sync_booking_to_fsm: booking ${bookingId} not found for action ${action.id}`);
+  }
+  const result = await performFsmSync({
+    tenantId,
+    booking,
+    signet: deps.signet,
+    ...(deps.fsmProvider ? { fsmProvider: deps.fsmProvider } : {}),
+  });
+  await markActionShipped(tenantId, action.id, result.fsmJobId);
 }
 
 async function shipRescheduleAppointment(action: Action): Promise<void> {
@@ -767,6 +1049,14 @@ registerActionHandler('cancel_appointment', async (action) => {
 
 registerActionHandler('propose_supply_pickup_run', async (action) => {
   await shipSupplyPickupRun(action);
+  return { kind: 'shipped' };
+});
+
+// GAP-F-003: FSM booking-sync handler. The deps carry the optional
+// fsmProvider (real HousecallProAdapter by default) and the signet
+// client whose api_key the sync reads.
+registerActionHandler(SYNC_BOOKING_TO_FSM_ACTION_TYPE, async (action, deps) => {
+  await shipSyncBookingToFsm(action, deps);
   return { kind: 'shipped' };
 });
 
