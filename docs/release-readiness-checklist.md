@@ -179,3 +179,36 @@ tracked hardening gaps. The next honest milestone is:
 1. close the billing default and security-state semantics gaps;
 2. run the staging manual checklist and attach receipts;
 3. only then decide whether production design-partner traffic is allowed.
+
+## Tracked Engineering Follow-Ups
+
+These are active Kindex tasks, not silently dropped caveats. They are not all
+equally blocking for a supervised first design partner; the pilot/blocker
+classification is an explicit next decision.
+
+- [ ] F-008 risk-class degraded-mode matrix:
+      `83c2f89aff5d`.
+- [ ] F-007d provisioning retry order-number-to-assignment crash window:
+      `52d9f60cfb8d`.
+- [ ] F-006/F-007 post-dispatch unknown-outcome recovery:
+      `fa85ed73694c`.
+- [ ] Billing-state stub hardening for new tenants:
+      `3fd7b6ba0583`.
+- [ ] Security-state semantics / observed credential health:
+      `69d1858ffdd1`.
+- [ ] OAuth refresh concurrency and rotated-token hardening:
+      `1635d3d59f99`.
+- [ ] OAuth preflight parity with refresh-window behavior:
+      `bcee77cdbd03`.
+- [ ] Signet production hardening before tenant two:
+      `be7e3f69519a`.
+- [ ] Policy-unavailable operator remediation and malformed-policy handling:
+      `bf570588efb8`, `4f7db29e0d82`.
+- [ ] Unsupported action types must become explicit denial/quarantine, not
+      no-op success: `f52038c51438`.
+- [ ] Booking-to-Housecall Pro durable sync intent and vendor unknown-outcome
+      recovery: `40a3718ecc1e`, `513edf4bc0ff`.
+- [ ] Auth-role least-privilege grant audit:
+      `70c06f0afe4c`.
+- [ ] Dev-toolchain security upgrade for the remaining five dev-only audit
+      advisories: `5a06c35806e8`.
