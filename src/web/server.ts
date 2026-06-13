@@ -29,7 +29,11 @@ import {
 import { captureException, initSentry } from '../observability/sentry.js';
 import { runContinuousSmoke } from '../observability/smoke-watch.js';
 import { installStackAdapters } from '../observability/stack-adapters.js';
-import { recordComponentHealth, runAggregatorOnce } from '../observability/stack-health/index.js';
+import {
+  recordComponentHealth,
+  runAggregatorOnce,
+  runStackHealthProbe,
+} from '../observability/stack-health/index.js';
 import { getAuthPool } from '../persistence/auth-pool.js';
 import { getOnboardingState } from '../persistence/tenant-onboarding.js';
 import { getTenantById } from '../persistence/tenants.js';
@@ -441,6 +445,19 @@ function registerOperationalDefaults(): void {
 function startStackHealthAggregator(): void {
   const run = async () => {
     try {
+      // GAP-F-008: probe the components that don't observe passively
+      // (ledger, sentinel, apprentice, tessera) BEFORE the aggregator
+      // pass, so their fresh observations fold into the derived mode the
+      // same cycle. Best-effort: a probe failure must not stop the
+      // aggregator (pg/baton still observe passively on the request path).
+      try {
+        await runStackHealthProbe();
+      } catch (probeErr) {
+        logger.error(
+          { err: probeErr instanceof Error ? probeErr.message : String(probeErr) },
+          'stack-health.probe_failed',
+        );
+      }
       await runAggregatorOnce();
     } catch (err) {
       logger.error(

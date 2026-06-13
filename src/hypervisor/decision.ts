@@ -24,6 +24,8 @@
 // decideWithPolicies; tests of pure logic call decide.
 
 import type { TenantId } from '../domain/types.js';
+import { getSystemMode } from '../observability/stack-health/index.js';
+import type { DegradedMode } from '../observability/stack-health/types.js';
 // SignetPreflight is defined in signet/ — the layering rules allow
 // hypervisor → signet but not signet → hypervisor, so the canonical
 // type lives in signet/interface.ts and is re-exported here for
@@ -95,9 +97,70 @@ export function decide(input: DecisionInput): Decision {
   };
 }
 
+// GAP-F-008: the degraded-mode state machine is LOAD-BEARING in the
+// decision path. When the stack is unhealthy, the hypervisor removes its
+// own authority to auto-ship rather than trusting a `decide()` verdict
+// computed against signals (Signet preflight, policies) that may be
+// derived from a dependency the aggregator just observed as down.
+//
+// Pure: maps a degraded mode (+ staleness) onto an optional FORCED
+// decision that overrides whatever `decide()` would have returned. Null
+// means the mode imposes no constraint and the normal decision stands.
+//
+//   stale                       → reject (singleton not refreshed inside
+//                                 STALENESS_THRESHOLD_MS; the safety
+//                                 machine itself may be blind — fail closed)
+//   emergency-readonly          → reject (pg gone / global readonly; no
+//                                 external mutation may proceed)
+//   manual-only                 → queue (2+ critical components down;
+//                                 every action goes to a human)
+//   classification-fail-closed  → queue (ledger down; the field-level
+//                                 classifier that gates sensitivity can't
+//                                 be trusted, so don't auto-ship — defer
+//                                 to human review)
+//   safe / baton-paused / audit-degraded → null (no constraint; canary
+//                                 promotion and audit lag don't change
+//                                 whether THIS action is safe to ship)
+export function systemModeOverride(args: {
+  readonly mode: DegradedMode;
+  readonly stale: boolean;
+}): Decision | null {
+  if (args.stale) {
+    return {
+      kind: 'reject',
+      reason: 'system mode stale: degraded-mode aggregator has not refreshed; failing closed',
+    };
+  }
+  switch (args.mode) {
+    case 'emergency-readonly':
+      return {
+        kind: 'reject',
+        reason: 'system mode emergency-readonly: external mutations blocked while in readonly',
+      };
+    case 'manual-only':
+      return {
+        kind: 'queue',
+        reason:
+          'system mode manual-only: multiple critical components down; routing to human review',
+      };
+    case 'classification-fail-closed':
+      return {
+        kind: 'queue',
+        reason:
+          'system mode classification-fail-closed: ledger unreachable; deferring to human review',
+      };
+    case 'safe':
+    case 'baton-paused':
+    case 'audit-degraded':
+      return null;
+  }
+}
+
 // I/O-aware wrapper around `decide`. Fetches active tenant policies
 // for this action, short-circuits to reject if any vote against it,
-// otherwise delegates to the pure decision function.
+// reads the degraded-mode state machine and forces queue/reject when
+// the stack is unhealthy, otherwise delegates to the pure decision
+// function.
 export interface DecideWithPoliciesInput extends DecisionInput {
   readonly tenantId: TenantId;
   readonly payload: Readonly<Record<string, unknown>>;
@@ -123,5 +186,20 @@ export async function decideWithPolicies(
       policyViolations: violations,
     };
   }
-  return { decision: decide(input), policyViolations: [] };
+
+  // GAP-F-008: a failed Signet preflight is the only thing that REJECTS
+  // ahead of the degraded-mode gate (a denied capability never ships,
+  // even in a healthy stack). For everything else, the degraded-mode
+  // override takes precedence over the normal `decide()` verdict: a
+  // 'ship' the stack-state forbids must not slip through.
+  const baseDecision = decide(input);
+  if (baseDecision.kind === 'reject') {
+    return { decision: baseDecision, policyViolations: [] };
+  }
+  const systemMode = await getSystemMode();
+  const override = systemModeOverride({ mode: systemMode.mode, stale: systemMode.stale });
+  if (override) {
+    return { decision: override, policyViolations: [] };
+  }
+  return { decision: baseDecision, policyViolations: [] };
 }

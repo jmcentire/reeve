@@ -28,6 +28,7 @@ import type { TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
 import {
   OperationOwnershipLost,
+  type RecoveryProbeOutcome,
   recordOperation,
   registerOperation,
 } from '../observability/operations/index.js';
@@ -41,13 +42,82 @@ const DEFAULT_API_BASE = 'https://api.telnyx.com';
 // vault-write is recorded. opId = provision:<tenantId>, so a concurrent
 // run or a re-run after a mid-window crash (ordered the number, crashed
 // before the vault write) LOSES the manifest claim instead of ordering a
-// SECOND, billed number. Recovery is quarantine until the reconciler
-// (F-014) can probe Telnyx for the already-ordered number; a stranded
-// in_flight provision goes to human review rather than being re-run.
+// SECOND, billed number.
+//
+// GAP-F-014: recovery is `check_then_retry`. The probe asks the
+// authoritative sources whether the number already landed: the vault
+// sender_number key (the local "this tenant is wired" signal) OR Telnyx
+// (does the tenant's Messaging Profile already have an assigned number).
+// Either present → 'done', no re-order. Absent → 'not_started', and the
+// reconciler re-runs provisionTenantNumber — which itself does
+// check-then-order (findAssignedNumber before searching), so even the
+// re-run cannot order a second number. No double side effect.
 export const PROVISION_NUMBER_OP_KIND = 'reeve.tenant.provision.number';
 
 function provisionOpId(tenantId: TenantId): string {
   return `provision:${tenantId}`;
+}
+
+function readProvisionPayload(
+  payload: Readonly<Record<string, unknown>>,
+): { tenantId: TenantId; messagingProfileId: string } | null {
+  const tenantId = payload.tenantId;
+  const messagingProfileId = payload.messagingProfileId;
+  if (typeof tenantId !== 'string') return null;
+  if (typeof messagingProfileId !== 'string') return null;
+  return { tenantId: tenantId as TenantId, messagingProfileId };
+}
+
+// GAP-F-014: deps the reconciler can't build from a payload. Injected by
+// the scheduler/provision caller at startup via
+// registerProvisionNumberReconciler. When unset (tests not wiring it),
+// the probe still works off the vault alone (no Telnyx client → vault-only
+// check), and execute() refuses to re-order (safe: a 'not_started' with no
+// client cannot order; it marks failed rather than guessing).
+let provisionReconcileClient: TelnyxProvisioningClient | undefined;
+let provisionReconcileSignet: SignetClient | undefined;
+let provisionReconcileBaseUrl: string | undefined;
+
+export function registerProvisionNumberReconciler(deps: {
+  client: TelnyxProvisioningClient;
+  signet: SignetClient;
+  baseUrl: string;
+}): void {
+  provisionReconcileClient = deps.client;
+  provisionReconcileSignet = deps.signet;
+  provisionReconcileBaseUrl = deps.baseUrl;
+}
+
+// The check_then_retry probe. Vault first (cheap, authoritative for "wired"),
+// then Telnyx (catches ordered-but-not-vaulted crash window). 'done' when
+// either says provisioned; 'not_started' when neither does; 'unknown' on a
+// malformed payload or when we can't probe at all.
+export async function probeProvisionRecovery(
+  payload: Readonly<Record<string, unknown>>,
+): Promise<RecoveryProbeOutcome> {
+  const parsed = readProvisionPayload(payload);
+  if (!parsed) return 'unknown';
+  const signet = provisionReconcileSignet;
+  if (signet) {
+    const existing = await signet.get(parsed.tenantId, VENDOR, SENDER_NUMBER_KEY);
+    if (existing) return 'done';
+  }
+  const client = provisionReconcileClient;
+  if (client) {
+    const assigned = await client.findAssignedNumber({
+      messagingProfileId: parsed.messagingProfileId,
+    });
+    if (assigned) {
+      // Ordered + assigned but the crash was before the vault write.
+      // Re-running provisionTenantNumber reuses it via check-then-order;
+      // report not_started so the reconciler completes the vault write.
+      return 'not_started';
+    }
+  }
+  if (!signet && !client) return 'unknown';
+  // Vault empty and (if we have a client) Telnyx has nothing assigned:
+  // the order never happened. Safe to re-run.
+  return 'not_started';
 }
 
 let provisionOpRegistered = false;
@@ -56,12 +126,40 @@ export function registerProvisionNumberOpKind(): void {
   if (provisionOpRegistered) return;
   registerOperation({
     opKind: PROVISION_NUMBER_OP_KIND,
-    execute: async () => {
-      throw new Error(
-        'reeve.tenant.provision.number: no reconciler execute() in v0 (recovery is quarantine until F-014)',
-      );
+    // GAP-F-014: re-run the full provision flow. provisionTenantNumber
+    // does check-then-order (findAssignedNumber before searching), so a
+    // re-run after a crash reuses the already-ordered number rather than
+    // ordering a second. Only reached when probeProvisionRecovery returns
+    // 'not_started'.
+    execute: async (payload) => {
+      const parsed = readProvisionPayload(payload);
+      if (!parsed) {
+        throw new Error('reeve.tenant.provision.number: reconcile payload missing tenantId');
+      }
+      const client = provisionReconcileClient;
+      const signet = provisionReconcileSignet;
+      const baseUrl = provisionReconcileBaseUrl;
+      if (!client || !signet || !baseUrl) {
+        throw new Error(
+          'reeve.tenant.provision.number: reconciler not wired (call registerProvisionNumberReconciler); cannot re-provision',
+        );
+      }
+      // Re-run via the lower-level orderAssignAndStore directly — the
+      // reconciler ALREADY owns the in_flight manifest row, so going
+      // through provisionTenantNumber (which re-claims via recordOperation)
+      // would lose the claim. orderAssignAndStore is the same irreversible
+      // core, with the same check-then-order guard.
+      await orderAssignAndStore({
+        tenantId: parsed.tenantId,
+        areaCode: null,
+        client,
+        signet,
+        messagingProfileId: parsed.messagingProfileId,
+        callControlAppId:
+          typeof payload.callControlAppId === 'string' ? payload.callControlAppId : '',
+      });
     },
-    recovery: { kind: 'quarantine' },
+    recovery: { kind: 'check_then_retry', check: probeProvisionRecovery },
   });
   provisionOpRegistered = true;
 }
@@ -69,6 +167,9 @@ export function registerProvisionNumberOpKind(): void {
 // Test-only reset so a test can re-register against a cleared registry.
 export function __test_resetProvisionNumberOpRegistration(): void {
   provisionOpRegistered = false;
+  provisionReconcileClient = undefined;
+  provisionReconcileSignet = undefined;
+  provisionReconcileBaseUrl = undefined;
 }
 
 registerProvisionNumberOpKind();

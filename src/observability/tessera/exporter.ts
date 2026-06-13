@@ -38,6 +38,14 @@ export type TesseraReceipt = {
 
 let warnedUnconfigured = false;
 let cachedSigningKey: ReturnType<typeof createPrivateKey> | undefined;
+
+// GAP-F-008: cheap configured-or-not check for the stack-health probe.
+// True when signing material is present (the local exporter is live);
+// false when unset (the probe records tessera as 'cold' = not
+// provisioned in this environment). Does not construct the key.
+export function isTesseraConfigured(): boolean {
+  return Boolean(loadEnv().TESSERA_SIGNING_KEY_PRIVATE_PEM);
+}
 let cachedSignerKeyId: string | undefined;
 
 function getSigningKey(): { key: ReturnType<typeof createPrivateKey>; id: string } | null {
