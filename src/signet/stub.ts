@@ -27,6 +27,7 @@ import type {
   SignetPreflight,
   VaultCredential,
 } from './interface.js';
+import { DEFAULT_REFRESH_WINDOW_MS } from './token-refresh.js';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96-bit IV recommended for GCM
@@ -174,33 +175,40 @@ class SignetStub implements SignetClient {
       if (!cred) {
         return { allowed: false, reason };
       }
-      // Expired credentials are treated as absent — the capability is
-      // not currently usable — unless the send path refreshes the
-      // credential on use (OAuth access tokens), in which case an
-      // expired-but-present row is still a satisfied capability...
-      const expired = cred.expiresAt !== null && cred.expiresAt.getTime() <= Date.now();
-      if (expired) {
-        if (requirement.expiryRecoverable !== true) {
-          return { allowed: false, reason: `${reason} (expired)` };
-        }
-        // ...but only if the refresh can ACTUALLY run. A refreshable
-        // credential needs its refresh credential present
-        // (ensureFreshAccessToken throws MissingCredentialError on
-        // oauth_refresh_token otherwise). An expired access token with no
-        // refresh token cannot be refreshed → DENY; allowing it would
-        // just defer the failure to the adapter (GAP-F-001 follow-up #2).
-        if (requirement.refreshCredentialKey !== undefined) {
-          const refreshCred = await this.get(
-            args.tenantId,
-            requirement.vendor,
-            requirement.refreshCredentialKey,
-          );
-          if (!refreshCred) {
-            return {
-              allowed: false,
-              reason: `${reason} (expired, and no ${requirement.vendor}/${requirement.refreshCredentialKey} to refresh it)`,
-            };
+      // A credential with an expiry is unusable once it lapses — UNLESS the
+      // send path refreshes it on use (OAuth access tokens, expiryRecoverable).
+      //
+      // PARITY with ensureFreshAccessToken (token-refresh.ts, bcee77cdbd03): a
+      // refreshable credential within the SAME refresh window WILL be refreshed
+      // at dispatch, and that refresh REQUIRES the refresh credential. So a
+      // near-expiry access token with no refresh token must be DENIED here, not
+      // passed and then failed at the adapter (ensureFreshAccessToken throws
+      // MissingCredentialError on oauth_refresh_token). A non-refreshable
+      // credential is usable until it is ACTUALLY expired.
+      if (cred.expiresAt !== null) {
+        if (requirement.expiryRecoverable === true) {
+          const msToExpiry = cred.expiresAt.getTime() - Date.now();
+          if (
+            msToExpiry < DEFAULT_REFRESH_WINDOW_MS &&
+            requirement.refreshCredentialKey !== undefined
+          ) {
+            const refreshCred = await this.get(
+              args.tenantId,
+              requirement.vendor,
+              requirement.refreshCredentialKey,
+            );
+            if (!refreshCred) {
+              // An already-lapsed token reads 'expired'; a still-valid token
+              // inside the refresh window reads 'within the refresh window'.
+              const phase = msToExpiry <= 0 ? 'expired' : 'within the refresh window';
+              return {
+                allowed: false,
+                reason: `${reason} (${phase}, and no ${requirement.vendor}/${requirement.refreshCredentialKey} to refresh it)`,
+              };
+            }
           }
+        } else if (cred.expiresAt.getTime() <= Date.now()) {
+          return { allowed: false, reason: `${reason} (expired)` };
         }
       }
       return { allowed: true };

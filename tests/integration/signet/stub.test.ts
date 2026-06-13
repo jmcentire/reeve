@@ -323,3 +323,75 @@ describe('SignetStub end-to-end', () => {
     expect(await signet.list(tenantB.id)).toHaveLength(1);
   });
 });
+
+describe('SignetStub preflight — OAuth refresh-window parity (bcee77cdbd03)', () => {
+  // The preflight must use the SAME refresh window as ensureFreshAccessToken: a
+  // near-expiry refreshable access token with NO refresh token cannot be
+  // refreshed at dispatch, so it must be DENIED at preflight (fail-closed)
+  // rather than pass here and fail at the adapter.
+  const near = () => new Date(Date.now() + 2 * 60 * 1000); // 2 min: inside the 5-min window
+  const far = () => new Date(Date.now() + 60 * 60 * 1000); // 1 hour: comfortably valid
+
+  it('DENIES a near-expiry access token with NO refresh token (parity with ensureFreshAccessToken)', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'ya29.x',
+      expiresAt: near(),
+    });
+    const r = await signet.preflight({ tenantId: tenant.id, actionType: 'send_email_reply' });
+    expect(r.allowed).toBe(false);
+    expect(r.reason).toMatch(/within the refresh window/);
+  });
+
+  it('ALLOWS a near-expiry access token when the refresh token IS present (it will refresh)', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'ya29.x',
+      expiresAt: near(),
+    });
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_refresh_token',
+      value: '1//refresh',
+    });
+    const r = await signet.preflight({ tenantId: tenant.id, actionType: 'send_email_reply' });
+    expect(r.allowed).toBe(true);
+  });
+
+  it('ALLOWS a comfortably-valid access token even with no refresh token (outside the window)', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'ya29.x',
+      expiresAt: far(),
+    });
+    const r = await signet.preflight({ tenantId: tenant.id, actionType: 'send_email_reply' });
+    expect(r.allowed).toBe(true);
+  });
+
+  it('still DENIES an already-expired access token with no refresh token', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'ya29.x',
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    const r = await signet.preflight({ tenantId: tenant.id, actionType: 'send_email_reply' });
+    expect(r.allowed).toBe(false);
+  });
+});

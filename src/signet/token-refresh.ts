@@ -12,7 +12,10 @@ import type { OauthProvider } from '../adapters/oauth/interface.js';
 import type { TenantId } from '../domain/types.js';
 import type { SignetClient } from './interface.js';
 
-const DEFAULT_REFRESH_WINDOW_MS = 5 * 60 * 1000;
+// Exported so the F-001 capability preflight (signet/stub.ts) can deny using
+// the SAME window: a near-expiry access token with no refresh token must fail
+// preflight, not pass and then fail here at dispatch (kindex bcee77cdbd03).
+export const DEFAULT_REFRESH_WINDOW_MS = 5 * 60 * 1000;
 
 export interface EnsureFreshTokenArgs {
   readonly tenantId: TenantId;
