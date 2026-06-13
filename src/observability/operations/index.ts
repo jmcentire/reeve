@@ -21,4 +21,4 @@ export type {
   RecoveryProbeOutcome,
   RecoveryStrategy,
 } from './types.js';
-export { OperationOwnershipLost } from './types.js';
+export { OperationOwnershipLost, RecoverableDispatchError } from './types.js';

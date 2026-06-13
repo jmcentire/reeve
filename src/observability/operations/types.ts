@@ -70,6 +70,11 @@ export type OperationDefinition = {
 // instead of failed/retried.
 export type OperationExecutionContext = {
   readonly markDispatchAttempted: () => Promise<void>;
+  // Persist recovery-relevant state before the next irreversible step.
+  // The patch is merged into operation_manifest.payload and is guarded by
+  // current_owner, so another actor cannot overwrite a claimed operation's
+  // recovery cursor.
+  readonly updatePayload: (patch: Readonly<Record<string, unknown>>) => Promise<void>;
 };
 
 export type ManifestRow = {
@@ -101,4 +106,12 @@ export class OperationOwnershipLost extends Error {
   ) {
     super(`operations: ownership lost for op_id=${opId} owner=${owner}; another actor has the row`);
   }
+}
+
+// Thrown only when an operation crossed an irreversible vendor boundary but
+// persisted enough vendor cursor state to resume safely under an explicit
+// vendor-backed reconcile strategy. The manifest remains in_flight for the
+// reconciler instead of being terminalized as ambiguous.
+export class RecoverableDispatchError extends Error {
+  override readonly name = 'RecoverableDispatchError';
 }

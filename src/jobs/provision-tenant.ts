@@ -27,7 +27,9 @@
 import type { TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
 import {
+  type OperationExecutionContext,
   OperationOwnershipLost,
+  RecoverableDispatchError,
   type RecoveryProbeOutcome,
   recordOperation,
   registerOperation,
@@ -44,14 +46,13 @@ const DEFAULT_API_BASE = 'https://api.telnyx.com';
 // before the vault write) LOSES the manifest claim instead of ordering a
 // SECOND, billed number.
 //
-// GAP-F-014: recovery is `check_then_retry`. The probe asks the
+// GAP-F-014: recovery is vendor-backed `reconcile`. The probe asks the
 // authoritative sources whether the number already landed: the vault
-// sender_number key (the local "this tenant is wired" signal) OR Telnyx
-// (does the tenant's Messaging Profile already have an assigned number).
-// Either present → 'done', no re-order. Absent → 'not_started', and the
-// reconciler re-runs provisionTenantNumber — which itself does
-// check-then-order (findAssignedNumber before searching), so even the
-// re-run cannot order a second number. No double side effect.
+// sender_number key (the local "this tenant is wired" signal), Telnyx
+// assignment state, or the persisted ordered phone cursor. Either present
+// → a safe continuation that never orders again. Absent before any order
+// cursor → 'not_started'. A post-order state that cannot be proven is
+// 'unknown' and quarantines rather than buying another number.
 export const PROVISION_NUMBER_OP_KIND = 'reeve.tenant.provision.number';
 
 function provisionOpId(tenantId: TenantId): string {
@@ -66,6 +67,37 @@ function readProvisionPayload(
   if (typeof tenantId !== 'string') return null;
   if (typeof messagingProfileId !== 'string') return null;
   return { tenantId: tenantId as TenantId, messagingProfileId };
+}
+
+type ProvisionOrderCursor = {
+  readonly candidatePhoneNumber?: string;
+  readonly orderedPhoneNumber?: string;
+  readonly orderedPhoneNumberId?: string;
+  readonly orderPhase?: 'order_requested' | 'ordered';
+};
+
+function readProvisionOrderCursor(
+  payload: Readonly<Record<string, unknown>>,
+): ProvisionOrderCursor {
+  const cursor: {
+    candidatePhoneNumber?: string;
+    orderedPhoneNumber?: string;
+    orderedPhoneNumberId?: string;
+    orderPhase?: 'order_requested' | 'ordered';
+  } = {};
+  if (typeof payload.candidatePhoneNumber === 'string') {
+    cursor.candidatePhoneNumber = payload.candidatePhoneNumber;
+  }
+  if (typeof payload.orderedPhoneNumber === 'string') {
+    cursor.orderedPhoneNumber = payload.orderedPhoneNumber;
+  }
+  if (typeof payload.orderedPhoneNumberId === 'string') {
+    cursor.orderedPhoneNumberId = payload.orderedPhoneNumberId;
+  }
+  if (payload.orderPhase === 'order_requested' || payload.orderPhase === 'ordered') {
+    cursor.orderPhase = payload.orderPhase;
+  }
+  return cursor;
 }
 
 // GAP-F-014: deps the reconciler can't build from a payload. Injected by
@@ -97,6 +129,7 @@ export async function probeProvisionRecovery(
 ): Promise<RecoveryProbeOutcome> {
   const parsed = readProvisionPayload(payload);
   if (!parsed) return 'unknown';
+  const cursor = readProvisionOrderCursor(payload);
   const signet = provisionReconcileSignet;
   if (signet) {
     const existing = await signet.get(parsed.tenantId, VENDOR, SENDER_NUMBER_KEY);
@@ -113,9 +146,35 @@ export async function probeProvisionRecovery(
       // report not_started so the reconciler completes the vault write.
       return 'not_started';
     }
+    if (cursor.orderedPhoneNumberId && cursor.orderedPhoneNumber) {
+      // The order response was durably recorded before assignment. The
+      // reconciler can safely resume assign -> vault without another order.
+      return 'not_started';
+    }
+    if (cursor.candidatePhoneNumber) {
+      const owned = await client.findOwnedNumberByPhoneNumber({
+        phoneNumber: cursor.candidatePhoneNumber,
+      });
+      if (owned) {
+        // We crashed after the vendor accepted the order but before the
+        // returned id was persisted. The candidate is now owned by this
+        // account, so the executor can persist/use the id and continue.
+        return 'not_started';
+      }
+    }
   }
   if (!signet && !client) return 'unknown';
-  // Vault empty and (if we have a client) Telnyx has nothing assigned:
+  // A cursor means we crossed the order boundary (or were about to). If
+  // Telnyx cannot prove the candidate now, do not buy another number.
+  if (
+    cursor.orderPhase ||
+    cursor.candidatePhoneNumber ||
+    cursor.orderedPhoneNumber ||
+    cursor.orderedPhoneNumberId
+  ) {
+    return 'unknown';
+  }
+  // Vault empty and Telnyx has nothing assigned, with no order cursor:
   // the order never happened. Safe to re-run.
   return 'not_started';
 }
@@ -131,7 +190,7 @@ export function registerProvisionNumberOpKind(): void {
     // re-run after a crash reuses the already-ordered number rather than
     // ordering a second. Only reached when probeProvisionRecovery returns
     // 'not_started'.
-    execute: async (payload) => {
+    execute: async (payload, context) => {
       const parsed = readProvisionPayload(payload);
       if (!parsed) {
         throw new Error('reeve.tenant.provision.number: reconcile payload missing tenantId');
@@ -148,7 +207,10 @@ export function registerProvisionNumberOpKind(): void {
       // reconciler ALREADY owns the in_flight manifest row, so going
       // through provisionTenantNumber (which re-claims via recordOperation)
       // would lose the claim. orderAssignAndStore is the same irreversible
-      // core, with the same check-then-order guard.
+      // core, with the same durable order cursor + check-then-order guard.
+      if (!context) {
+        throw new Error('reeve.tenant.provision.number: reconcile context missing');
+      }
       await orderAssignAndStore({
         tenantId: parsed.tenantId,
         areaCode: null,
@@ -157,9 +219,11 @@ export function registerProvisionNumberOpKind(): void {
         messagingProfileId: parsed.messagingProfileId,
         callControlAppId:
           typeof payload.callControlAppId === 'string' ? payload.callControlAppId : '',
+        payload,
+        context,
       });
     },
-    recovery: { kind: 'check_then_retry', check: probeProvisionRecovery },
+    recovery: { kind: 'reconcile', reconcile: probeProvisionRecovery },
   });
   provisionOpRegistered = true;
 }
@@ -244,7 +308,7 @@ export async function provisionTenantNumber(
       opKind: PROVISION_NUMBER_OP_KIND,
       tenantId,
       payload: { tenantId, messagingProfileId, callControlAppId },
-      fn: async () =>
+      fn: async (payload, context) =>
         orderAssignAndStore({
           tenantId,
           areaCode: args.areaCode ?? null,
@@ -252,6 +316,8 @@ export async function provisionTenantNumber(
           signet,
           messagingProfileId,
           callControlAppId,
+          payload,
+          context,
         }),
     });
   } catch (err) {
@@ -290,8 +356,11 @@ async function orderAssignAndStore(args: {
   signet: SignetClient;
   messagingProfileId: string;
   callControlAppId: string;
+  payload: Readonly<Record<string, unknown>>;
+  context: OperationExecutionContext;
 }): Promise<ProvisionTenantResult> {
-  const { tenantId, client, signet, messagingProfileId, callControlAppId } = args;
+  const { tenantId, client, signet, messagingProfileId, callControlAppId, payload, context } = args;
+  const cursor = readProvisionOrderCursor(payload);
 
   // GAP-F-007b: check-then-order. Before searching/ordering a NEW number,
   // ask Telnyx whether this tenant's Messaging Profile already has a
@@ -318,29 +387,70 @@ async function orderAssignAndStore(args: {
     };
   }
 
-  const candidate = await client.searchAvailableNumber({
-    countryCode: 'US',
-    areaCode: args.areaCode,
-  });
+  let candidate = cursor.orderedPhoneNumber ?? cursor.candidatePhoneNumber;
+  let phoneNumberId = cursor.orderedPhoneNumberId;
+
   if (!candidate) {
-    throw new Error(
-      `provisionTenantNumber: no available numbers found (areaCode=${args.areaCode ?? 'any'})`,
-    );
+    const searched = await client.searchAvailableNumber({
+      countryCode: 'US',
+      areaCode: args.areaCode,
+    });
+    if (!searched) {
+      throw new Error(
+        `provisionTenantNumber: no available numbers found (areaCode=${args.areaCode ?? 'any'})`,
+      );
+    }
+    candidate = searched;
+    await context.updatePayload({
+      candidatePhoneNumber: candidate,
+      orderPhase: 'order_requested',
+    });
   }
 
-  const ordered = await client.orderNumber({ phoneNumber: candidate });
-  await client.assignNumber({
-    phoneNumberId: ordered.phoneNumberId,
-    messagingProfileId,
-    callControlAppId,
-  });
+  if (!phoneNumberId) {
+    const owned = await client.findOwnedNumberByPhoneNumber({ phoneNumber: candidate });
+    if (owned) {
+      phoneNumberId = owned.phoneNumberId;
+      await context.updatePayload({
+        orderedPhoneNumber: owned.phoneNumber,
+        orderedPhoneNumberId: owned.phoneNumberId,
+        orderPhase: 'ordered',
+      });
+    } else if (cursor.orderPhase || cursor.candidatePhoneNumber || cursor.orderedPhoneNumber) {
+      throw new Error(
+        `provisionTenantNumber: prior order candidate ${candidate} is not visible in Telnyx; refusing to order a second number`,
+      );
+    } else {
+      await context.markDispatchAttempted();
+      const ordered = await client.orderNumber({ phoneNumber: candidate });
+      phoneNumberId = ordered.phoneNumberId;
+      await context.updatePayload({
+        orderedPhoneNumber: candidate,
+        orderedPhoneNumberId: phoneNumberId,
+        orderPhase: 'ordered',
+      });
+    }
+  }
 
-  await signet.put({
-    tenantId,
-    vendor: VENDOR,
-    credentialKey: SENDER_NUMBER_KEY,
-    value: candidate,
-  });
+  try {
+    await client.assignNumber({
+      phoneNumberId,
+      messagingProfileId,
+      callControlAppId,
+    });
+
+    await signet.put({
+      tenantId,
+      vendor: VENDOR,
+      credentialKey: SENDER_NUMBER_KEY,
+      value: candidate,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new RecoverableDispatchError(
+      `provisionTenantNumber: ordered phone ${candidate} (${phoneNumberId}) is durable but assign/vault step failed: ${message}`,
+    );
+  }
 
   logger.info(
     { tenantId, phoneNumber: candidate, messagingProfileId, callControlAppId },
@@ -351,7 +461,7 @@ async function orderAssignAndStore(args: {
     phoneNumber: candidate,
     messagingProfileId,
     callControlAppId,
-    phoneNumberId: ordered.phoneNumberId,
+    phoneNumberId,
     alreadyProvisioned: false,
   };
 }
@@ -389,6 +499,12 @@ export interface TelnyxProvisioningClient {
   // number instead of ordering a second.
   findAssignedNumber(args: {
     messagingProfileId: string;
+  }): Promise<{ phoneNumber: string; phoneNumberId: string } | null>;
+  // GAP-F-007d: probe a purchased-but-unassigned candidate by E.164 phone
+  // number. Used when a process dies after Telnyx accepts an order but
+  // before the returned phone id is durably recorded.
+  findOwnedNumberByPhoneNumber(args: {
+    phoneNumber: string;
   }): Promise<{ phoneNumber: string; phoneNumberId: string } | null>;
   orderNumber(args: { phoneNumber: string }): Promise<{ phoneNumberId: string }>;
   assignNumber(args: {
@@ -496,6 +612,19 @@ export class RestTelnyxProvisioningClient implements TelnyxProvisioningClient {
   }): Promise<{ phoneNumber: string; phoneNumberId: string } | null> {
     const params = new URLSearchParams();
     params.set('filter[messaging_profile_id]', args.messagingProfileId);
+    params.set('page[size]', '1');
+    const json = await this.getJson<{
+      data: ReadonlyArray<{ id: string; phone_number: string }>;
+    }>(`/v2/phone_numbers?${params.toString()}`);
+    const hit = json.data[0];
+    return hit ? { phoneNumber: hit.phone_number, phoneNumberId: hit.id } : null;
+  }
+
+  async findOwnedNumberByPhoneNumber(args: {
+    phoneNumber: string;
+  }): Promise<{ phoneNumber: string; phoneNumberId: string } | null> {
+    const params = new URLSearchParams();
+    params.set('filter[phone_number]', args.phoneNumber);
     params.set('page[size]', '1');
     const json = await this.getJson<{
       data: ReadonlyArray<{ id: string; phone_number: string }>;
