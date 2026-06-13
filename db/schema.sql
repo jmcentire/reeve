@@ -4780,7 +4780,7 @@ ALTER TABLE public.tickets ENABLE ROW LEVEL SECURITY;
 -- Name: tickets tickets_tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY tickets_tenant_isolation ON public.tickets USING ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid)) WITH CHECK ((tenant_id = (current_setting('app.current_tenant_id'::text, true))::uuid));
+CREATE POLICY tickets_tenant_isolation ON public.tickets USING ((tenant_id = public.app_current_tenant_id())) WITH CHECK ((tenant_id = public.app_current_tenant_id()));
 
 
 --
@@ -4881,4 +4881,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260613075422'),
     ('20260613075500'),
     ('20260613081446'),
-    ('20260613083707');
+    ('20260613083707'),
+    ('20260613102802');

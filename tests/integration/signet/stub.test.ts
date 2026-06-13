@@ -213,11 +213,12 @@ describe('SignetStub end-to-end', () => {
     expect(result.reason).toContain('expired');
   });
 
-  it('preflight allows an expired-but-refreshable OAuth token (recovered on send)', async () => {
+  it('preflight allows an expired-but-refreshable OAuth token WHEN a refresh token is present', async () => {
     const tenant = await createTestTenant();
     const signet = getSignet();
     // Expired access token — the email send path refreshes it from the
-    // stored refresh token, so its presence still satisfies the gate.
+    // stored refresh token, so its presence still satisfies the gate AS
+    // LONG AS the refresh token is also there (GAP-F-001 follow-up #2).
     await signet.put({
       tenantId: tenant.id,
       vendor: 'google',
@@ -225,11 +226,75 @@ describe('SignetStub end-to-end', () => {
       value: 'ya29.stale',
       expiresAt: new Date(Date.now() - 60_000),
     });
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_refresh_token',
+      value: 'rt.fresh',
+    });
     const result = await signet.preflight({
       tenantId: tenant.id,
       actionType: 'send_email_reply',
     });
     expect(result.allowed).toBe(true);
+  });
+
+  it('preflight DENIES an expired OAuth token when NO refresh token is present', async () => {
+    // GAP-F-001 follow-up #2: an expired access token with no
+    // oauth_refresh_token cannot be refreshed (ensureFreshAccessToken
+    // would throw MissingCredentialError). Allowing it would just defer
+    // the failure to the adapter, so the gate must DENY it here.
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'ya29.stale',
+      expiresAt: new Date(Date.now() - 60_000),
+    });
+    // No oauth_refresh_token for this tenant.
+    const result = await signet.preflight({
+      tenantId: tenant.id,
+      actionType: 'send_email_reply',
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain('expired');
+    expect(result.reason).toContain('oauth_refresh_token');
+  });
+
+  it('preflight allows a present, UNEXPIRED OAuth token without a refresh token', async () => {
+    // The refresh-token requirement applies ONLY to the expired case.
+    // A present + unexpired access token is usable as-is.
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'ya29.fresh',
+      expiresAt: new Date(Date.now() + 60 * 60_000),
+    });
+    const result = await signet.preflight({
+      tenantId: tenant.id,
+      actionType: 'send_email_reply',
+    });
+    expect(result.allowed).toBe(true);
+  });
+
+  it('DENY-BY-DEFAULT: preflight denies an unclassified action type (fail closed)', async () => {
+    // An action type this build does not classify must NOT ship
+    // ungoverned. preflight returns allowed:false with a reason naming
+    // the unrecognized type (GAP-F-001 follow-up #1).
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    const result = await signet.preflight({
+      tenantId: tenant.id,
+      actionType: 'totally_unknown_action',
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain('unclassified action type');
+    expect(result.reason).toContain('totally_unknown_action');
   });
 
   it('credentials in tenant A are invisible to tenant B (RLS)', async () => {

@@ -413,6 +413,48 @@ describe('shipOutboundActions', () => {
     expect(stored.disposition).toBe('approved');
   });
 
+  it('DENY-BY-DEFAULT: refuses an unclassified action type with zero vendor calls', async () => {
+    // GAP-F-001 follow-up #1: an action type the capability map does not
+    // classify must fail CLOSED at the ship-time gate. Uses the REAL
+    // getSignet() (not a stub) so the deny-by-default preflight is what
+    // blocks it. The action ends 'failed' with the unclassified reason and
+    // the vendor sender records zero calls.
+    const tenant = await createTestTenant();
+    const operator = await createOperator(tenant.id, {
+      email: 'denybydefault@example.com',
+      displayName: 'Op',
+    });
+    const action = await createAction(tenant.id, {
+      proposedBy: 'collections',
+      // A type no role/plugin registered and the capability map does not
+      // classify — exactly the "new/unclassified action type" case.
+      actionType: 'wire_funds_to_offshore_account',
+      reviewClass: 'sensitive',
+      confidence: 0.9,
+      payload: { amountCents: 100000 },
+    });
+    await decideAction(tenant.id, action.id, {
+      disposition: 'approved',
+      operatorId: operator.id,
+    });
+
+    const sender = new StubSender();
+    const result = await shipOutboundActions({ emailSender: sender });
+
+    // Zero vendor calls — the gate short-circuited before any dispatch.
+    expect(sender.sends.filter((s) => s.tenantId === tenant.id)).toHaveLength(0);
+
+    // The action ends failed with the unclassified-type reason.
+    const ourErr = result.errors.find((e) => e.actionId === action.id);
+    expect(ourErr?.error).toContain('signet capability denied at ship time');
+    expect(ourErr?.error).toContain('unclassified action type');
+    expect(ourErr?.error).toContain('wire_funds_to_offshore_account');
+
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('failed');
+    expect(stored.shippedAt).toBeNull();
+  });
+
   it('ships fail when payload is missing required fields', async () => {
     const tenant = await createTestTenant();
     const action = await approvedAction(tenant.id, {
