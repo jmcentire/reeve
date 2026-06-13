@@ -1,0 +1,48 @@
+# Reeve — Competitive Landscape & Adjacency Scan (Gemini)
+
+> Reference input for Reeve, saved 2026-06-13. Gemini's competitive scan of Reeve's
+> adjacencies, organized as four "rings" plus an expansion read. Verbatim; lightly cleaned.
+> Bears directly on the live-voice question and validates the governed-loop moat thesis.
+
+---
+
+The field has sorted itself into four rings, and the most important finding is that the two biggest incumbents are now using Reeve's exact vocabulary. Here's the map, then the read on where the edges are.
+
+## Ring 1 — the direct collision: FSM incumbents adding AI agents
+
+Jobber shipped an AI Receptionist in August 2025 that answers calls and texts 24/7, matches caller ID to client profiles, books visits, and texts back hang-ups; its CTO frames the company as "evolving from being our customers' most trusted software to becoming their most trusted employee," and it had handled more than 200,000 conversations within months. That "trusted employee" line is almost word-for-word Reeve's "accountable colleague" vision. Housecall Pro counters with an "AI Team that books jobs, handles admin tasks, and surfaces insights" plus 24/7 answering. Both gate it behind premium tiers (Jobber's is on the $599/month Plus plan or a $99/month add-on), and ServiceTitan occupies the enterprise end. These three matter most because they already own the system of record and the distribution. The opening against them is documented and sharp: a contractor teardown notes that "all-in-one AI" from the incumbents is really just phone AI, handling only calls to the business number while Facebook, Thumbtack, Google Maps chat, and Angi leads still require manual monitoring, and that the robotic voice quality turns off high-paying older homeowners. Their AI is bolted onto a dashboard the operator still drives; it is not a governed full loop.
+
+## Ring 2 — the crowded front-of-funnel: pure-play AI voice receptionists for trades
+
+This is the densest and fastest-moving category, and it overlaps precisely with Reeve's most-deferred capability. The field includes Goodcall, Rosie, Sameday, ServiceAgent, Avoca, Netic, MyBusinessFlow, Dialzara, NextPhone, AgentZap, My AI Front Desk, RealVoice, CallCow, Autocalls, plus the older human-plus-AI hybrids Smith.ai, Ruby, and AnswerForce. They differentiate on three axes: voice naturalness (Rosie wins on natural voice and learns from your Google Business Profile and website; Goodcall leans on customizable logic flows and "skills"), pricing model (Goodcall requires its own numbers, no porting, no SMS, but is HIPAA-compliant with unlimited minutes), and scope. On scope, the telling split is that call-only tools like Sameday and ServiceAgent handle inbound but don't generate leads, while MyBusinessFlow bundles AI voice with website-building and local SEO to drive demand, and Avoca is an omnichannel AI workforce targeting larger operations and franchises rather than mid-market contractors. The reason this category is on fire: home-service businesses miss 27–62% of calls because technicians are on job sites, and a missed call carries an 85% chance the customer calls a competitor next. The structural weakness across all of them is the same line the incumbents share: they can tell a customer you're available, but they struggle to deeply integrate with your schedule and payment workflows to actually book the revenue without human intervention later. They own the answer; they don't own the loop.
+
+## Ring 3 — the adjacent extenders: reputation and CX platforms growing "AI employees"
+
+Podium and Birdeye are the anchors. Podium's "AI Employee" responds to leads, manages conversations, and requests reviews across SMS, web chat, and messaging, but its agent "Jerry" reportedly performs only lightweight tasks limited to chat and appointment scheduling, and its entry tier is $399. Birdeye runs a multi-agent BirdAI with a Review Generation Agent and a Review Response Agent included across tiers. Around them sit Reputation, SOCi, Yext, Broadly, and the cheaper NiceJob at $75/month. These skew multi-location and marketing-led, a different shape from Reeve, but they are colonizing the same "AI employee for local business" language and they own the review layer that sits at the end of Reeve's loop.
+
+## Ring 4 — the build layer Reeve already stands on: voice AI infrastructure
+
+Vapi, Bland, Retell, and Telnyx are the substrate. Vapi is the bring-your-own-everything orchestration layer at about $0.05/minute; Bland targets outbound at scale; Retell leads on latency, and Telnyx is the one carrier-owned, fully-managed option at about $0.06/minute, while Retell, Vapi, and the rest depend on third-party telephony routed through Twilio or Telnyx. Reeve's paradigm page already names Telnyx as its adapter, so this ring is a supplier, not a competitor, and not a direction to expand into: it is commodity, capital-intensive, and the carrier-owned player wins.
+
+## The appointment-led parallel
+
+One more pattern worth stating because it governs the expansion logic: the appointment-led world (Square, Vagaro, Fresha, GlossGenius, Boulevard, Mindbody, Zenoti, Booksy) has the identical structure to the trades. The booking platform owns the calendar and payments, and AI receptionists like AIRA and AgentZap bolt onto Vagaro, Booksy, Square, and Fresha to answer calls and check real-time availability, driven by the fact that 46% of salon bookings happen outside operating hours. Same shape, same gap, same bolt-on dynamic.
+
+## The expansion read
+
+The white space Reeve occupies is real and currently uncontested in its pure form: nobody else is building a *governed full loop with earned autonomy*. Every competitor is one of three other things — an incumbent bolting AI onto a dashboard, a voice point-solution at the front of the funnel, or a reputation platform extending sideways — and all of them are autonomous-from-day-one. The documented failure modes of that posture (robotic voice losing premium work, AI taking wrong actions, "glorified answering machine") are precisely what the trust architecture is designed to prevent. The competitive scan validates the vision bet more than it threatens it.
+
+But the ledge is narrow in two specific ways. First, the incumbents have distribution and are already using "trusted employee" verbatim, so the positioning is crowded with Reeve's own words before Reeve has shipped. Second, and more concrete, the single most-demanded capability in the entire space is live voice answering, and it is Reeve's most-deferred feature. That isn't an expansion direction; it's table stakes Reeve already plans, and the strategic question is only whether to ship it before or after the trust architecture has proven itself as the wedge. Shipping it early means competing head-on with fifteen funded voice startups on their best axis; shipping it late means continuing to lose the missed-call race that is the highest-ROI problem in the trades.
+
+Of the genuine expansion directions, **reviews and reputation** is the strongest candidate and the one I'd push hardest. It is the literal last beat of the loop Reeve already runs, it carries the strongest sourcing of any pain in the space, every incumbent monetizes it, Podium's own AI employee is reportedly thin at it, and Reeve already holds the two assets it requires: the post-invoice trigger and the operator's voice. It is a cheap bolt-on that compounds the moat rather than stretching it. **Appointment-led verticals** are worth keeping on the list (they're already there) but not worth leading with, because deposits and no-show control — which would be Reeve's natural edge given the Stripe Connect merchant-of-record position — are already solved natively by the booking platforms in that world; the edge is thinner than in the trades. **Lead-gen and SEO** is the direction to resist for now despite the pull from tools like MyBusinessFlow, because it's a different company and the docs independently validated deferring it; it's the eventual platform direction, not the next one. And **voice infrastructure** is the direction to actively avoid.
+
+The honest one-line version: Reeve's architecture is the differentiator and it's uncontested, but its feature surface is behind on the one capability everyone wants, and its tagline is already taken. Expand into reviews to compound the loop, treat live voice as overdue table stakes rather than expansion, and leave the infra and demand-gen rings alone.
+
+---
+
+## Reeve implications (annotation)
+
+- **Validates the bounded-scope thesis:** the moat is the *governed full loop with earned autonomy* — exactly what the proving ground aims to prove real. Every competitor is autonomous-from-day-one (the failure mode the phase model + hypervisor exist to prevent). Proving containment is real = proving the one uncontested thing.
+- **Live voice:** confirmed as the most-demanded capability AND Reeve's most-deferred. WITHIN the bounded proving-ground scope (Jeremy-as-tenant, Speaker pilot) it stays a declared non-goal — the proving ground doesn't need to win the missed-call race. The scan's "ship before/after the wedge proves out" question is a *go-to-market* decision for later, not a proving-ground decision.
+- **Reviews/reputation** = strongest eventual expansion (last beat of the loop; Reeve already holds the post-invoice trigger + operator voice). Note for the post-proving-ground roadmap, NOT the bounded artifact.
+- **Positioning:** "trusted employee / accountable colleague" is now used verbatim by Jobber + Podium. If Reeve ever markets, the differentiator to lead with is *earned autonomy / governed loop*, not "AI employee."
