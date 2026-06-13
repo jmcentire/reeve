@@ -240,3 +240,31 @@ The work is successful only if it produces:
 1. A Signet-ready dual-axis authority model: phase versus safety suspension.
 2. A Pact-ready methodology for defensible AI claims: exogenous corpus, replay/live split, drift canary, evidence packs, and author-not-meter evaluation.
 3. A runnable AI-director protocol for Jeremy, Wander, and MEA: SPEC / STEER / DIAGNOSE / UNBLOCK, adversarial agent pairing, and intervention provenance.
+
+---
+
+## Scope Amendment — 2026-06-13 (Jeremy): Admin + Self-Serve added as goals
+
+Jeremy directed that the **admin console** and **self-serve tenant signup** are now in-scope **goals**, not deferred. This amends the Non-Goals and Honest-Claim-Boundary sections above.
+
+**Promoted from non-goal to goal:**
+- Full super-admin / admin console: tenant provisioning + lifecycle, plan/billing management, support impersonation, cross-tenant health.
+- Self-serve tenant signup wired to existing billing.
+
+**Cascade — what self-serve necessarily pulls back in (flagged for sound sequencing):**
+- Real multiple tenants → **per-tenant credential custody + rotation** is no longer deferrable (was the deferred GAP-006 / "designed-not-built").
+- A real tenant-onboarding flow (sign up → provision → configure policy envelope → activate billing) built on the **same provisioning core**.
+- Multi-tenant operational hardening (noisy-neighbor, connection-pool exhaustion) moves from "explicit N=1 gap" toward "must-test."
+- "Tenant two+" is now expected, not a future decision.
+
+**DECISION (Jeremy, 2026-06-13): FULL SaaS product surface.** Sim sharpened the fork (internal-tooling vs product-surface); Jeremy chose the full product surface — signup + billing + onboarding UX + trials + dunning + support tooling. **Reeve is now a production multi-tenant SaaS that Jeremy intends to sell**, not only a proving ground. The bounded-proving-ground frame relaxes accordingly (this reverses the earlier "not a time sink / one tenant" scope, made with eyes open).
+
+**What survives the reframe — now the trustworthy FOUNDATION, not the whole deliverable:** the three transferable extractables, the containment spine (the 6 findings made real), dual-axis authority, the append-only audit chain, and the operational-readiness pack. These are exactly what make a real SaaS *trustworthy*, and per the competitive scan they are the moat — so they are the non-negotiable base layer, **built first**.
+
+**Sound sequencing (still holds, now more important):** ONE provisioning core serves both super-admin and self-serve; **self-serve gates on (spine proven real + per-tenant key custody built)** — opening self-serve onto an unproven containment spine is the exact failure the architecture exists to prevent. Build order: **foundation** (spine + dual-axis + audit + per-tenant key custody + multi-tenant hardening + operational-readiness) → **provisioning core** → **super-admin console** → **self-serve** (signup + billing + onboarding + trials/dunning + support). Jeremy-as-tenant-#1 (Speaker) is the dogfood pilot that proves the loop before self-serve opens to real customers.
+
+**Re-enters scope (real customers handle real PII):** compliance posture — privacy policy / ToS / DPA + per-vertical obligations — to be scoped with Codex.
+
+**Still non-goals (unless Jeremy decides otherwise):** live conversational voice, routing/windshield-time, marketing/SEO/lead-gen, reviews automation, inventory, deep project management, and vertical breadth beyond the launch set.
+
+Detailed architecture + the v1 launch boundary are under Claude+Codex review (see the `reeve` coord thread).
