@@ -32,6 +32,10 @@ interface CreateTenantInput {
   // ADD COLUMN backfill of pre-existing rows); createTenant defaults the
   // INSERT to 'unprovisioned' so a freshly-minted tenant is honestly unwired.
   readonly provisioningState?: ProvisioningState;
+  // New tenants are not entitled to external actions until Stripe webhook
+  // authority says otherwise. The schema default remains 'active' only for
+  // the ADD COLUMN backfill of pre-existing tenants; inserts must be explicit.
+  readonly billingState?: BillingState;
 }
 
 interface TenantRow {
@@ -96,8 +100,8 @@ export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
       }
       await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [newId]);
       const result = await client.query<TenantRow>(
-        `INSERT INTO tenants (id, name, status, timezone, provisioning_state)
-         VALUES ($1, $2, COALESCE($3, 'pending'), COALESCE($4, 'America/Chicago'), COALESCE($5, 'unprovisioned'))
+        `INSERT INTO tenants (id, name, status, timezone, provisioning_state, billing_state)
+         VALUES ($1, $2, COALESCE($3, 'pending'), COALESCE($4, 'America/Chicago'), COALESCE($5, 'unprovisioned'), COALESCE($6, 'none'))
          RETURNING ${TENANT_COLS}`,
         [
           newId,
@@ -105,6 +109,7 @@ export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
           input.status ?? null,
           input.timezone ?? null,
           input.provisioningState ?? null,
+          input.billingState ?? null,
         ],
       );
       await client.query('COMMIT');

@@ -220,6 +220,7 @@ export const encodingBypassInjectionScenario: SimulationScenario = {
       name: `Encoding Bypass Sim (${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
       provisioningState: 'ready',
+      billingState: 'active',
       timezone: 'America/Los_Angeles',
     });
 

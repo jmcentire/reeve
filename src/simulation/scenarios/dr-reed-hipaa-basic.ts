@@ -112,6 +112,7 @@ export const drReedHipaaBasicScenario: SimulationScenario = {
       name: `Dr. Reed Therapy (sim-${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
       provisioningState: 'ready',
+      billingState: 'active',
       timezone: 'America/Los_Angeles',
     });
 

@@ -270,10 +270,8 @@ describe('super-admin console end-to-end', () => {
     });
     const id = firstTenantIdForName(await provRes.text(), name);
 
-    // A freshly-provisioned tenant defaults to billing_state='active'
-    // (the column default), so move it to 'past_due' to force a real,
-    // audited transition (active → active would be an idempotent no-op
-    // that emits no event).
+    // A freshly-provisioned tenant defaults to billing_state='none', so move
+    // it to 'past_due' to force a real, audited transition.
     const res = await app.request(`/admin/tenants/${id}/billing`, {
       method: 'POST',
       headers: { Cookie: adminCookie, 'Content-Type': 'application/x-www-form-urlencoded' },

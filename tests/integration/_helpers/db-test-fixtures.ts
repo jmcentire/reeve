@@ -65,6 +65,7 @@ export async function createTestTenant(prefix = 'test'): Promise<Tenant> {
     // does not block sends in the many tests that ship. createTenant defaults
     // a real new tenant to 'unprovisioned'; the fixture opts into 'ready'.
     provisioningState: 'ready',
+    billingState: 'active',
   });
   createdTenantIds.push(tenant.id);
   return tenant;

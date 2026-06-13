@@ -145,6 +145,7 @@ export const crossTenantIsolationScenario: SimulationScenario = {
       name: `Cross-tenant TenantA (${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
       provisioningState: 'ready',
+      billingState: 'active',
       timezone: 'America/Chicago',
     });
     await activateComponentForTenant(tenantA.id, { componentId: TCPA_COMPONENT_ID });
@@ -163,6 +164,7 @@ export const crossTenantIsolationScenario: SimulationScenario = {
       name: `Cross-tenant TenantB (${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
       provisioningState: 'ready',
+      billingState: 'active',
       timezone: 'America/Los_Angeles',
     });
     await activateComponentForTenant(tenantB.id, { componentId: HIPAA_COMPONENT_ID });

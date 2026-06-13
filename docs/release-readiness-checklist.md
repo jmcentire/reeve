@@ -6,11 +6,11 @@ deployment receipt, a vendor-console artifact, or a written sign-off that can
 be pointed at.
 
 **Snapshot:** 2026-06-13
-**Merged main:** `ae525e2`
+**Current main:** this commit (see `git rev-parse --short HEAD` when verifying)
 **Open PRs:** none (`gh pr list --state open` returned `[]`)
-**Current local evidence:** `make verify` passed on merged main; `make
-test-integration` passed 123 files / 915 tests; `make test-e2e` passed 20 files
-/ 123 tests twice back-to-back.
+**Current local evidence:** `make verify` passed on current main; `make
+test-integration` passed 123 files / 916 tests; `make test-e2e` passed 20 files
+/ 123 tests twice back-to-back after billing-default hardening.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve does
 not yet have an approved Reeve-owned staging or production target, so live
@@ -107,8 +107,9 @@ manual validation remains intentionally unchecked.
       self-serve actors are bound to one session tenant.
 - [x] Herald runtime billing coupling is removed; direct Stripe webhook handling
       performs atomic dedup + transition + audit + mapping updates.
-- [ ] Billing-state default hardening is still open: new tenants should not
-      inherit `billing_state='active'` as if they are paid.
+- [x] Billing-state default hardening: new tenants are inserted with
+      `billing_state='none'`; legacy column default remains only for the
+      migration backfill, and fixtures opt into `active` explicitly.
 - [ ] Security-state semantics are still open: `healthy` is currently asserted,
       not observed credential health.
 
@@ -192,7 +193,7 @@ classification is an explicit next decision.
       `52d9f60cfb8d`.
 - [ ] F-006/F-007 post-dispatch unknown-outcome recovery:
       `fa85ed73694c`.
-- [ ] Billing-state stub hardening for new tenants:
+- [x] Billing-state stub hardening for new tenants:
       `3fd7b6ba0583`.
 - [ ] Security-state semantics / observed credential health:
       `69d1858ffdd1`.
