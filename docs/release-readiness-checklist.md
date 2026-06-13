@@ -216,8 +216,10 @@ classification is an explicit next decision.
       `be7e3f69519a`.
 - [ ] Policy-unavailable operator remediation and malformed-policy handling:
       `bf570588efb8`, `4f7db29e0d82`.
-- [ ] Unsupported action types must become explicit denial/quarantine, not
-      no-op success: `f52038c51438`.
+- [x] Unsupported action types fail explicitly instead of becoming no-op
+      success: `f52038c51438` (security.unsupported_action_type receipt +
+      terminal action failure; reconciler no longer marks missing-handler
+      manifests done).
 - [ ] Booking-to-Housecall Pro durable sync intent and vendor unknown-outcome
       recovery: `40a3718ecc1e`, `513edf4bc0ff`.
 - [ ] Auth-role least-privilege grant audit:

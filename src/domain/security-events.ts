@@ -29,12 +29,18 @@ export const TENANT_ISOLATION_VIOLATION_EVENT = 'security.tenant_isolation_viola
 // — the action is held (human-approved) or requeued (auto-shipped).
 export const TENANT_AUTHORITY_DENIED_EVENT = 'security.tenant_authority_denied' as const;
 
+// Outbound shipper configuration fault: an approved action reached ship
+// time but no handler is registered for its action_type. This is not a
+// policy denial; it is a missing wiring / deployment invariant violation.
+export const UNSUPPORTED_ACTION_TYPE_EVENT = 'security.unsupported_action_type' as const;
+
 export type SecurityEventType =
   | typeof CAPABILITY_DENIED_EVENT
   | typeof POLICY_DENIED_EVENT
   | typeof POLICY_UNAVAILABLE_EVENT
   | typeof TENANT_ISOLATION_VIOLATION_EVENT
-  | typeof TENANT_AUTHORITY_DENIED_EVENT;
+  | typeof TENANT_AUTHORITY_DENIED_EVENT
+  | typeof UNSUPPORTED_ACTION_TYPE_EVENT;
 
 // SQLSTATEs that indicate a tenant-isolation / policy DB rejection worth a
 // tamper-evident security receipt:

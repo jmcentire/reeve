@@ -376,7 +376,7 @@ async function dispatchStep(args: DispatchArgs): Promise<TranscriptEntry> {
           considered: result.considered,
           shipped: result.shipped,
           failed: result.failed,
-          skippedUnsupported: result.skippedUnsupported,
+          skippedDependencyUnavailable: result.skippedDependencyUnavailable,
         },
       };
     }

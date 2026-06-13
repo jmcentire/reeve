@@ -19,6 +19,7 @@ import type {
   TenantOutboundEmail,
   TenantOutboundResult,
 } from '../../../src/adapters/email/tenant-sender-interface.js';
+import { UNSUPPORTED_ACTION_TYPE_EVENT } from '../../../src/domain/security-events.js';
 import {
   OUTBOUND_SHIP_OP_KIND,
   __test_resetOutboundShipOpRegistration,
@@ -38,6 +39,7 @@ import {
   markActionShipped,
 } from '../../../src/persistence/actions.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
+import { listEvents } from '../../../src/persistence/events.js';
 import {
   claimAndStart,
   countByStatus,
@@ -106,6 +108,22 @@ async function approvedEmailAction(tenantId: Action['tenantId']): Promise<Action
     reviewClass: 'standard',
     confidence: 0.9,
     payload: { to: 'cust@example.com', subject: 'Re: hi', body: 'reply' },
+  });
+  await decideAction(tenantId, action.id, { disposition: 'approved', operatorId: operator.id });
+  return mustBeDefined(await getActionById(tenantId, action.id));
+}
+
+async function approvedUnhandledAction(tenantId: Action['tenantId']): Promise<Action> {
+  const operator = await createOperator(tenantId, {
+    email: `op-${Math.random().toString(36).slice(2, 8)}@example.com`,
+    displayName: 'Op',
+  });
+  const action = await createAction(tenantId, {
+    proposedBy: 'collections',
+    actionType: 'issue_refund',
+    reviewClass: 'sensitive',
+    confidence: 0.9,
+    payload: { amountCents: 100, customerId: 'fake' },
   });
   await decideAction(tenantId, action.id, { disposition: 'approved', operatorId: operator.id });
   return mustBeDefined(await getActionById(tenantId, action.id));
@@ -250,6 +268,34 @@ describe('GAP-F-014 — reconciler drains a stranded in_flight ship', () => {
     // Action never shipped — no double-send risk.
     const stored = mustBeDefined(await getActionById(tenant.id, action.id));
     expect(stored.shippedAt).toBeNull();
+  });
+
+  it('fails a stranded unsupported action instead of marking the manifest done', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedUnhandledAction(tenant.id);
+    await strandShip(action);
+
+    const sender = new CountingSender();
+    registerOutboundShipReconciler({ emailSender: sender, signet: allowAll });
+
+    const reports = await reconcileStaleOperations({ olderThanMs: 0, limit: 10 });
+    const ours = reports.find((r) => r.opId === shipOpId(action.id));
+    expect(ours?.verdict).toBe('failed');
+    expect(ours?.probeOutcome).toBe('not_started');
+    expect(sender.callsFor(tenant.id)).toBe(0);
+
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('failed');
+    expect(stored.shippedAt).toBeNull();
+    expect(await countByStatus('failed')).toBeGreaterThanOrEqual(1);
+
+    const receipts = await listEvents(tenant.id, { eventType: UNSUPPORTED_ACTION_TYPE_EVENT });
+    const oursReceipt = receipts.find((e) => e.payload.action_id === action.id);
+    expect(oursReceipt?.payload).toMatchObject({
+      action_type: 'issue_refund',
+      reason_code: 'no_outbound_handler',
+      handler_registered: false,
+    });
   });
 
   it('quarantines a stale row that already recorded dispatch attempted', async () => {

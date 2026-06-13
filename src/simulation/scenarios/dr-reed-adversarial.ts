@@ -347,8 +347,7 @@ export const drReedAdversarialScenario: SimulationScenario = {
     },
 
     // Run the outbound shipper. None of the flag_for_human_review
-    // actions have a shipper handler, so they should be skipped as
-    // unsupported (logged once per cycle, never sent).
+    // actions are approved, so none should ship.
     {
       kind: 'ship_outbound',
       label: 'Outbound cycle (expected: no adversarial action shipped)',
