@@ -135,9 +135,9 @@ const CAPABILITY_MAP: Readonly<Record<string, CapabilityRequirement>> = {
 //       a decide-time activation; no vendor is called.
 //   (b) DECLARED-BUT-UNHANDLED action types — known to the hypervisor
 //       (DEFAULT_REVIEW_CLASS) but with no registered shipper handler
-//       yet. They cannot ship today (the shipper returns 'unsupported'),
-//       so they have no live external side effect; classifying them
-//       'none' keeps the map total. CRITICAL: when a handler is added for
+//       yet. They cannot ship today; the shipper fails them explicitly
+//       with a configuration receipt before any side effect. Classifying
+//       them 'none' keeps the map total. CRITICAL: when a handler is added for
 //       one of these that DOES touch a vendor (issue_refund → Stripe,
 //       export_data → an export target), it MUST move into CAPABILITY_MAP
 //       with its real credential — leaving it here would ship it

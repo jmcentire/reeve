@@ -29,6 +29,7 @@ import {
   POLICY_UNAVAILABLE_EVENT,
   type PolicyUnavailableReason,
   TENANT_AUTHORITY_DENIED_EVENT,
+  UNSUPPORTED_ACTION_TYPE_EVENT,
 } from '../hypervisor/denial-receipts.js';
 import { getCurrentPhase } from '../hypervisor/phase.js';
 import { checkPolicies } from '../hypervisor/policies.js';
@@ -244,9 +245,9 @@ export function __test_resetOutboundShipOpRegistration(): void {
 
 export interface ShipOutboundArgs {
   readonly emailSender: TenantEmailSender;
-  // Optional — actions of type 'send_sms_reply' are skipped as
-  // unsupported when no telephony adapter is provided. Lets the
-  // shipper run in environments that haven't wired Telnyx yet.
+  // Optional — actions of type 'send_sms_reply' defer when no telephony
+  // adapter is provided. Lets the shipper run in environments that
+  // haven't wired Telnyx yet without pretending the action shipped.
   readonly telephony?: Telephony;
   // Capability hard-gate at ship time. Defaults to the in-DB stub
   // singleton; tests inject their own client. Re-checked here (not
@@ -268,7 +269,9 @@ export interface ShipOutboundResult {
   // A vendor dispatch may have happened, but local confirmation failed.
   // These actions are quarantined for operator review, never retried.
   readonly quarantined: number;
-  readonly skippedUnsupported: number;
+  // Runtime dependency outages (for example no telephony adapter wired)
+  // are held/backed off rather than silently treated as shipped.
+  readonly skippedDependencyUnavailable: number;
   // GAP-F-006: actions whose ship claim was lost to a concurrent or
   // prior attempt (manifest single-active-owner). Not failures.
   readonly skippedClaimLost: number;
@@ -315,7 +318,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
   let shipped = 0;
   let failed = 0;
   let quarantined = 0;
-  let skippedUnsupported = 0;
+  let skippedDependencyUnavailable = 0;
   let skippedBackoff = 0;
   let skippedClaimLost = 0;
   let skippedSystemMode = 0;
@@ -343,7 +346,6 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
         ...(args.fsmProvider ? { fsmProvider: args.fsmProvider } : {}),
       });
       if (outcome.kind === 'shipped') shipped += 1;
-      else if (outcome.kind === 'unsupported') skippedUnsupported += 1;
     } catch (err) {
       // GAP-F-006: losing the manifest claim is NOT a failure. Another
       // owner (a concurrent tick, or this op's own in_flight row from a
@@ -365,6 +367,30 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
         logger.error(
           { actionId: action.id, tenantId: action.tenantId, err: msg },
           'outbound shipper: ambiguous post-dispatch outcome quarantined',
+        );
+        errors.push({ actionId: action.id, error: msg });
+        continue;
+      }
+      if (err instanceof OutboundDependencyUnavailableError) {
+        skippedDependencyUnavailable += 1;
+        logger.warn(
+          {
+            actionId: action.id,
+            tenantId: action.tenantId,
+            dependency: err.dependency,
+            err: err.message,
+          },
+          'outbound shipper: dependency unavailable; holding action without dispatch',
+        );
+        retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+        continue;
+      }
+      if (err instanceof UnsupportedActionTypeError) {
+        failed += 1;
+        const msg = err.message;
+        logger.error(
+          { actionId: action.id, tenantId: action.tenantId, err: msg },
+          'outbound shipper: unsupported action type terminalized',
         );
         errors.push({ actionId: action.id, error: msg });
         continue;
@@ -602,7 +628,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
     shipped,
     failed,
     quarantined,
-    skippedUnsupported,
+    skippedDependencyUnavailable,
     skippedClaimLost,
     skippedSystemMode,
     skippedTenantAuthority,
@@ -613,7 +639,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
 }
 
 interface ShipOneOutcome {
-  readonly kind: 'shipped' | 'unsupported';
+  readonly kind: 'shipped';
 }
 
 // Action-handler registry. Replaces what used to be a switch on
@@ -773,6 +799,31 @@ export class CapabilityDeniedError extends Error {
   }
 }
 
+// A shipper handler is missing for an action type that reached the
+// external-mutation boundary. This is a configuration/deployment fault,
+// not a policy denial and not a vendor failure. The action is terminalized
+// before this error is thrown so it cannot loop forever as approved work.
+export class UnsupportedActionTypeError extends Error {
+  constructor(actionType: string) {
+    super(`unsupported action type at ship time — no handler registered for ${actionType}`);
+    this.name = 'UnsupportedActionTypeError';
+  }
+}
+
+// A handler exists, but the process lacks a runtime adapter needed to
+// execute it (for example Telnyx is not wired for SMS). This is a
+// temporary dependency/configuration outage, so the shipper holds the
+// approved action with backoff rather than terminalizing it.
+export class OutboundDependencyUnavailableError extends Error {
+  constructor(
+    readonly dependency: string,
+    detail: string,
+  ) {
+    super(`outbound dependency unavailable (${dependency}) — ${detail}`);
+    this.name = 'OutboundDependencyUnavailableError';
+  }
+}
+
 // Re-check the Signet capability hard-gate at ship time, before any
 // vendor adapter is dispatched. The propose-time preflight (in the
 // agents) can go stale: a credential may be revoked or expire between
@@ -852,6 +903,53 @@ async function emitTenantAuthorityDeniedReceipt(
     logger.error(
       { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
       'outbound shipper: failed to emit tenant-authority-denied receipt',
+    );
+  }
+}
+
+// Missing handler receipt. Unlike capability/policy denials, this records
+// a runtime wiring fault: the action was approved, but this deployment
+// cannot execute it. The action_failed event from markActionFailed remains
+// the terminal state transition; this distinct security receipt is the
+// operator/maintainer-facing alert taxonomy.
+async function emitUnsupportedActionTypeReceipt(action: Action, reason: string): Promise<void> {
+  try {
+    await appendEvent(action.tenantId as TenantId, {
+      eventType: UNSUPPORTED_ACTION_TYPE_EVENT,
+      actor: 'hypervisor:outbound_handler_registry',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        reason_code: 'no_outbound_handler',
+        reason,
+        handler_registered: false,
+        auto_shipped: action.autoShipped,
+        proposed_disposition: action.disposition,
+      },
+    });
+  } catch (err) {
+    logger.error(
+      { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
+      'outbound shipper: failed to emit unsupported-action receipt',
+    );
+  }
+}
+
+async function failUnsupportedActionType(action: Action): Promise<never> {
+  const error = new UnsupportedActionTypeError(action.actionType);
+  // Terminalize first. If this write fails, the outer catch takes the
+  // normal DB-backoff path rather than claiming the action is terminal.
+  await markActionFailed(action.tenantId, action.id, error.message);
+  await emitUnsupportedActionTypeReceipt(action, error.message);
+  throw error;
+}
+
+function enforceOutboundDependencyAvailability(action: Action, deps: ShipOneDeps): void {
+  if (action.actionType === 'send_sms_reply' && !deps.telephony) {
+    throw new OutboundDependencyUnavailableError(
+      'telephony',
+      'send_sms_reply requires a telephony adapter',
     );
   }
 }
@@ -1166,16 +1264,15 @@ async function enforceTenantAuthorityShipGate(action: Action): Promise<void> {
 
 // Run the ship-time gate chain (capability + policy + decision), plus the
 // GAP-F-008 system-mode short-circuit unless `skipSystemModeGate`. Throws
-// the specific gate error on denial. Returns the resolved handler, or null
-// for an unsupported action type. NO manifest wrap and NO vendor dispatch —
-// callers run the gates BEFORE claiming the manifest so a denial burns no
-// manifest row (GAP-F-006), then dispatch the returned handler inside the
-// bracket they own.
+// the specific gate error on denial. Returns the resolved handler. An action
+// type with no registered handler is a configuration fault, not a no-op:
+// fail it explicitly before manifest claim or vendor dispatch so it cannot
+// loop forever as approved-but-unshipped work.
 async function runShipGates(
   action: Action,
   deps: ShipOneDeps,
   opts: { skipSystemModeGate?: boolean } = {},
-): Promise<ActionHandler | null> {
+): Promise<ActionHandler> {
   // GAP-F-008: the degraded-mode gate runs FIRST — under
   // emergency-readonly / manual-only / stale we don't even re-check the
   // capability, because the cheapest safe thing is to defer the ship.
@@ -1200,17 +1297,11 @@ async function runShipGates(
   await enforceShipTimeDecision(action, deps.signet);
   const handler = actionHandlers.get(action.actionType);
   if (!handler) {
-    // Unsupported action types stay 'approved' but un-shipped. They
-    // surface here every cycle until either:
-    //   (a) a future shipper handler is registered for the action type, or
-    //   (b) the operator rejects them.
-    // We log once per cycle so the backlog is visible without spamming.
-    logger.warn(
-      { actionId: action.id, actionType: action.actionType },
-      'outbound shipper: no handler for action type',
-    );
-    return null;
+    return failUnsupportedActionType(action);
   }
+  // Dependency availability is checked before manifest claim so a missing
+  // adapter does not create a fake in-flight external operation.
+  enforceOutboundDependencyAvailability(action, deps);
   return handler;
 }
 
@@ -1222,12 +1313,6 @@ async function runShipGates(
 // dispatch rather than a blind resend.
 async function reshipUnderReconciler(action: Action, deps: ShipOneDeps): Promise<void> {
   const handler = await runShipGates(action, deps, { skipSystemModeGate: true });
-  if (!handler) {
-    // No handler for this action type — nothing to re-ship. Treat as a
-    // no-op success so the reconciler marks the row done rather than
-    // failing it forever.
-    return;
-  }
   await handler(action, { ...deps, idempotencyKey: shipOpId(action.id) });
 }
 
@@ -1237,9 +1322,6 @@ async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcom
   // throwing bubbles to shipOutboundActions, which marks the action
   // failed (or, for the system-mode / decision-gate cases, requeues).
   const handler = await runShipGates(action, deps);
-  if (!handler) {
-    return { kind: 'unsupported' };
-  }
 
   // GAP-F-006: bracket the irreversible side effect (vendor call +
   // markActionShipped) in the operation_manifest. opId is derived from
@@ -1484,11 +1566,10 @@ registerActionHandler('send_email_reply', async (action, deps) => {
 
 registerActionHandler('send_sms_reply', async (action, deps) => {
   if (!deps.telephony) {
-    logger.warn(
-      { actionId: action.id },
-      'outbound shipper: send_sms_reply skipped (no telephony adapter configured)',
+    throw new OutboundDependencyUnavailableError(
+      'telephony',
+      'send_sms_reply requires a telephony adapter',
     );
-    return { kind: 'unsupported' };
   }
   await shipSmsReply(action, deps.telephony, deps.idempotencyKey, deps.markDispatchAttempted);
   return { kind: 'shipped' };

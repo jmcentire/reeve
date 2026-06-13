@@ -51,6 +51,7 @@ export {
   TENANT_AUTHORITY_DENIED_EVENT,
   TENANT_ISOLATION_SQLSTATES,
   TENANT_ISOLATION_VIOLATION_EVENT,
+  UNSUPPORTED_ACTION_TYPE_EVENT,
 } from '../domain/security-events.js';
 
 // ── Reason-code enum ───────────────────────────────────────────────────

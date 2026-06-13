@@ -12,6 +12,7 @@ import type {
   TenantOutboundEmail,
   TenantOutboundResult,
 } from '../../../src/adapters/email/tenant-sender-interface.js';
+import { UNSUPPORTED_ACTION_TYPE_EVENT } from '../../../src/domain/security-events.js';
 import { shipOutboundActions } from '../../../src/jobs/outbound-action.js';
 import {
   type Action,
@@ -384,7 +385,7 @@ describe('shipOutboundActions', () => {
     }
   });
 
-  it('skips action types it does not know how to ship (counted as unsupported)', async () => {
+  it('fails unsupported action types with a distinct receipt instead of looping', async () => {
     const tenant = await createTestTenant();
     const operator = await createOperator(tenant.id, {
       email: 'unsupop@example.com',
@@ -405,13 +406,25 @@ describe('shipOutboundActions', () => {
     const sender = new StubSender();
     const result = await shipOutboundActions({ emailSender: sender });
 
-    // Our action should have contributed at least one to skippedUnsupported.
-    expect(result.skippedUnsupported).toBeGreaterThanOrEqual(1);
+    expect(result.failed).toBeGreaterThanOrEqual(1);
+    expect(sender.sends.filter((s) => s.tenantId === tenant.id)).toHaveLength(0);
 
-    // The action stays approved-but-unshipped — it'll re-appear next cycle.
+    // The action is terminal, not approved-but-unshipped forever.
     const stored = mustBeDefined(await getActionById(tenant.id, action.id));
     expect(stored.shippedAt).toBeNull();
-    expect(stored.disposition).toBe('approved');
+    expect(stored.disposition).toBe('failed');
+    expect((stored.rationale as Record<string, unknown>).failure_reason).toContain(
+      'unsupported action type',
+    );
+
+    const receipts = await listEvents(tenant.id, { eventType: UNSUPPORTED_ACTION_TYPE_EVENT });
+    const ours = receipts.find((e) => e.payload.action_id === action.id);
+    expect(ours?.actor).toBe('hypervisor:outbound_handler_registry');
+    expect(ours?.payload).toMatchObject({
+      action_type: 'issue_refund',
+      reason_code: 'no_outbound_handler',
+      handler_registered: false,
+    });
   });
 
   it('DENY-BY-DEFAULT: refuses an unclassified action type with zero vendor calls', async () => {

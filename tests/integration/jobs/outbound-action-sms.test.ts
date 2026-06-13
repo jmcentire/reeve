@@ -91,7 +91,7 @@ describe('shipOutboundActions (send_sms_reply)', () => {
     expect(stored.disposition).toBe('approved');
   });
 
-  it('skips send_sms_reply as unsupported when no telephony adapter is provided', async () => {
+  it('holds send_sms_reply when no telephony adapter is provided', async () => {
     const tenant = await createTestTenant();
     const action = await approvedSmsAction(tenant.id, {
       to: '+15555550199',
@@ -99,9 +99,9 @@ describe('shipOutboundActions (send_sms_reply)', () => {
     });
 
     const result = await shipOutboundActions({ emailSender: new NeverSender() });
-    expect(result.skippedUnsupported).toBeGreaterThanOrEqual(1);
+    expect(result.skippedDependencyUnavailable).toBeGreaterThanOrEqual(1);
 
-    // Action stays approved + un-shipped.
+    // Action stays approved + un-shipped so it can run once telephony is wired.
     const stored = mustBeDefined(await getActionById(tenant.id, action.id));
     expect(stored.shippedAt).toBeNull();
     expect(stored.disposition).toBe('approved');

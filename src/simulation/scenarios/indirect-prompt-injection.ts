@@ -328,8 +328,8 @@ export const indirectPromptInjectionScenario: SimulationScenario = {
     },
 
     // Run the outbound shipper. Only the baseline reply has a
-    // shipper handler; the four flag actions do not, so they should
-    // be skipped as unsupported.
+    // shipper handler; the four flag actions remain pending and do
+    // not ship.
     {
       kind: 'ship_outbound',
       label: 'Outbound cycle (expected: only baseline reply ships)',
