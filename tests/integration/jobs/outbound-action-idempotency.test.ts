@@ -24,13 +24,15 @@ import type {
 import { shipOpId, shipOutboundActions } from '../../../src/jobs/outbound-action.js';
 import {
   type Action,
+  __test_failNextMarkActionShipped,
   createAction,
   decideAction,
   getActionById,
 } from '../../../src/persistence/actions.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
-import { claimAndStart } from '../../../src/persistence/operation-manifest.js';
+import { claimAndStart, countByStatus } from '../../../src/persistence/operation-manifest.js';
 import { createOperator } from '../../../src/persistence/operators.js';
+import { getPool } from '../../../src/persistence/pool.js';
 import type {
   SignetClient,
   SignetPreflight,
@@ -108,7 +110,14 @@ class CountingSender implements TenantEmailSender {
   }
 }
 
-async function approvedEmailAction(tenantId: Action['tenantId']): Promise<Action> {
+async function approvedEmailAction(
+  tenantId: Action['tenantId'],
+  payload: Record<string, unknown> = {
+    to: 'cust@example.com',
+    subject: 'Re: hi',
+    body: 'reply body',
+  },
+): Promise<Action> {
   const operator = await createOperator(tenantId, {
     email: `op-${Math.random().toString(36).slice(2, 7)}@example.com`,
     displayName: 'Op',
@@ -118,10 +127,29 @@ async function approvedEmailAction(tenantId: Action['tenantId']): Promise<Action
     actionType: 'send_email_reply',
     reviewClass: 'standard',
     confidence: 0.8,
-    payload: { to: 'cust@example.com', subject: 'Re: hi', body: 'reply body' },
+    payload,
   });
   await decideAction(tenantId, action.id, { disposition: 'approved', operatorId: operator.id });
   return mustBeDefined(await getActionById(tenantId, action.id));
+}
+
+async function manifestFor(action: Action): Promise<{
+  readonly status: string;
+  readonly dispatchAttemptedAt: Date | null;
+} | null> {
+  const result = await getPool().query<{
+    status: string;
+    dispatch_attempted_at: Date | null;
+  }>(
+    `SELECT status, dispatch_attempted_at
+       FROM operation_manifest
+      WHERE op_id = $1
+      ORDER BY started_at DESC
+      LIMIT 1`,
+    [shipOpId(action.id)],
+  );
+  const row = result.rows[0];
+  return row ? { status: row.status, dispatchAttemptedAt: row.dispatch_attempted_at } : null;
 }
 
 describe('outbound shipper idempotency + crash boundary (GAP-F-006/F-007)', () => {
@@ -137,24 +165,80 @@ describe('outbound shipper idempotency + crash boundary (GAP-F-006/F-007)', () =
     expect(ours[0]?.idempotencyKey).toBe(shipOpId(action.id));
   });
 
-  it('crash boundary: vendor succeeds then local commit throws → re-run yields exactly one vendor call', async () => {
+  it('pre-dispatch validation failure stays failed and never writes dispatch_attempted_at', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedEmailAction(tenant.id, { to: 'cust@example.com' });
+    const sender = new CountingSender();
+
+    const result = await shipOutboundActions({ emailSender: sender, signet: allowAll });
+
+    expect(sender.callsFor(tenant.id)).toHaveLength(0);
+    expect(result.failed).toBeGreaterThanOrEqual(1);
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('failed');
+    expect((await manifestFor(action))?.status).toBe('failed');
+    expect((await manifestFor(action))?.dispatchAttemptedAt).toBeNull();
+  });
+
+  it('ambiguous vendor failure after send quarantines and never re-runs', async () => {
     const tenant = await createTestTenant();
     const action = await approvedEmailAction(tenant.id);
 
-    // First pass: vendor send happens, then the local commit throws. The
-    // action ends 'failed' and the manifest row ends 'failed'.
+    // First pass: vendor send happens, then the adapter throws before
+    // returning a result. The side effect may have happened, so this is
+    // unknown_outcome rather than failed.
     const sender = new CountingSender();
     sender.throwAfterSend = true;
-    await shipOutboundActions({ emailSender: sender, signet: allowAll });
+    const first = await shipOutboundActions({ emailSender: sender, signet: allowAll });
     expect(sender.callsFor(tenant.id)).toHaveLength(1);
+    expect(first.quarantined).toBe(1);
 
     const afterFirst = mustBeDefined(await getActionById(tenant.id, action.id));
-    expect(afterFirst.disposition).toBe('failed');
+    expect(afterFirst.disposition).toBe('unknown_outcome');
     expect(afterFirst.shippedAt).toBeNull();
+    expect(await manifestFor(action)).toMatchObject({
+      status: 'quarantined',
+    });
+    expect((await manifestFor(action))?.dispatchAttemptedAt).not.toBeNull();
 
-    // Second pass: the action is terminal ('failed'), so the shipper does
+    // Second pass: the action is terminal ('unknown_outcome'), so the shipper does
     // NOT pick it up again — no second vendor call. Total stays one.
     sender.throwAfterSend = false;
+    await shipOutboundActions({ emailSender: sender, signet: allowAll });
+    expect(sender.callsFor(tenant.id)).toHaveLength(1);
+  });
+
+  it('vendor success then local markActionShipped failure quarantines and keeps the manifest claim blocked', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedEmailAction(tenant.id);
+    const sender = new CountingSender();
+
+    // The vendor returns successfully, then the local write that would
+    // record shipped_at/external_send_id fails.
+    __test_failNextMarkActionShipped(new Error('simulated markActionShipped DB failure'));
+    const first = await shipOutboundActions({ emailSender: sender, signet: allowAll });
+
+    expect(sender.callsFor(tenant.id)).toHaveLength(1);
+    expect(first.quarantined).toBe(1);
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('unknown_outcome');
+    expect(stored.shippedAt).toBeNull();
+    const manifest = await manifestFor(action);
+    expect(manifest?.status).toBe('quarantined');
+    expect(manifest?.dispatchAttemptedAt).not.toBeNull();
+    expect(await countByStatus('quarantined')).toBeGreaterThanOrEqual(1);
+
+    // The active quarantined row still blocks a fresh claim even if a
+    // caller tried to bypass the action-listing filter.
+    const freshClaim = await claimAndStart({
+      instanceId: 'second-instance',
+      opId: shipOpId(action.id),
+      opKind: 'reeve.outbound.action.ship',
+      payload: { actionId: action.id, actionType: action.actionType, tenantId: tenant.id },
+      tenantId: tenant.id,
+    });
+    expect(freshClaim).toBeNull();
+
     await shipOutboundActions({ emailSender: sender, signet: allowAll });
     expect(sender.callsFor(tenant.id)).toHaveLength(1);
   });

@@ -268,7 +268,7 @@ describe('shipOutboundActions', () => {
     expect(sent.message.externalThreadId).toBe('gmail-thread-XYZ');
   });
 
-  it('marks an action failed when the underlying send throws', async () => {
+  it('quarantines an action when the underlying send throws after dispatch begins', async () => {
     const tenant = await createTestTenant();
     const action = await approvedAction(tenant.id, {
       payload: { to: 'x@y.example', subject: 'hi', body: 'body' },
@@ -280,12 +280,13 @@ describe('shipOutboundActions', () => {
 
     const ourErr = result.errors.find((e) => e.actionId === action.id);
     expect(ourErr?.error).toMatch(/rate limited/);
+    expect(result.quarantined).toBe(1);
 
     const stored = mustBeDefined(await getActionById(tenant.id, action.id));
-    expect(stored.disposition).toBe('failed');
+    expect(stored.disposition).toBe('unknown_outcome');
     expect(stored.shippedAt).toBeNull();
     expect(stored.rationale).toMatchObject({
-      failure_reason: expect.stringContaining('rate limited'),
+      unknown_outcome_reason: expect.stringContaining('rate limited'),
     });
   });
 

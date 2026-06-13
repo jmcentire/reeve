@@ -18,10 +18,18 @@
 // This keeps the two concerns orthogonal: aegis bounds the work; the
 // manifest bounds the recovery story.
 
+import { AmbiguousDispatchError } from '../../adapters/dispatch-errors.js';
 import type { TenantId } from '../../domain/types.js';
-import { claimAndStart, markDone, markFailed } from '../../persistence/operation-manifest.js';
+import {
+  claimAndStart,
+  markDispatchAttempted,
+  markDone,
+  markFailed,
+  markQuarantined,
+} from '../../persistence/operation-manifest.js';
 import { logger } from '../logger.js';
 import { lookupOperation } from './registry.js';
+import type { OperationExecutionContext } from './types.js';
 import { OperationOwnershipLost } from './types.js';
 
 let cachedInstanceId: string | undefined;
@@ -36,9 +44,13 @@ export async function recordOperation<T>(args: {
   opKind: string;
   payload: Record<string, unknown>;
   tenantId?: TenantId;
-  fn: (payload: Readonly<Record<string, unknown>>) => Promise<T>;
+  fn: (
+    payload: Readonly<Record<string, unknown>>,
+    context: OperationExecutionContext,
+  ) => Promise<T>;
 }): Promise<T> {
-  if (!lookupOperation(args.opKind)) {
+  const def = lookupOperation(args.opKind);
+  if (!def) {
     throw new Error(
       `operations: opKind=${args.opKind} not registered. Call registerOperation() first; recovery is impossible without a registered RecoveryStrategy.`,
     );
@@ -58,8 +70,19 @@ export async function recordOperation<T>(args: {
     throw new OperationOwnershipLost(args.opId, instanceId);
   }
 
+  let dispatchAttempted = false;
+  const context: OperationExecutionContext = {
+    markDispatchAttempted: async () => {
+      const won = await markDispatchAttempted(args.opId, instanceId);
+      if (!won) {
+        throw new OperationOwnershipLost(args.opId, instanceId);
+      }
+      dispatchAttempted = true;
+    },
+  };
+
   try {
-    const result = await args.fn(args.payload);
+    const result = await args.fn(args.payload, context);
     const won = await markDone(args.opId, instanceId);
     if (!won) {
       // Reconciler reassigned ownership while we were running. The fn
@@ -75,6 +98,40 @@ export async function recordOperation<T>(args: {
   } catch (err) {
     if (err instanceof OperationOwnershipLost) throw err;
     const message = err instanceof Error ? err.message : String(err);
+    if (dispatchAttempted) {
+      if (def.onUnknownOutcome) {
+        await def.onUnknownOutcome(args.payload, new Error(message)).catch((hookErr) => {
+          logger.error(
+            {
+              opId: args.opId,
+              opKind: args.opKind,
+              hookError: hookErr instanceof Error ? hookErr.message : String(hookErr),
+            },
+            'operations.onUnknownOutcome_error',
+          );
+        });
+      }
+      const won = await markQuarantined(args.opId, instanceId, message).catch((markErr) => {
+        logger.error(
+          {
+            opId: args.opId,
+            opKind: args.opKind,
+            markError: markErr instanceof Error ? markErr.message : String(markErr),
+          },
+          'operations.markQuarantined_error',
+        );
+        return false;
+      });
+      if (!won) {
+        logger.warn(
+          { opId: args.opId, owner: instanceId, opKind: args.opKind },
+          'operations.markQuarantined_lost_ownership',
+        );
+      }
+      throw new AmbiguousDispatchError(
+        `operations: ambiguous post-dispatch outcome for op_id=${args.opId}: ${message}`,
+      );
+    }
     const won = await markFailed(args.opId, instanceId, message).catch((markErr) => {
       logger.error(
         {

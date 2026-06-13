@@ -14,6 +14,7 @@
 // The cycle handler is decoupled from pg-boss (lives in scheduler.ts);
 // tests can run it directly with stub adapters.
 
+import { AmbiguousDispatchError } from '../adapters/dispatch-errors.js';
 import type { TenantEmailSender } from '../adapters/email/tenant-sender-interface.js';
 import type { FsmProvider } from '../adapters/fsm/interface.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
@@ -34,6 +35,7 @@ import { checkPolicies } from '../hypervisor/policies.js';
 import { validatePolicyValue } from '../hypervisor/policy-schema.js';
 import { logger } from '../observability/logger.js';
 import {
+  type OperationExecutionContext,
   OperationOwnershipLost,
   type RecoveryProbeOutcome,
   recordOperation,
@@ -48,6 +50,7 @@ import {
   listShippableActions,
   markActionFailed,
   markActionShipped,
+  markActionUnknownOutcome,
   requeueAutoShippedAction,
 } from '../persistence/actions.js';
 import {
@@ -80,15 +83,13 @@ import {
 // re-shipping a duplicate.
 //
 // GAP-F-014: recovery is `check_then_retry`. A stranded in_flight ship is
-// reconciled by reading the LOCAL action row (the authoritative "did the
-// side effect commit" signal): markActionShipped sets shipped_at +
-// external_send_id atomically with the action_shipped event, so
-// shipped_at != null means the vendor call AND the local commit both
-// happened → 'done', no re-send. If the action is still approved/edited
-// and un-shipped, the crash was BEFORE the commit; re-running execute()
-// is safe because the vendor adapters dedupe on the deterministic
-// idempotency key (= shipOpId, threaded in GAP-F-007), so a second call
-// for an already-sent message is a vendor-side no-op (no double-send).
+// reconciled by reading the LOCAL action row plus the manifest's durable
+// dispatch marker. markActionShipped sets shipped_at + external_send_id
+// atomically with the action_shipped event, so shipped_at != null means
+// the vendor call AND the local commit both happened → 'done', no re-send.
+// If dispatch_attempted_at is set but shipped_at is still null, the
+// vendor may have acted and the outcome is unknown → quarantine. Only an
+// un-shipped action with no dispatch_attempted_at marker is safe to retry.
 // Terminal/foreign states (rejected/failed/missing) → quarantine for a
 // human rather than guessing.
 export const OUTBOUND_SHIP_OP_KIND = 'reeve.outbound.action.ship';
@@ -117,6 +118,19 @@ function readShipPayload(payload: Readonly<Record<string, unknown>>): {
   return { tenantId: tenantId as TenantId, actionId: actionId as ActionId };
 }
 
+async function markShipActionUnknownOutcome(
+  payload: Readonly<Record<string, unknown>>,
+  error: Readonly<Error>,
+): Promise<void> {
+  const parsed = readShipPayload(payload);
+  if (!parsed) {
+    throw new Error(
+      'reeve.outbound.action.ship: unknown outcome payload missing tenantId/actionId',
+    );
+  }
+  await markActionUnknownOutcome(parsed.tenantId, parsed.actionId, error.message);
+}
+
 // GAP-F-014: the check_then_retry probe for a stranded ship. Reads the
 // local action row and decides whether the side effect already landed.
 export async function probeShipRecovery(
@@ -129,9 +143,8 @@ export async function probeShipRecovery(
   // shipped_at set = vendor call + local commit both happened. Done; do
   // NOT re-send.
   if (action.shippedAt !== null) return 'done';
-  // Still awaiting ship (operator-approved/edited, un-shipped) = the
-  // crash was before any commit. Safe to retry (idempotency key dedupes
-  // vendor-side).
+  // Still awaiting ship (operator-approved/edited, un-shipped) means the
+  // crash was before dispatch_attempted_at was written. Safe to retry.
   if (action.disposition === 'approved' || action.disposition === 'edited') {
     return 'not_started';
   }
@@ -158,14 +171,18 @@ const unwiredShipReconcile = (): Promise<unknown> =>
       'reeve.outbound.action.ship: reconciler execute() not wired; cannot re-ship without an injected sender (call registerOutboundShipReconciler)',
     ),
   );
-let shipReconcileExecute: (payload: Readonly<Record<string, unknown>>) => Promise<unknown> =
-  unwiredShipReconcile;
+type ShipReconcileExecute = (
+  payload: Readonly<Record<string, unknown>>,
+  context?: OperationExecutionContext,
+) => Promise<unknown>;
+
+let shipReconcileExecute: ShipReconcileExecute = unwiredShipReconcile;
 
 // Wire the reconciler's re-ship path. The scheduler (poller process)
 // calls this at startup with the same senders the OUTBOUND_CYCLE uses, so
 // a reconciled 'not_started' ship goes through the SAME gate chain
 // (capability + policy + decision) and the SAME idempotency key as a
-// normal ship — no double-send, no gate bypass. The system-mode
+// normal ship — no gate bypass. The system-mode
 // short-circuit is skipped on the reconcile path (the reconciler IS the
 // recovery; if it reached pg the stack has recovered enough).
 export function registerOutboundShipReconciler(deps: {
@@ -174,7 +191,7 @@ export function registerOutboundShipReconciler(deps: {
   telephony?: Telephony;
   fsmProvider?: FsmProvider;
 }): void {
-  shipReconcileExecute = async (payload) => {
+  shipReconcileExecute = async (payload, context) => {
     const parsed = readShipPayload(payload);
     if (!parsed) {
       throw new Error('reeve.outbound.action.ship: reconcile payload missing tenantId/actionId');
@@ -191,6 +208,7 @@ export function registerOutboundShipReconciler(deps: {
     await reshipUnderReconciler(action, {
       emailSender: deps.emailSender,
       signet: deps.signet,
+      ...(context ? { markDispatchAttempted: context.markDispatchAttempted } : {}),
       ...(deps.telephony ? { telephony: deps.telephony } : {}),
       ...(deps.fsmProvider ? { fsmProvider: deps.fsmProvider } : {}),
     });
@@ -208,10 +226,10 @@ export function registerOutboundShipOpKind(): void {
     opKind: OUTBOUND_SHIP_OP_KIND,
     // GAP-F-014: re-ship via the injected reconciler path. Only reached
     // when probeShipRecovery returns 'not_started' (the crash was before
-    // any commit). The idempotency key makes a re-send a vendor-side
-    // no-op if the prior attempt actually reached the vendor.
-    execute: (payload) => shipReconcileExecute(payload),
+    // dispatch_attempted_at was written).
+    execute: (payload, context) => shipReconcileExecute(payload, context),
     recovery: { kind: 'check_then_retry', check: probeShipRecovery },
+    onUnknownOutcome: markShipActionUnknownOutcome,
   });
   shipOpRegistered = true;
 }
@@ -247,6 +265,9 @@ export interface ShipOutboundResult {
   readonly considered: number;
   readonly shipped: number;
   readonly failed: number;
+  // A vendor dispatch may have happened, but local confirmation failed.
+  // These actions are quarantined for operator review, never retried.
+  readonly quarantined: number;
   readonly skippedUnsupported: number;
   // GAP-F-006: actions whose ship claim was lost to a concurrent or
   // prior attempt (manifest single-active-owner). Not failures.
@@ -293,6 +314,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
   const actions = await listShippableActions(args.limit ?? 200);
   let shipped = 0;
   let failed = 0;
+  let quarantined = 0;
   let skippedUnsupported = 0;
   let skippedBackoff = 0;
   let skippedClaimLost = 0;
@@ -335,6 +357,16 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
           'outbound shipper: ship claim lost (concurrent or prior attempt owns it); skipping',
         );
         skippedClaimLost += 1;
+        continue;
+      }
+      if (err instanceof AmbiguousDispatchError) {
+        quarantined += 1;
+        const msg = err.message;
+        logger.error(
+          { actionId: action.id, tenantId: action.tenantId, err: msg },
+          'outbound shipper: ambiguous post-dispatch outcome quarantined',
+        );
+        errors.push({ actionId: action.id, error: msg });
         continue;
       }
       // GAP-F-008: the degraded-mode state machine deferred this ship.
@@ -569,6 +601,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
     considered: actions.length,
     shipped,
     failed,
+    quarantined,
     skippedUnsupported,
     skippedClaimLost,
     skippedSystemMode,
@@ -608,6 +641,9 @@ export interface ShipOneDeps {
   // Handlers pass it to the vendor adapters so a retry dedupes
   // vendor-side. Present whenever shipOne dispatches a handler.
   readonly idempotencyKey?: string;
+  // Durable write-ahead marker for external dispatches. External
+  // handlers call this immediately before the vendor request.
+  readonly markDispatchAttempted?: () => Promise<void>;
 }
 
 export type ActionHandler = (action: Action, deps: ShipOneDeps) => Promise<ShipOneOutcome>;
@@ -1182,8 +1218,8 @@ async function runShipGates(
 // SAME idempotency key as a normal ship, minus the manifest wrap (the
 // reconciler already owns the in_flight row) and minus the system-mode
 // short-circuit. probeShipRecovery has already confirmed the action is
-// un-shipped, so a re-send either delivers the message for the first time
-// or is deduped vendor-side by the idempotency key — never a double-send.
+// un-shipped and dispatch_attempted_at is absent, so this is a first
+// dispatch rather than a blind resend.
 async function reshipUnderReconciler(action: Action, deps: ShipOneDeps): Promise<void> {
   const handler = await runShipGates(action, deps, { skipSystemModeGate: true });
   if (!handler) {
@@ -1221,7 +1257,12 @@ async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcom
     opKind: OUTBOUND_SHIP_OP_KIND,
     tenantId: action.tenantId,
     payload: { actionId: action.id, actionType: action.actionType, tenantId: action.tenantId },
-    fn: async () => handler(action, { ...deps, idempotencyKey: opId }),
+    fn: async (_payload, context) =>
+      handler(action, {
+        ...deps,
+        idempotencyKey: opId,
+        markDispatchAttempted: context.markDispatchAttempted,
+      }),
   });
 }
 
@@ -1229,6 +1270,7 @@ async function shipSmsReply(
   action: Action,
   telephony: Telephony,
   idempotencyKey?: string,
+  markDispatchAttempted?: () => Promise<void>,
 ): Promise<void> {
   // payload_final wins when present (operator edited the draft); else
   // we ship the original payload.
@@ -1264,6 +1306,7 @@ async function shipSmsReply(
       : new HipaaPhiError(gateOutcome.reason);
   }
 
+  await markDispatchAttempted?.();
   const result = await telephony.sendSms({
     tenantId,
     to,
@@ -1358,6 +1401,7 @@ async function shipEmailReply(
   action: Action,
   sender: TenantEmailSender,
   idempotencyKey?: string,
+  markDispatchAttempted?: () => Promise<void>,
 ): Promise<void> {
   // payload_final wins when present (operator edited the draft); else
   // we ship the original payload.
@@ -1411,6 +1455,7 @@ async function shipEmailReply(
     ...(externalThreadId !== undefined ? { externalThreadId } : {}),
   };
 
+  await markDispatchAttempted?.();
   const result = await sender.send({
     tenantId: action.tenantId as TenantId,
     message,
@@ -1433,7 +1478,7 @@ function readString(value: unknown): string | null {
 registerOutboundShipOpKind();
 
 registerActionHandler('send_email_reply', async (action, deps) => {
-  await shipEmailReply(action, deps.emailSender, deps.idempotencyKey);
+  await shipEmailReply(action, deps.emailSender, deps.idempotencyKey, deps.markDispatchAttempted);
   return { kind: 'shipped' };
 });
 
@@ -1445,7 +1490,7 @@ registerActionHandler('send_sms_reply', async (action, deps) => {
     );
     return { kind: 'unsupported' };
   }
-  await shipSmsReply(action, deps.telephony, deps.idempotencyKey);
+  await shipSmsReply(action, deps.telephony, deps.idempotencyKey, deps.markDispatchAttempted);
   return { kind: 'shipped' };
 });
 
@@ -1471,7 +1516,7 @@ for (const aliasType of [
   'send_payment_reminder',
 ] as const) {
   registerActionHandler(aliasType, async (action, deps) => {
-    await shipEmailReply(action, deps.emailSender, deps.idempotencyKey);
+    await shipEmailReply(action, deps.emailSender, deps.idempotencyKey, deps.markDispatchAttempted);
     return { kind: 'shipped' };
   });
 }
@@ -1562,6 +1607,7 @@ async function shipSyncBookingToFsm(action: Action, deps: ShipOneDeps): Promise<
   if (!booking) {
     throw new Error(`sync_booking_to_fsm: booking ${bookingId} not found for action ${action.id}`);
   }
+  await deps.markDispatchAttempted?.();
   const result = await performFsmSync({
     tenantId,
     booking,

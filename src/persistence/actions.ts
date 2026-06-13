@@ -21,7 +21,8 @@ export type ActionDisposition =
   | 'edited'
   | 'rejected'
   | 'shipped_auto'
-  | 'failed';
+  | 'failed'
+  | 'unknown_outcome';
 
 export type AgentRole =
   | 'receptionist'
@@ -95,6 +96,15 @@ const ACTION_COLUMNS = `id, tenant_id, proposed_by, action_type, review_class, c
         operator_id, decided_at, customer_id, conversation_id, correlation_id,
         assigned_operator_id, shipped_at, external_send_id, auto_shipped,
         created_at, updated_at`;
+
+let failNextMarkActionShipped: Error | undefined;
+
+// Test-only fault injection for the post-dispatch boundary: the vendor
+// call has already happened, and the local shipped commit fails before
+// it can record the external id.
+export function __test_failNextMarkActionShipped(error: Error): void {
+  failNextMarkActionShipped = error;
+}
 
 function rowToAction(row: Row): Action {
   return {
@@ -403,6 +413,11 @@ export async function markActionShipped(
   id: ActionId,
   externalSendId: string,
 ): Promise<Action> {
+  if (failNextMarkActionShipped) {
+    const error = failNextMarkActionShipped;
+    failNextMarkActionShipped = undefined;
+    throw error;
+  }
   return withTenant(tenantId, async (client) => {
     const result = await client.query<Row>(
       `UPDATE actions
@@ -466,6 +481,53 @@ export async function markActionFailed(
     const action = rowToAction(row);
     await emitEventIn(client, tenantId, {
       eventType: 'action_failed',
+      actor: 'system',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        reason,
+      },
+    });
+    return action;
+  });
+}
+
+// Mark an operator-approved action as ambiguous after an external
+// dispatch may have happened. Unlike 'failed', this is a hard stop: the
+// shipper must not automatically retry because a duplicate customer-facing
+// side effect may already exist upstream.
+export async function markActionUnknownOutcome(
+  tenantId: TenantId,
+  id: ActionId,
+  reason: string,
+): Promise<Action> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `UPDATE actions
+          SET disposition = 'unknown_outcome',
+              rationale = COALESCE(rationale, '{}'::jsonb) || $2::jsonb,
+              decided_at = COALESCE(decided_at, now())
+        WHERE id = $1
+          AND disposition IN ('approved', 'edited', 'shipped_auto')
+        RETURNING ${ACTION_COLUMNS}`,
+      [
+        id,
+        JSON.stringify({
+          unknown_outcome_reason: reason,
+          unknown_outcome_at: new Date().toISOString(),
+        }),
+      ],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      throw new Error(
+        `markActionUnknownOutcome: action ${id} not in an unknown-outcome state (must be approved/edited/shipped_auto)`,
+      );
+    }
+    const action = rowToAction(row);
+    await emitEventIn(client, tenantId, {
+      eventType: 'action_unknown_outcome',
       actor: 'system',
       correlationId: action.correlationId,
       payload: {

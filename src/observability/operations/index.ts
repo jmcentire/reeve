@@ -15,6 +15,7 @@ export {
 } from './shutdown.js';
 export type {
   ManifestRow,
+  OperationExecutionContext,
   OperationDefinition,
   OperationStatus,
   RecoveryProbeOutcome,
