@@ -134,6 +134,104 @@ describe('SignetStub end-to-end', () => {
     expect(all).toHaveLength(3);
   });
 
+  it('preflight denies an external action when the required credential is missing', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    // No google/oauth_access_token credential for this tenant.
+    const result = await signet.preflight({
+      tenantId: tenant.id,
+      actionType: 'send_email_reply',
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain('missing capability');
+    expect(result.reason).toContain('google/oauth_access_token');
+  });
+
+  it('preflight allows an external action once the required credential is present', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'ya29.token',
+    });
+    const result = await signet.preflight({
+      tenantId: tenant.id,
+      actionType: 'send_email_reply',
+    });
+    expect(result.allowed).toBe(true);
+  });
+
+  it('preflight denies an SMS send until the Telnyx sender number is provisioned', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    const missing = await signet.preflight({
+      tenantId: tenant.id,
+      actionType: 'send_sms_reply',
+    });
+    expect(missing.allowed).toBe(false);
+    expect(missing.reason).toContain('telnyx/sender_number');
+
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'telnyx',
+      credentialKey: 'sender_number',
+      value: '+14155550100',
+    });
+    const present = await signet.preflight({
+      tenantId: tenant.id,
+      actionType: 'send_sms_reply',
+    });
+    expect(present.allowed).toBe(true);
+  });
+
+  it('preflight allows an action with no external side effect without a vault read', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    for (const actionType of ['flag_for_human_review', 'set_tenant_policy', 'access_request']) {
+      const result = await signet.preflight({ tenantId: tenant.id, actionType });
+      expect(result.allowed).toBe(true);
+    }
+  });
+
+  it('preflight denies an expired, non-refreshable credential (Telnyx)', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'telnyx',
+      credentialKey: 'sender_number',
+      value: '+14155550100',
+      expiresAt: new Date(Date.now() - 60_000),
+    });
+    const result = await signet.preflight({
+      tenantId: tenant.id,
+      actionType: 'send_sms_reply',
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain('expired');
+  });
+
+  it('preflight allows an expired-but-refreshable OAuth token (recovered on send)', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    // Expired access token — the email send path refreshes it from the
+    // stored refresh token, so its presence still satisfies the gate.
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'ya29.stale',
+      expiresAt: new Date(Date.now() - 60_000),
+    });
+    const result = await signet.preflight({
+      tenantId: tenant.id,
+      actionType: 'send_email_reply',
+    });
+    expect(result.allowed).toBe(true);
+  });
+
   it('credentials in tenant A are invisible to tenant B (RLS)', async () => {
     const tenantA = await createTestTenant('A');
     const tenantB = await createTestTenant('B');

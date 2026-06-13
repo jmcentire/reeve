@@ -17,6 +17,7 @@ import { withTenant } from '../../../src/persistence/tenant-context.js';
 import {
   closeAllPools,
   createTestTenant,
+  provisionSendCapabilities,
   registerTestHooks,
 } from '../_helpers/db-test-fixtures.js';
 
@@ -69,6 +70,7 @@ function proposeSmsReply(input: { to: string; body: string }): AgentTurnResult {
 describe('draftPendingMessages (sms channel)', () => {
   it('drafts a reply for an inbound SMS and links the action', async () => {
     const tenant = await createTestTenant();
+    await provisionSendCapabilities(tenant.id);
     await ingestInboundSms({
       tenantId: tenant.id,
       vendor: 'telnyx',
@@ -125,6 +127,7 @@ describe('draftPendingMessages (sms channel)', () => {
 
   it('does not redraft an SMS that already has an action_id', async () => {
     const tenant = await createTestTenant();
+    await provisionSendCapabilities(tenant.id);
     await ingestInboundSms({
       tenantId: tenant.id,
       vendor: 'telnyx',
@@ -157,6 +160,7 @@ describe('draftPendingMessages (sms channel)', () => {
 
   it('mixed inbound queue: drafts both an email and an SMS, picking the right tool for each', async () => {
     const tenant = await createTestTenant();
+    await provisionSendCapabilities(tenant.id);
 
     // SMS arrives first.
     await ingestInboundSms({

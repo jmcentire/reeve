@@ -32,6 +32,7 @@ import { listPendingActions } from '../../src/persistence/actions.js';
 import { closeAuthPool } from '../../src/persistence/auth-pool.js';
 import { findCustomerByEmail } from '../../src/persistence/customer-emails.js';
 import { withTenant } from '../../src/persistence/tenant-context.js';
+import { getSignet } from '../../src/signet/stub.js';
 import { createAuthFlows } from '../../src/web/auth/flows.js';
 import { buildApp } from '../../src/web/server.js';
 import { mustBeDefined } from '../_helpers/assertions.js';
@@ -158,6 +159,16 @@ async function tenantIdForCookie(cookieValue: string): Promise<string> {
 describe('Phase 1 agent loop end-to-end', () => {
   it('ingest → draft → approve → ship: inbound email becomes an outbound send via the operator', async () => {
     const op = await signUpAndAuthenticate('loop');
+
+    // The tenant has a connected Gmail account: the Signet capability
+    // hard-gate (GAP-F-001) requires the OAuth credential both at
+    // propose time (else decide() rejects the draft) and at ship time.
+    await getSignet().put({
+      tenantId: op.tenantId as never,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'ya29.test-token',
+    });
 
     // 1. Inbound email lands.
     const inbound: InboundEmailMessage = {

@@ -15,6 +15,7 @@ import { findOrCreateCustomerByPhone } from '../../../src/persistence/customer-p
 import {
   closeAllPools,
   createTestTenant,
+  provisionSendCapabilities,
   registerTestHooks,
 } from '../_helpers/db-test-fixtures.js';
 
@@ -52,6 +53,7 @@ function turnWithToolUse(
 describe('runReceptionist (channel=sms)', () => {
   it('persists send_sms_reply with the SMS payload shape', async () => {
     const tenant = await createTestTenant();
+    await provisionSendCapabilities(tenant.id);
     const customer = await findOrCreateCustomerByPhone(tenant.id, '+15555550199');
 
     const transport = new StubTransport(

@@ -24,9 +24,16 @@
 // decideWithPolicies; tests of pure logic call decide.
 
 import type { TenantId } from '../domain/types.js';
+// SignetPreflight is defined in signet/ — the layering rules allow
+// hypervisor → signet but not signet → hypervisor, so the canonical
+// type lives in signet/interface.ts and is re-exported here for
+// existing importers.
+import type { SignetPreflight } from '../signet/interface.js';
 import { meetsConfidenceThreshold } from './confidence.js';
 import { type PolicyViolation, checkPolicies } from './policies.js';
 import type { ReviewClass } from './review-classes.js';
+
+export type { SignetPreflight };
 
 export type Phase = 1 | 2 | 3;
 
@@ -34,11 +41,6 @@ export type Decision =
   | { readonly kind: 'ship'; readonly reason: string }
   | { readonly kind: 'queue'; readonly reason: string }
   | { readonly kind: 'reject'; readonly reason: string };
-
-export interface SignetPreflight {
-  readonly allowed: boolean;
-  readonly reason?: string;
-}
 
 export interface DecisionInput {
   readonly actionType: string;

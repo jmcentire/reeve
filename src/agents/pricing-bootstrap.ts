@@ -22,6 +22,7 @@ import {
   getCurrentPhase,
 } from '../hypervisor/index.js';
 import { type Action, createAction } from '../persistence/actions.js';
+import { getSignet } from '../signet/stub.js';
 import type { AgentTool, AgentTransport } from './runtime.js';
 
 const PROPOSE_PRICING_MODEL_TOOL: AgentTool = {
@@ -280,12 +281,16 @@ async function persistProposal(
     payload: proposal as unknown as Record<string, unknown>,
   });
   const phase = await getCurrentPhase(input.tenantId, 'propose_pricing_model');
+  const signetPreflight = await getSignet().preflight({
+    tenantId: input.tenantId,
+    actionType: 'propose_pricing_model',
+  });
   const decision = decide({
     actionType: 'propose_pricing_model',
     reviewClass,
     confidence: proposal.modelConfidence,
     phase,
-    signetPreflight: { allowed: true },
+    signetPreflight,
   });
 
   const action = await createAction(input.tenantId, {
@@ -329,12 +334,16 @@ async function persistFlagged(
 ): Promise<PricingBootstrapRunResult> {
   const reviewClass: ReviewClass = 'sensitive';
   const phase = await getCurrentPhase(input.tenantId, 'flag_for_human_review');
+  const signetPreflight = await getSignet().preflight({
+    tenantId: input.tenantId,
+    actionType: 'flag_for_human_review',
+  });
   const decision = decide({
     actionType: 'flag_for_human_review',
     reviewClass,
     confidence: 0,
     phase,
-    signetPreflight: { allowed: true },
+    signetPreflight,
   });
   const action = await createAction(input.tenantId, {
     proposedBy: 'pricing',
