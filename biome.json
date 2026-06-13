@@ -9,6 +9,7 @@
     "ignore": [
       "dist",
       "node_modules",
+      ".kin/**",
       "marketing/**/*.html",
       "contracts/**",
       "decomposition/**",
