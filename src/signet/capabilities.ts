@@ -58,6 +58,19 @@ const TELNYX_SENDER_NUMBER: CapabilityRequirement = {
   credentialKey: 'sender_number',
 };
 
+// GAP-F-003: FSM booking-sync path. The Housecall Pro adapter
+// authenticates with the tenant's HCP API key (vendor 'housecallpro',
+// key 'api_key' — see src/jobs/sync-booking-to-fsm.ts, which reads
+// signet.get(tenantId, 'housecallpro', 'api_key'), and
+// src/adapters/fsm/housecallpro.ts, which sends it as
+// `Authorization: Token <api_key>`). Without that credential the sync
+// cannot touch HCP, so it is the capability we gate sync_booking_to_fsm
+// on. Not refreshable — a missing key is a hard denial.
+const HOUSECALLPRO_API_KEY: CapabilityRequirement = {
+  vendor: 'housecallpro',
+  credentialKey: 'api_key',
+};
+
 // actionType → required credential. Absence means "no external side
 // effect → no capability required → allowed". The email aliases share
 // the send_email_reply credential because the shipper routes them all
@@ -69,6 +82,7 @@ const CAPABILITY_MAP: Readonly<Record<string, CapabilityRequirement>> = {
   send_quote: GOOGLE_OAUTH_ACCESS,
   send_payment_reminder: GOOGLE_OAUTH_ACCESS,
   send_sms_reply: TELNYX_SENDER_NUMBER,
+  sync_booking_to_fsm: HOUSECALLPRO_API_KEY,
 };
 
 // Returns the credential an action of `actionType` requires before it

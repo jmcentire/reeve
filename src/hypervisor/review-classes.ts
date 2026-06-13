@@ -61,7 +61,17 @@ export type ActionType =
   // this in unauthenticated, so untrusted-input frame applies and
   // the default review class is sensitive — always queues, never
   // auto-ships even at Phase 3.
-  | 'request_appointment';
+  | 'request_appointment'
+  // GAP-F-003: project an already-created Reeve booking into the
+  // tenant's connected FSM (Housecall Pro) by creating the FSM
+  // customer + job. An external, irreversible vendor mutation — so it
+  // must flow through the propose → hypervisor → shipper path with a
+  // Signet capability gate + operation_manifest idempotency, not the
+  // old fire-and-forget hook. Routine baseline: the booking it mirrors
+  // was already governed (book_appointment went through review), so the
+  // sync is a downstream projection that ships unconditionally at Phase
+  // 3 (and queues like everything else at Phase 1).
+  | 'sync_booking_to_fsm';
 
 // Default review class for each known action type. Per-payload upgrades
 // (e.g., a large quote → sensitive) layer on top in classifier.ts.
@@ -97,6 +107,10 @@ export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
   grant_capability: 'restricted',
   flag_for_human_review: 'sensitive',
   request_appointment: 'sensitive',
+  // GAP-F-003: downstream projection of an already-governed booking.
+  // Routine — Phase 3 ships it unconditionally; Phase 1 queues it like
+  // every action.
+  sync_booking_to_fsm: 'routine',
 };
 
 // Fallback for unrecognized action types. Fail-safe: if the agent
