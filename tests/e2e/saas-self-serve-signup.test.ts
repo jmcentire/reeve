@@ -210,6 +210,31 @@ describe('self-serve signup → pending tenant + owner + session', () => {
     expect(tenant.status).toBe('pending');
   });
 
+  it('billing stays an honest stub when platform Stripe billing is not configured', async () => {
+    const email = uniqueEmail('billing-stub');
+    const signupRes = await signUp({ email, businessName: 'Billing Stub LLC' });
+    const cookie = extractCookie(mustBeDefined(signupRes.headers.get('Set-Cookie'), 'cookie'));
+    const tid = await lookupTenantIdForEmail(email);
+
+    await app.request('/saas/onboarding/envelope', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie },
+      body: new URLSearchParams({ fee_floor_dollars: '150', service_area: 'Austin, TX' }),
+    });
+
+    const billingRes = await app.request('/saas/onboarding/billing', {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    expect(billingRes.status).toBe(200);
+    const html = await billingRes.text();
+    expect(html).toMatch(/billing is not configured/i);
+    expect(html).not.toMatch(/your subscription is starting/i);
+
+    const tenant = mustBeDefined(await getTenantById(toTenantId(tid)), 'tenant');
+    expect(tenant.status).toBe('pending');
+  });
+
   it('the freshly-signed-up owner is NOT a platform admin (so cannot reach the activation console)', async () => {
     const email = uniqueEmail('not-admin');
     const signupRes = await signUp({ email, businessName: 'Solo Coach LLC' });

@@ -8,7 +8,7 @@
 --
 --   provisioning_state — is the tenant's external machinery wired?
 --   billing_state      — is the tenant in good financial standing? (STUB:
---                        a settable column the real Stripe/Herald slice drives)
+--                        a settable column the real Stripe webhook slice drives)
 --   security_state     — are the tenant's credentials healthy?
 --
 -- Defaults are chosen so EXISTING rows stay valid WITHOUT a backfill UPDATE.
@@ -25,7 +25,7 @@
 --     The default only governs the ADD COLUMN backfill of pre-existing rows.
 --   - billing_state DEFAULT 'active': existing tenants AND new createTestTenant
 --     tenants keep external authority under effective_external_authority. STUB:
---     the real Stripe/Herald slice sets the true value; until then 'active'
+--     the real Stripe webhook slice sets the true value; until then 'active'
 --     preserves current behavior (there was no billing gate before this slice).
 --   - security_state DEFAULT 'healthy': no security incidents on existing rows;
 --     keys_missing/suspended are set explicitly later.
@@ -50,7 +50,7 @@ ALTER TABLE public.tenants
 COMMENT ON COLUMN public.tenants.provisioning_state IS
   'SaaS provisioning core: is the tenant machinery wired? unprovisioned|provisioning|ready|failed. Transition graph + authority in src/domain/tenant-lifecycle.ts.';
 COMMENT ON COLUMN public.tenants.billing_state IS
-  'SaaS provisioning core (STUB): financial standing. none|trialing|active|past_due|canceled. Set by the real Stripe/Herald slice; mirrors Stripe subscription statuses.';
+  'SaaS provisioning core (STUB): financial standing. none|trialing|active|past_due|canceled. Set by the real Stripe webhook slice; mirrors Stripe subscription statuses.';
 COMMENT ON COLUMN public.tenants.security_state IS
   'SaaS provisioning core: credential health. healthy|keys_missing|suspended.';
 

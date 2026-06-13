@@ -1151,6 +1151,30 @@ ALTER TABLE ONLY public.payments FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: platform_billing_subscriptions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_billing_subscriptions (
+    tenant_id uuid NOT NULL,
+    stripe_customer_id text NOT NULL,
+    stripe_subscription_id text,
+    stripe_price_id text,
+    last_stripe_status text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.platform_billing_subscriptions FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: TABLE platform_billing_subscriptions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.platform_billing_subscriptions IS 'PLATFORM subscription billing: tenant <-> Stripe customer/subscription mapping (one platform Stripe account, NOT Connect). The direct Stripe webhook route resolves tenant_id from a Stripe id here.';
+
+
+--
 -- Name: pricing_models; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1262,6 +1286,25 @@ CREATE TABLE public.signet_vault_stub (
 );
 
 ALTER TABLE ONLY public.signet_vault_stub FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: stripe_webhook_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.stripe_webhook_events (
+    stripe_event_id text NOT NULL,
+    event_type text NOT NULL,
+    stripe_object_id text,
+    processed_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE stripe_webhook_events; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.stripe_webhook_events IS 'Platform-wide dedup ledger for processed Stripe billing webhook events, keyed on the Stripe event id (evt_*). No tenant_id RLS: billing events arrive without tenant context and the dedup key is platform-wide; accessed only via the privileged path.';
 
 
 --
@@ -1459,7 +1502,7 @@ COMMENT ON COLUMN public.tenants.provisioning_state IS 'SaaS provisioning core: 
 -- Name: COLUMN tenants.billing_state; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.tenants.billing_state IS 'SaaS provisioning core (STUB): financial standing. none|trialing|active|past_due|canceled. Set by the real Stripe/Herald slice; mirrors Stripe subscription statuses.';
+COMMENT ON COLUMN public.tenants.billing_state IS 'SaaS provisioning core (STUB): financial standing. none|trialing|active|past_due|canceled. Set by the real Stripe webhook slice; mirrors Stripe subscription statuses.';
 
 
 --
@@ -2057,6 +2100,30 @@ ALTER TABLE ONLY public.payments
 
 
 --
+-- Name: platform_billing_subscriptions platform_billing_subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_billing_subscriptions
+    ADD CONSTRAINT platform_billing_subscriptions_pkey PRIMARY KEY (tenant_id);
+
+
+--
+-- Name: platform_billing_subscriptions platform_billing_subscriptions_stripe_customer_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_billing_subscriptions
+    ADD CONSTRAINT platform_billing_subscriptions_stripe_customer_id_key UNIQUE (stripe_customer_id);
+
+
+--
+-- Name: platform_billing_subscriptions platform_billing_subscriptions_stripe_subscription_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_billing_subscriptions
+    ADD CONSTRAINT platform_billing_subscriptions_stripe_subscription_id_key UNIQUE (stripe_subscription_id);
+
+
+--
 -- Name: pricing_models pricing_models_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2110,6 +2177,14 @@ ALTER TABLE ONLY public.signet_vault_stub
 
 ALTER TABLE ONLY public.signet_vault_stub
     ADD CONSTRAINT signet_vault_stub_tenant_id_vendor_credential_key_key UNIQUE (tenant_id, vendor, credential_key);
+
+
+--
+-- Name: stripe_webhook_events stripe_webhook_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stripe_webhook_events
+    ADD CONSTRAINT stripe_webhook_events_pkey PRIMARY KEY (stripe_event_id);
 
 
 --
@@ -3995,6 +4070,14 @@ ALTER TABLE ONLY public.payments
 
 
 --
+-- Name: platform_billing_subscriptions platform_billing_subscriptions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_billing_subscriptions
+    ADD CONSTRAINT platform_billing_subscriptions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: pricing_models pricing_models_source_action_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4430,6 +4513,19 @@ ALTER TABLE public.operators ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: platform_billing_subscriptions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.platform_billing_subscriptions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: platform_billing_subscriptions platform_billing_subscriptions_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY platform_billing_subscriptions_tenant_isolation ON public.platform_billing_subscriptions USING ((tenant_id = public.app_current_tenant_id())) WITH CHECK ((tenant_id = public.app_current_tenant_id()));
+
 
 --
 -- Name: pricing_models; Type: ROW SECURITY; Schema: public; Owner: -
@@ -4910,4 +5006,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260613081446'),
     ('20260613083707'),
     ('20260613102802'),
-    ('20260613104031');
+    ('20260613104031'),
+    ('20260613121248');

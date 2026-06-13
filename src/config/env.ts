@@ -57,6 +57,29 @@ const envSchema = z.object({
   STRIPE_REEVE_PUBLISHABLE_KEY: z.string().optional(),
   STRIPE_REEVE_WEBHOOK_SECRET: z.string().optional(),
 
+  // PLATFORM subscription billing (Stripe Billing). This is
+  // the ONE platform Stripe account that bills tenants for the Reeve SaaS
+  // subscription — distinct from the per-tenant Connect Express keys above
+  // (which are signet-scoped, merchant-of-record rails). The platform
+  // billing secret key is the same STRIPE_REEVE_SECRET_KEY (one account);
+  // these add the plan/price + webhook-signing config the billing slice needs.
+  //
+  // The default price id the self-serve subscription is created on. Config-
+  // driven so changing the plan never touches code. Unset (dev/test) -> the
+  // adapter/onboarding refuses to create a live subscription and the billing
+  // step stays in its safe stub.
+  STRIPE_PLATFORM_PRICE_ID: z.string().optional(),
+  // Trial length in days for new self-serve subscriptions. 0 = no trial
+  // (charge at subscription creation). Default 14.
+  STRIPE_PLATFORM_TRIAL_DAYS: z.coerce.number().int().nonnegative().default(14),
+  // The signing secret for the PLATFORM billing webhook endpoint (whsec_*).
+  // Distinct from STRIPE_REEVE_WEBHOOK_SECRET (Connect events) so the two
+  // surfaces rotate independently. Verified by the adapter's
+  // constructEvent before any billing_state transition. Unset -> the direct
+  // webhook route fail-closes (no event is ever applied without a verified
+  // signature).
+  STRIPE_PLATFORM_WEBHOOK_SECRET: z.string().optional(),
+
   INTUIT_REEVE_CLIENT_ID: z.string().optional(),
   INTUIT_REEVE_CLIENT_SECRET: z.string().optional(),
   // Which QBO API host the importer hits. 'sandbox' is the safe

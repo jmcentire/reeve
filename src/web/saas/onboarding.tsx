@@ -17,9 +17,15 @@
 //   2. Channel connect — STUBBED. Real Telnyx number / Gmail OAuth wiring
 //      is the NEXT slice; this step is a clearly-marked placeholder.
 //
-//   3. Billing — STUBBED. Real Stripe/Herald subscription wiring is the
-//      NEXT slice; a self_serve actor cannot set billing_state anyway
-//      (platform-side authority), so this step only records intent.
+//   3. Billing — wired to the PLATFORM Stripe subscription. POST
+//      /saas/onboarding/billing creates the platform Stripe customer + a
+//      subscription on the configured price (jobs/start-platform-subscription,
+//      F-007 idempotent). The VERIFIED Stripe webhook (drain) then drives
+//      billing_state — this step never sets billing_state itself (that is
+//      platform/webhook authority; a self_serve actor cannot). When no
+//      platform price is configured (dev/test), the step stays in its safe
+//      stub and the tenant remains pending. TEST-MODE SAFE: a sk_test_* key +
+//      test price creates a test-mode subscription with no live charge.
 //
 // ACTIVATION IS GATED THROUGHOUT: the tenant stays PENDING. The page shows
 // a persistent "pending activation" banner. A self_serve actor CANNOT
@@ -40,6 +46,7 @@ import {
   selfServeActor,
   setProvisioningState,
 } from '../../jobs/provisioning-service.js';
+import { startPlatformSubscription } from '../../jobs/start-platform-subscription.js';
 import { logger } from '../../observability/logger.js';
 import { applyTenantPolicy, listTenantPolicies } from '../../persistence/tenant-policies.js';
 import { getTenantById } from '../../persistence/tenants.js';
@@ -67,12 +74,14 @@ export function saasOnboardingRoutes(): Hono {
     // jump PAST step 1 until the envelope is configured.
     const defaultStep = currentStep(tenant, envelope.configured);
     const step = envelope.configured ? stepFromQuery(c, defaultStep) : 1;
+    const subscribed = c.req.query('subscribed') === '1';
     return c.html(
       <OnboardingPage
         tenant={tenant}
         envelope={envelope}
         step={step}
         ownerName={auth.operator.displayName}
+        subscribed={subscribed}
       />,
     );
   });
@@ -173,6 +182,67 @@ export function saasOnboardingRoutes(): Hono {
     return c.redirect('/saas/onboarding?step=2');
   });
 
+  // POST /saas/onboarding/billing — step 3. Creates the PLATFORM Stripe
+  // customer + subscription (jobs/start-platform-subscription). It does NOT
+  // set billing_state — the verified Stripe webhook drives that (platform
+  // authority; a self_serve actor cannot set billing_state). TEST-MODE SAFE:
+  // with a sk_test_* key + test price this creates a test-mode subscription
+  // (no live charge). When no platform price is configured, it no-ops back to
+  // the safe stub and the tenant stays pending.
+  app.post('/saas/onboarding/billing', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    const tenant = await getTenantById(auth.tenantId);
+    if (!tenant) return c.redirect('/login');
+    if (tenant.status === 'active') return c.redirect('/operator/dashboard');
+
+    try {
+      const result = await startPlatformSubscription({
+        tenantId: auth.tenantId,
+        ownerEmail: auth.operator.email,
+        tenantName: tenant.name,
+      });
+      logger.info(
+        { tenantId: auth.tenantId, kind: result.kind },
+        'self-serve onboarding: platform subscription step',
+      );
+      if (result.kind === 'not_configured') {
+        const policies = await listTenantPolicies(auth.tenantId);
+        const envelope = readEnvelope(policies);
+        return c.html(
+          <OnboardingPage
+            tenant={tenant}
+            envelope={envelope}
+            step={3}
+            ownerName={auth.operator.displayName}
+            billingStubReason={result.reason}
+          />,
+        );
+      }
+    } catch (err) {
+      // Fail legibly: a Stripe/persistence error here is surfaced as a
+      // billing-step error, not a silent pass. The tenant stays pending.
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err), tenantId: auth.tenantId },
+        'self-serve onboarding: platform subscription create failed',
+      );
+      const policies = await listTenantPolicies(auth.tenantId);
+      const envelope = readEnvelope(policies);
+      return c.html(
+        <OnboardingPage
+          tenant={tenant}
+          envelope={envelope}
+          step={3}
+          ownerName={auth.operator.displayName}
+          errors={['We could not start your subscription just now. Please try again.']}
+        />,
+        502,
+      );
+    }
+
+    return c.redirect('/saas/onboarding?step=3&subscribed=1');
+  });
+
   return app;
 }
 
@@ -231,7 +301,17 @@ const OnboardingPage: FC<{
   step: 1 | 2 | 3;
   ownerName: string;
   errors?: readonly string[];
-}> = ({ tenant, envelope, step, ownerName, errors = [] }) => {
+  subscribed?: boolean;
+  billingStubReason?: string | undefined;
+}> = ({
+  tenant,
+  envelope,
+  step,
+  ownerName,
+  errors = [],
+  subscribed = false,
+  billingStubReason,
+}) => {
   const vertical = tenant.verticalId ? getVertical(tenant.verticalId) : undefined;
   return (
     <html lang="en">
@@ -266,7 +346,9 @@ const OnboardingPage: FC<{
           <section class="mt-6">
             {step === 1 ? <EnvelopeStep envelope={envelope} /> : null}
             {step === 2 ? <ChannelStep /> : null}
-            {step === 3 ? <BillingStep /> : null}
+            {step === 3 ? (
+              <BillingStep subscribed={subscribed} billingStubReason={billingStubReason} />
+            ) : null}
           </section>
         </main>
       </body>
@@ -403,27 +485,56 @@ const ChannelStep: FC = () => (
   </article>
 );
 
-// Step 3 — STUB. Billing (Stripe/Herald subscription) is the next slice. A
-// self_serve actor cannot set billing_state (platform authority); this step
-// only explains what's coming.
-const BillingStep: FC = () => (
+// Step 3 — Billing. Creates the PLATFORM Stripe subscription (the verified
+// Stripe webhook then drives billing_state — a self_serve actor cannot set
+// billing_state itself; that is platform/webhook authority). When the platform
+// price is not configured, startPlatformSubscription no-ops and this step
+// stays a safe explanatory stub.
+const BillingStep: FC<{ subscribed: boolean; billingStubReason?: string | undefined }> = ({
+  subscribed,
+  billingStubReason,
+}) => (
   <article class="rounded-lg border border-stone-200 bg-white p-5">
     <h2 class="text-lg font-semibold">Billing</h2>
-    <span class="mt-2 inline-block rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-800">
-      Coming next
-    </span>
-    <p class="mt-3 text-sm leading-relaxed text-stone-600">
-      Reeve is free while you're in setup. When billing goes live (next release), you'll add a card
-      here and your subscription starts at activation —{' '}
-      <span class="font-medium">no charge until your workspace is live.</span>
-    </p>
-    <div class="mt-5 rounded-md border border-stone-200 bg-stone-50 px-4 py-3 text-sm text-stone-700">
-      <p class="font-medium">You're all set for now.</p>
-      <p class="mt-1 leading-relaxed">
-        Your rules are saved and your workspace is provisioning. It stays{' '}
-        <span class="font-medium">pending</span> until we activate it for you — you'll get an email
-        when it's live.
-      </p>
-    </div>
+    {billingStubReason ? (
+      <div class="mt-3 rounded-md border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+        <p class="font-medium">Billing is not configured in this environment.</p>
+        <p class="mt-1 leading-relaxed">
+          Reeve did not start a subscription because {billingStubReason}. Your workspace stays{' '}
+          <span class="font-medium">pending</span> until billing is configured and activation is
+          reviewed.
+        </p>
+      </div>
+    ) : null}
+    {subscribed ? (
+      <div class="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+        <p class="font-medium">Your subscription is starting.</p>
+        <p class="mt-1 leading-relaxed">
+          We've started your subscription. Your billing status updates automatically once payment is
+          confirmed. Your workspace stays <span class="font-medium">pending</span> until we activate
+          it for you — you'll get an email when it's live.
+        </p>
+      </div>
+    ) : (
+      <>
+        <p class="mt-3 text-sm leading-relaxed text-stone-600">
+          Start your Reeve subscription. If a trial is configured, you won't be charged until it
+          ends — and your workspace stays <span class="font-medium">pending</span> until we activate
+          it for you.
+        </p>
+        <form method="post" action="/saas/onboarding/billing" class="mt-4">
+          <button
+            type="submit"
+            class="rounded-md bg-stone-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-800"
+          >
+            Start my subscription
+          </button>
+        </form>
+        <p class="mt-3 text-xs leading-relaxed text-stone-500">
+          You can also finish setup now and add billing later; Reeve won't send or receive anything
+          until your workspace is activated.
+        </p>
+      </>
+    )}
   </article>
 );

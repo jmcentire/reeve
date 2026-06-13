@@ -10,6 +10,8 @@ import { GoogleOauthProvider } from '../adapters/oauth/google.js';
 import type { OauthProvider } from '../adapters/oauth/interface.js';
 import { IntuitOauthProvider } from '../adapters/oauth/intuit.js';
 import type { PaymentsConnect } from '../adapters/payments/interface.js';
+import type { PlatformBilling } from '../adapters/payments/stripe-billing-interface.js';
+import { StripeBillingAdapter } from '../adapters/payments/stripe-billing.js';
 import { StripeConnectAdapter } from '../adapters/payments/stripe-connect.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
 import { TelnyxAdapter } from '../adapters/telephony/telnyx.js';
@@ -77,6 +79,7 @@ import { saasOnboardingRoutes } from './saas/onboarding.js';
 import { saasSignupRoutes } from './saas/signup.js';
 import { smokeRoutes } from './smoke/routes.js';
 import { housecallProWebhookRoutes } from './webhooks/housecallpro.js';
+import { stripeBillingWebhookRoutes } from './webhooks/stripe-billing.js';
 import { telnyxWebhookRoutes } from './webhooks/telnyx.js';
 
 const env = loadEnv();
@@ -92,6 +95,7 @@ export interface BuildAppOptions {
   readonly secureCookies?: boolean;
   readonly authFlows?: AuthFlows;
   readonly paymentsConnect?: PaymentsConnect;
+  readonly platformBilling?: PlatformBilling;
   readonly signet?: SignetClient;
   readonly oauthProviders?: readonly OauthProvider[];
   readonly agentTransport?: AgentTransport;
@@ -243,6 +247,16 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   if (paymentsConnect) {
     app.route('/', stripeRoutes({ paymentsConnect, signet, baseUrl }));
   }
+
+  const platformBilling =
+    options.platformBilling ??
+    (env.STRIPE_REEVE_SECRET_KEY
+      ? new StripeBillingAdapter({
+          secretKey: env.STRIPE_REEVE_SECRET_KEY,
+          webhookSecret: env.STRIPE_PLATFORM_WEBHOOK_SECRET ?? null,
+        })
+      : undefined);
+  app.route('/', stripeBillingWebhookRoutes({ billing: platformBilling }));
 
   const oauthProviders = options.oauthProviders ?? defaultOauthProviders(env);
   for (const provider of oauthProviders) {

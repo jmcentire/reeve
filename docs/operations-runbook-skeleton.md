@@ -283,6 +283,21 @@ The webhook should return 401s (invalid signature). The 5xx-rate alert won't fir
 - [ ] After clearing inject, BetterStack reports recovered within 1 polling cycle.
 - [ ] `ADMIN_INJECT_TOKEN` removed from staging secrets.
 
+## Platform Subscription Billing (Direct Stripe webhook)
+
+Reeve bills tenants for the Reeve SaaS subscription through ONE platform Stripe account (distinct from the per-tenant Stripe Connect Express rails, where each tenant is its own merchant of record). Stripe posts billing webhooks directly to Reeve's public Hono route at `/webhooks/stripe-billing`.
+
+Pieces:
+
+- **Adapter**: `src/adapters/payments/stripe-billing.ts` — creates a platform customer + subscription with deterministic F-007 idempotency keys; verifies webhook signatures (`constructEvent`). Uses `STRIPE_REEVE_SECRET_KEY` + `STRIPE_PLATFORM_WEBHOOK_SECRET`.
+- **Direct ingress**: `src/web/webhooks/stripe-billing.ts` reads the raw request body, verifies `stripe-signature`, then passes the verified event to `src/jobs/process-stripe-billing-webhook.ts`.
+- **Mapping** → `billing_state`: `active`→`active`, `trialing`→`trialing`, `past_due`/`unpaid`/`paused`→`past_due`, `canceled`/`incomplete_expired`→`canceled`, `incomplete`→`none`. Unknown status → no transition (fail-closed). Driven by the PLATFORM actor `{ kind: 'platform_admin', id: 'system:stripe-webhook' }`; the verified Stripe signature is the authority — never a client/self-serve value.
+- **Idempotency**: deduped on the Stripe event id in `stripe_webhook_events` (`ON CONFLICT DO NOTHING`); a re-delivered event drives at most one transition.
+
+Required config (Fly secrets): `STRIPE_REEVE_SECRET_KEY`, `STRIPE_PLATFORM_WEBHOOK_SECRET`, plus `STRIPE_PLATFORM_PRICE_ID` for the onboarding subscription step. Unset → the direct webhook route fails closed and the onboarding billing step stays a safe stub (no charge).
+
+**DEFERRED — founder final step: LIVE Stripe-sandbox validation.** The slice is built + tested at Stripe TEST-MODE / adapter-contract level (no live keys required to run the suite). Before launch the founder must, against a real Stripe sandbox: (1) register the direct Reeve webhook URL and point Stripe billing webhooks at `/webhooks/stripe-billing`; (2) configure the platform price + `STRIPE_PLATFORM_WEBHOOK_SECRET`; (3) run a test-mode subscription end-to-end and confirm `subscription.created/updated/deleted` events reach Reeve and flip `billing_state` for the tenant; (4) confirm a re-delivered event is a no-op (idempotency) and a bad-signature event is rejected (fail-closed). Also still deferred: the `billing_state` column default hardening (currently `'active'` for legacy-row compatibility — new tenants should not inherit entitlement implicitly; see the billing-state stub-hardening task).
+
 ## Procedures Deferred to Code-and-Document
 
 These are listed here so they're not forgotten; they expand into proper executable runbooks under `ops/runbooks/` as v0 progresses:
