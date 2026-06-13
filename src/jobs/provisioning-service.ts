@@ -66,11 +66,13 @@ function authorize(
   actor: LifecycleActor,
   operation: LifecycleOperation,
   targetTenantId?: TenantId,
+  desiredProvisioningState?: ProvisioningState,
 ): void {
   const check = authorizeLifecycleOperation({
     actor,
     operation,
     ...(targetTenantId !== undefined ? { targetTenantId } : {}),
+    ...(desiredProvisioningState !== undefined ? { desiredProvisioningState } : {}),
   });
   if (!check.allowed) {
     throw new LifecycleAuthorityError(operation, actor.kind, check.reason);
@@ -80,18 +82,23 @@ function authorize(
 // ─── Actor constructors ────────────────────────────────────────────────
 
 // Build a self_serve LifecycleActor from a server-known marker (an operator
-// id, or a pre-account signup-session id). self_serve actors may ONLY
-// create a pending tenant and drive their OWN onboarding/provisioning; the
-// authority model refuses activate/suspend/archive/billing/security for them.
+// id, or a pre-account signup-session id). self_serve actors may ONLY create a
+// pending tenant and drive their OWN onboarding/provisioning; the authority
+// model refuses activate/suspend/archive/billing/security + a direct →ready.
 //
-// IMPORTANT (kindex C-provisioning-authority): the authority model does not
-// scope self_serve by tenantId, so callers MUST server-bind the actor to
-// exactly the tenant the authenticated owner-session owns — never a
-// client-supplied tenant id. The web layer (src/web/saas/*) derives both the
-// actor marker AND the target tenant id from the session, satisfying the
-// "bound to exactly one pending tenant/session" invariant.
-export function selfServeActor(marker: string): LifecycleActor {
-  return { kind: 'self_serve', id: marker };
+// IMPORTANT (kindex C-provisioning-authority): a self_serve actor MUST be
+// server-bound to exactly the tenant the session owns before any tenant-scoped
+// mutation. For create_tenant there is no tenant yet, so the actor is unbound
+// (boundTenantId omitted). For every tenant-scoped op (set_provisioning_state /
+// configure_tenant) callers MUST pass boundTenantId — derived from the session,
+// NEVER a client field — and the authority model refuses an unbound actor or
+// one targeting a different tenant.
+export function selfServeActor(marker: string, boundTenantId?: TenantId): LifecycleActor {
+  return {
+    kind: 'self_serve',
+    id: marker,
+    ...(boundTenantId !== undefined ? { tenantId: boundTenantId } : {}),
+  };
 }
 
 // ─── Create ─────────────────────────────────────────────────────────────
@@ -142,7 +149,11 @@ export interface ProvisionTenantNumberArgs {
 export async function provisionTenantNumberForLifecycle(
   args: ProvisionTenantNumberArgs,
 ): Promise<{ tenant: Tenant; phoneNumber: string; alreadyProvisioned: boolean }> {
-  authorize(args.actor, 'set_provisioning_state', args.tenantId);
+  // The caller drives provisioning; authorize them for the →provisioning
+  // transition only. The privileged →ready transition below is performed by
+  // the SERVICE after real evidence (number ordered + assigned), never granted
+  // to the caller. C-provisioning-authority.
+  authorize(args.actor, 'set_provisioning_state', args.tenantId, 'provisioning');
 
   const env = loadEnv();
   const signet = args.signet ?? getSignet();
@@ -166,8 +177,12 @@ export async function provisionTenantNumberForLifecycle(
       client,
       signet,
     });
+    // EVIDENCE-bearing 'ready' (C-provisioning-authority): the number is now
+    // actually provisioned + assigned, so the SERVICE marks ready — recorded
+    // under a service marker (not the caller's id) so the audit trail shows
+    // 'ready' was earned via the provisioning path, never self-granted.
     const transition = await transitionProvisioningState(args.tenantId, 'ready', {
-      actor: args.actor.id,
+      actor: `service:provisioning:${args.actor.id}`,
       reason: result.alreadyProvisioned ? 'number already provisioned' : 'number provisioned',
     });
     return {
@@ -260,7 +275,9 @@ export interface SetProvisioningStateArgs extends LifecycleOpArgs {
 export async function setProvisioningState(
   args: SetProvisioningStateArgs,
 ): Promise<TransitionResult> {
-  authorize(args.actor, 'set_provisioning_state', args.tenantId);
+  // Forward the desired state so the authority gate can refuse a non-platform
+  // actor's direct →ready (C-provisioning-authority).
+  authorize(args.actor, 'set_provisioning_state', args.tenantId, args.provisioningState);
   return transitionProvisioningState(args.tenantId, args.provisioningState, {
     actor: args.actor.id,
     ...(args.reason !== undefined ? { reason: args.reason } : {}),

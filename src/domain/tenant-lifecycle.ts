@@ -268,22 +268,37 @@ export interface AuthorityCheck {
 // Decide whether an actor may perform an operation against a target tenant.
 // Pure. The service calls this BEFORE any write; UI never substitutes for it.
 //
-//   platform_admin — may do anything to any tenant.
-//   tenant_owner   — may create + configure + drive provisioning of their OWN
-//                    tenant only. May NOT activate (the gated promotion is an
-//                    admin/gate decision), suspend, archive, or set billing/
-//                    security state (those are platform-side authority).
-//   self_serve     — may ONLY create a tenant (which is born pending) and
-//                    drive its own onboarding/provisioning. May NOT activate
-//                    (self-activation is exactly what the gates forbid),
+//   platform_admin — may do anything to any tenant (incl. a break-glass manual
+//                    provisioning_state='ready' override).
+//   tenant_owner   — may configure + drive provisioning of their OWN tenant
+//                    only (unprovisioned→provisioning, →failed). May NOT mark
+//                    provisioning_state='ready' (not self-grantable), activate,
 //                    suspend, archive, or set billing/security state.
+//   self_serve     — may create a (pending) tenant and drive its OWN
+//                    onboarding/provisioning. MUST be server-bound to exactly
+//                    that one tenant (actor.tenantId, derived from the session,
+//                    never a client field) for any tenant-scoped op. May NOT
+//                    mark 'ready', activate, suspend, archive, or set billing/
+//                    security state.
+//
+// C-provisioning-authority: provisioning_state='ready' is the bit that lets a
+// tenant contribute to effective_external_authority, so it is NOT self-grantable
+// by a tenant-side actor. It is reachable only via platform_admin or the
+// evidence-bearing service path (provisionTenantNumberForLifecycle, which orders
+// the number BEFORE marking ready). The service ALWAYS forwards
+// desiredProvisioningState for set_provisioning_state so this gate can fire.
 export function authorizeLifecycleOperation(args: {
   readonly actor: LifecycleActor;
   readonly operation: LifecycleOperation;
   // The tenant the operation targets. Absent only for create_tenant.
   readonly targetTenantId?: string;
+  // For set_provisioning_state: the state being transitioned TO. The 'ready'
+  // transition is privileged (see C-provisioning-authority above). When the
+  // caller omits it the 'ready' gate cannot fire — so the service layer ALWAYS
+  // forwards it for set_provisioning_state.
+  readonly desiredProvisioningState?: ProvisioningState;
 }): AuthorityCheck {
-  const { actor, operation, targetTenantId } = args;
+  const { actor, operation, targetTenantId, desiredProvisioningState } = args;
 
   // Fail-closed boundary: every operation except create_tenant acts ON a
   // specific tenant. A missing target is denied here at the authz boundary
@@ -313,6 +328,18 @@ export function authorizeLifecycleOperation(args: {
     };
   }
 
+  // C-provisioning-authority: 'ready' is never self-grantable by a tenant-side
+  // actor (self_serve or tenant_owner). platform_admin is handled above
+  // (break-glass); the evidence-bearing service path marks ready WITHOUT the
+  // generic set_provisioning_state operation. A tenant-side actor may drive
+  // unprovisioned→provisioning / →failed, but a direct →ready is refused.
+  if (operation === 'set_provisioning_state' && desiredProvisioningState === 'ready') {
+    return {
+      allowed: false,
+      reason: `${actor.kind} may not set provisioning_state='ready' directly: ready requires platform authority or the evidence-bearing provisioning path`,
+    };
+  }
+
   if (actor.kind === 'tenant_owner') {
     // Owner authority is scoped to their own tenant.
     if (operation === 'create_tenant') {
@@ -332,17 +359,33 @@ export function authorizeLifecycleOperation(args: {
         reason: 'tenant_owner may only act on their own tenant',
       };
     }
-    // configure_tenant + set_provisioning_state on their own tenant: allowed
-    // (an owner drives their own onboarding/provisioning).
+    // configure_tenant + set_provisioning_state (non-ready) on their own
+    // tenant: allowed (an owner drives their own onboarding/provisioning).
     return { allowed: true, reason: 'tenant_owner: scoped to own tenant' };
   }
 
-  // self_serve: may only create a (pending) tenant and drive its provisioning.
+  // self_serve: may create a (pending) tenant and drive its OWN onboarding.
   if (operation === 'create_tenant') {
     return { allowed: true, reason: 'self_serve: may create a pending tenant' };
   }
   if (operation === 'configure_tenant' || operation === 'set_provisioning_state') {
-    return { allowed: true, reason: 'self_serve: may drive its own onboarding/provisioning' };
+    // Server-bound to exactly one tenant: a tenant-scoped self_serve op
+    // requires the actor to carry the bound tenantId (the web layer derives it
+    // from the session, never a client field) and to target that same tenant.
+    if (actor.tenantId === undefined) {
+      return {
+        allowed: false,
+        reason:
+          'self_serve actor not bound to a tenant: tenant-scoped operations require a server-bound tenantId',
+      };
+    }
+    if (targetTenantId !== undefined && targetTenantId !== actor.tenantId) {
+      return { allowed: false, reason: 'self_serve may only act on its own bound tenant' };
+    }
+    return {
+      allowed: true,
+      reason: 'self_serve: bound to own tenant; drives onboarding/provisioning',
+    };
   }
   return {
     allowed: false,
