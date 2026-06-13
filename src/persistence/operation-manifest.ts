@@ -29,6 +29,7 @@ type ManifestRowDb = {
   started_at: Date;
   updated_at: Date;
   last_error: string | null;
+  dispatch_attempted_at: Date | null;
 };
 
 function rowFromDb(r: ManifestRowDb): ManifestRow {
@@ -44,6 +45,7 @@ function rowFromDb(r: ManifestRowDb): ManifestRow {
     startedAt: r.started_at,
     updatedAt: r.updated_at,
     lastError: r.last_error,
+    dispatchAttemptedAt: r.dispatch_attempted_at,
   };
 }
 
@@ -65,7 +67,7 @@ export async function claimAndStart(args: {
     `INSERT INTO operation_manifest
        (instance_id, op_id, op_kind, payload, status, current_owner, tenant_id)
      VALUES ($1, $2, $3, $4::jsonb, 'in_flight', $1, $5)
-     ON CONFLICT (op_id) WHERE status IN ('intent', 'in_flight')
+     ON CONFLICT (op_id) WHERE status IN ('intent', 'in_flight', 'quarantined')
        DO NOTHING
      RETURNING *`,
     [args.instanceId, args.opId, args.opKind, JSON.stringify(args.payload), args.tenantId ?? null],
@@ -120,6 +122,23 @@ export async function markQuarantined(
         AND current_owner = $2
         AND status IN ('intent', 'in_flight')`,
     [opId, owner, reason.slice(0, 4000)],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+// Durable write-ahead marker for an irreversible external dispatch.
+// Call immediately before the vendor request. A false return means the
+// caller no longer owns the manifest row and must not dispatch.
+export async function markDispatchAttempted(opId: string, owner: string): Promise<boolean> {
+  const pool = getPool();
+  const r = await pool.query(
+    `UPDATE operation_manifest
+        SET dispatch_attempted_at = COALESCE(dispatch_attempted_at, now()),
+            updated_at = now()
+      WHERE op_id = $1
+        AND current_owner = $2
+        AND status IN ('intent', 'in_flight')`,
+    [opId, owner],
   );
   return (r.rowCount ?? 0) > 0;
 }

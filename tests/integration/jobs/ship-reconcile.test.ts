@@ -38,7 +38,11 @@ import {
   markActionShipped,
 } from '../../../src/persistence/actions.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
-import { claimAndStart, countByStatus } from '../../../src/persistence/operation-manifest.js';
+import {
+  claimAndStart,
+  countByStatus,
+  markDispatchAttempted,
+} from '../../../src/persistence/operation-manifest.js';
 import { createOperator } from '../../../src/persistence/operators.js';
 import { getPool } from '../../../src/persistence/pool.js';
 import { writeSystemMode } from '../../../src/persistence/stack-health.js';
@@ -109,7 +113,10 @@ async function approvedEmailAction(tenantId: Action['tenantId']): Promise<Action
 
 // Seed a stranded in_flight ship row owned by a dead instance, with the
 // updated_at backdated so the reconciler's olderThanMs filter picks it up.
-async function strandShip(action: Action): Promise<void> {
+async function strandShip(
+  action: Action,
+  opts?: { readonly dispatchAttempted?: boolean },
+): Promise<void> {
   const claimed = await claimAndStart({
     instanceId: 'crashed-instance',
     opId: shipOpId(action.id),
@@ -122,6 +129,9 @@ async function strandShip(action: Action): Promise<void> {
     tenantId: action.tenantId,
   });
   expect(claimed).not.toBeNull();
+  if (opts?.dispatchAttempted) {
+    await markDispatchAttempted(shipOpId(action.id), 'crashed-instance');
+  }
   // Backdate so olderThanMs=0 isn't even needed, but make it deterministic.
   await getPool().query(
     "UPDATE operation_manifest SET updated_at = now() - interval '600 seconds' WHERE op_id = $1",
@@ -240,5 +250,25 @@ describe('GAP-F-014 — reconciler drains a stranded in_flight ship', () => {
     // Action never shipped — no double-send risk.
     const stored = mustBeDefined(await getActionById(tenant.id, action.id));
     expect(stored.shippedAt).toBeNull();
+  });
+
+  it('quarantines a stale row that already recorded dispatch attempted', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedEmailAction(tenant.id);
+    await strandShip(action, { dispatchAttempted: true });
+
+    const sender = new CountingSender();
+    registerOutboundShipReconciler({ emailSender: sender, signet: allowAll });
+
+    const reports = await reconcileStaleOperations({ olderThanMs: 0, limit: 10 });
+    const ours = reports.find((r) => r.opId === shipOpId(action.id));
+    expect(ours?.verdict).toBe('quarantined');
+    expect(ours?.probeOutcome).toBe('unknown');
+    expect(sender.callsFor(tenant.id)).toBe(0);
+
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('unknown_outcome');
+    expect(stored.shippedAt).toBeNull();
+    expect(await countByStatus('quarantined')).toBeGreaterThanOrEqual(1);
   });
 });

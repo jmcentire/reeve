@@ -6,11 +6,12 @@ deployment receipt, a vendor-console artifact, or a written sign-off that can
 be pointed at.
 
 **Snapshot:** 2026-06-13
-**Current main:** this commit (see `git rev-parse --short HEAD` when verifying)
-**Open PRs:** none (`gh pr list --state open` returned `[]`)
-**Current local evidence:** `make verify` passed on current main; `make
-test-integration` passed 123 files / 916 tests; `make test-e2e` passed 20 files
-/ 123 tests twice back-to-back after billing-default hardening.
+**Current branch:** `codex/fa-unknown-outcome` (verify with
+`git rev-parse --short HEAD`)
+**Open PRs:** #55 (`saas/honest-security-state`)
+**Current local evidence:** `make verify` passed; `make test-integration`
+passed 124 files / 927 tests; `make test-e2e` passed 20 files / 123 tests;
+`make preflight` reported `safe-to-deploy`.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve does
 not yet have an approved Reeve-owned staging or production target, so live
@@ -59,8 +60,12 @@ manual validation remains intentionally unchecked.
 - [x] Dependency boundaries are enforced by dependency-cruiser.
 - [ ] F-008 risk-class matrix follow-up is still open: degraded-mode behavior is
       currently broad and needs action-class-specific proof.
-- [ ] F-006/F-007 post-dispatch unknown-outcome recovery remains open for some
-      vendor paths.
+- [x] F-006/F-007 outbound post-dispatch unknown-outcome recovery is now
+      fail-closed for the shipper: a durable `dispatch_attempted_at` marker
+      distinguishes pre-dispatch failures from ambiguous post-dispatch outcomes;
+      ambiguous outcomes become `unknown_outcome` + quarantined and cannot
+      auto-retry. Evidence: current branch HEAD, outbound idempotency +
+      reconciler regression tests.
 - [ ] Provisioning retry still has an order-number-to-assignment crash window.
 
 ## Gate 3: Operator Product Surface
@@ -183,8 +188,8 @@ in the sense of production certification. The remaining work is mostly
 evidence, live integration proof, operational rehearsal, and a few explicitly
 tracked hardening gaps. The next honest milestone is:
 
-1. land the remaining first-A blocker (`fa85ed73694c` double-send); the
-   billing-default and security-state semantics gaps are now closed;
+1. merge the closed first-A outbound ambiguity gate (current branch HEAD) and
+   PR #55;
 2. run the staging manual checklist and attach receipts;
 3. only then decide whether production design-partner traffic is allowed.
 
@@ -198,8 +203,8 @@ classification is an explicit next decision.
       `83c2f89aff5d`.
 - [ ] F-007d provisioning retry order-number-to-assignment crash window:
       `52d9f60cfb8d`.
-- [ ] F-006/F-007 post-dispatch unknown-outcome recovery:
-      `fa85ed73694c`.
+- [x] F-006/F-007 post-dispatch unknown-outcome recovery:
+      `fa85ed73694c` (current branch HEAD).
 - [x] Billing-state stub hardening for new tenants:
       `3fd7b6ba0583`.
 - [x] Security-state semantics / observed credential health:

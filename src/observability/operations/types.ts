@@ -49,8 +49,27 @@ export type OperationDefinition = {
   // The work itself. Receives the payload it was registered with;
   // returns a result that gets logged for observability (not stored
   // beyond `done`).
-  readonly execute: (payload: Readonly<Record<string, unknown>>) => Promise<unknown>;
+  readonly execute: (
+    payload: Readonly<Record<string, unknown>>,
+    context?: OperationExecutionContext,
+  ) => Promise<unknown>;
   readonly recovery: RecoveryStrategy;
+  // Optional action-type-specific terminalization for an ambiguous
+  // post-dispatch failure. The manifest is still quarantined by the
+  // operations layer; this hook lets the owning domain record that the
+  // action cannot be safely auto-retried.
+  readonly onUnknownOutcome?: (
+    payload: Readonly<Record<string, unknown>>,
+    error: Readonly<Error>,
+  ) => Promise<void>;
+};
+
+// Passed to operation executors that have an irreversible external side
+// effect. Call markDispatchAttempted immediately before the vendor call.
+// If the executor throws after this marker, the operation is quarantined
+// instead of failed/retried.
+export type OperationExecutionContext = {
+  readonly markDispatchAttempted: () => Promise<void>;
 };
 
 export type ManifestRow = {
@@ -68,6 +87,7 @@ export type ManifestRow = {
   readonly startedAt: Date;
   readonly updatedAt: Date;
   readonly lastError: string | null;
+  readonly dispatchAttemptedAt: Date | null;
 };
 
 // Thrown when a caller's mark*() returns 0 rows because another owner

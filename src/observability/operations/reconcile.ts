@@ -12,13 +12,15 @@
 
 import {
   claimStaleForReconcile,
+  markDispatchAttempted,
   markDone,
   markFailed,
   markQuarantined,
 } from '../../persistence/operation-manifest.js';
 import { logger } from '../logger.js';
 import { lookupOperation } from './registry.js';
-import type { ManifestRow, RecoveryProbeOutcome } from './types.js';
+import type { ManifestRow, OperationExecutionContext, RecoveryProbeOutcome } from './types.js';
+import { OperationOwnershipLost } from './types.js';
 
 export type ReconcileVerdict =
   | 'recovered'
@@ -58,10 +60,46 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
     };
   }
 
+  let dispatchAttempted = row.dispatchAttemptedAt !== null;
+  const context: OperationExecutionContext = {
+    markDispatchAttempted: async () => {
+      const won = await markDispatchAttempted(row.opId, owner);
+      if (!won) {
+        throw new OperationOwnershipLost(row.opId, owner);
+      }
+      dispatchAttempted = true;
+    },
+  };
+
+  const quarantineUnknown = async (
+    reason: string,
+    probeOutcome: RecoveryProbeOutcome,
+  ): Promise<ReconcileReport> => {
+    if (def.onUnknownOutcome) {
+      await def.onUnknownOutcome(row.payload, new Error(reason)).catch((hookErr) => {
+        logger.error(
+          {
+            opId: row.opId,
+            opKind: row.opKind,
+            hookError: hookErr instanceof Error ? hookErr.message : String(hookErr),
+          },
+          'operations.onUnknownOutcome_error',
+        );
+      });
+    }
+    const won = await markQuarantined(row.opId, owner, reason);
+    return {
+      opId: row.opId,
+      opKind: row.opKind,
+      verdict: won ? 'quarantined' : 'ownership_lost',
+      probeOutcome,
+    };
+  };
+
   switch (def.recovery.kind) {
     case 'idempotent_retry': {
       try {
-        await def.execute(row.payload);
+        await def.execute(row.payload, context);
         const won = await markDone(row.opId, owner);
         return {
           opId: row.opId,
@@ -86,7 +124,7 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
         def.recovery.kind === 'check_then_retry' ? def.recovery.check : def.recovery.reconcile;
       let outcome: RecoveryProbeOutcome;
       try {
-        outcome = await probe(row.payload);
+        outcome = row.dispatchAttemptedAt !== null ? 'unknown' : await probe(row.payload);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const won = await markQuarantined(row.opId, owner, `probe threw: ${message}`);
@@ -118,7 +156,7 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
       }
       if (outcome === 'not_started') {
         try {
-          await def.execute(row.payload);
+          await def.execute(row.payload, context);
           const won = await markDone(row.opId, owner);
           return {
             opId: row.opId,
@@ -128,6 +166,9 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
           };
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          if (dispatchAttempted) {
+            return quarantineUnknown(message, outcome);
+          }
           const won = await markFailed(row.opId, owner, message);
           return {
             opId: row.opId,
@@ -139,13 +180,7 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
         }
       }
       // outcome === 'unknown'
-      const won = await markQuarantined(row.opId, owner, 'probe returned unknown');
-      return {
-        opId: row.opId,
-        opKind: row.opKind,
-        verdict: won ? 'quarantined' : 'ownership_lost',
-        probeOutcome: outcome,
-      };
+      return quarantineUnknown('probe returned unknown', outcome);
     }
 
     case 'quarantine': {

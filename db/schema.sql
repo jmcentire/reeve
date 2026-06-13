@@ -214,7 +214,7 @@ CREATE TABLE public.actions (
     ship_lease_until timestamp with time zone,
     auto_shipped boolean DEFAULT false NOT NULL,
     CONSTRAINT actions_confidence_check CHECK (((confidence >= (0)::double precision) AND (confidence <= (1)::double precision))),
-    CONSTRAINT actions_disposition_check CHECK ((disposition = ANY (ARRAY['pending'::text, 'approved'::text, 'edited'::text, 'rejected'::text, 'shipped_auto'::text, 'failed'::text]))),
+    CONSTRAINT actions_disposition_check CHECK ((disposition = ANY (ARRAY['pending'::text, 'approved'::text, 'edited'::text, 'rejected'::text, 'shipped_auto'::text, 'failed'::text, 'unknown_outcome'::text]))),
     CONSTRAINT actions_review_class_check CHECK ((review_class = ANY (ARRAY['routine'::text, 'standard'::text, 'sensitive'::text, 'restricted'::text])))
 );
 
@@ -963,6 +963,7 @@ CREATE TABLE public.operation_manifest (
     started_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     last_error text,
+    dispatch_attempted_at timestamp with time zone,
     CONSTRAINT operation_manifest_status_check CHECK ((status = ANY (ARRAY['intent'::text, 'in_flight'::text, 'done'::text, 'failed'::text, 'quarantined'::text])))
 );
 
@@ -2902,7 +2903,7 @@ CREATE INDEX oauth_pending_states_unredeemed_idx ON public.oauth_pending_states 
 -- Name: operation_manifest_active_op_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX operation_manifest_active_op_idx ON public.operation_manifest USING btree (op_id) WHERE (status = ANY (ARRAY['intent'::text, 'in_flight'::text]));
+CREATE UNIQUE INDEX operation_manifest_active_op_idx ON public.operation_manifest USING btree (op_id) WHERE (status = ANY (ARRAY['intent'::text, 'in_flight'::text, 'quarantined'::text]));
 
 
 --
@@ -5007,4 +5008,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260613083707'),
     ('20260613102802'),
     ('20260613104031'),
-    ('20260613121248');
+    ('20260613121248'),
+    ('20260613150000');
