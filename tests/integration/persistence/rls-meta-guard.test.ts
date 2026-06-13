@@ -121,6 +121,88 @@ describe('RLS meta-guard: every tenant_id table is force-RLS-protected', () => {
     expect(offenders, offenderMsg).toEqual([]);
   });
 
+  it('NO tenant-table policy uses the fail-OPEN current_setting(...true...) form', async () => {
+    // Stronger than has_tenant_policy above (which only requires that AT
+    // LEAST ONE policy reference the fail-closed function): here every
+    // policy on every non-exempt tenant table is inspected, and ANY whose
+    // qual or WITH-CHECK references the fail-OPEN
+    // current_setting('app.current_tenant_id', true) shape — OR fails to
+    // reference the fail-closed public.app_current_tenant_id() at all — is
+    // an offender. This is what catches a future fail-open policy (the
+    // tickets hole) that the table-level structural check would miss: a
+    // table can be ENABLE+FORCE with a policy and STILL be fail-open in
+    // its expression.
+    const pool = getPool();
+    const client = await pool.connect();
+    let rows: ReadonlyArray<{
+      relname: string;
+      polname: string;
+      qual: string | null;
+      withcheck: string | null;
+    }>;
+    try {
+      const result = await client.query<{
+        relname: string;
+        polname: string;
+        qual: string | null;
+        withcheck: string | null;
+      }>(
+        `SELECT
+           c.relname,
+           p.polname,
+           pg_get_expr(p.polqual, p.polrelid)      AS qual,
+           pg_get_expr(p.polwithcheck, p.polrelid) AS withcheck
+         FROM pg_policy p
+         JOIN pg_class c     ON c.oid = p.polrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND EXISTS (
+             SELECT 1
+               FROM information_schema.columns col
+              WHERE col.table_schema = 'public'
+                AND col.table_name = c.relname
+                AND col.column_name = 'tenant_id'
+           )
+         ORDER BY c.relname, p.polname`,
+      );
+      rows = result.rows;
+    } finally {
+      client.release();
+    }
+
+    // Sanity: the scan must find the known tenant policies, else the query
+    // is broken and the guard is vacuously passing. tickets is the table
+    // this strengthening was written for.
+    const tables = new Set(rows.map((r) => r.relname));
+    expect(tables.has('tickets')).toBe(true);
+    expect(tables.has('customers')).toBe(true);
+
+    // A policy expression is fail-OPEN if it consults
+    // current_setting('app.current_tenant_id', ... true ...) directly,
+    // which returns NULL (no raise) when context is unset. The canonical
+    // safe form calls public.app_current_tenant_id(), which RAISEs.
+    const failOpen = /current_setting\(\s*'app\.current_tenant_id'.*,\s*true\s*\)/i;
+    const failClosed = /app_current_tenant_id\(\)/i;
+
+    const offenders = rows
+      .filter((r) => !RLS_EXEMPT_TENANT_TABLES.has(r.relname))
+      .map((r) => {
+        const exprs = [r.qual, r.withcheck].filter((e): e is string => e !== null);
+        const usesFailOpen = exprs.some((e) => failOpen.test(e));
+        // Every tenant-scoping expression present must reference the
+        // fail-closed function. (A policy may legitimately have only a
+        // qual or only a with-check; whichever is present must be safe.)
+        const allFailClosed = exprs.length > 0 && exprs.every((e) => failClosed.test(e));
+        const ok = !usesFailOpen && allFailClosed;
+        return { ok, table: r.relname, policy: r.polname, qual: r.qual, withcheck: r.withcheck };
+      })
+      .filter((r) => !r.ok)
+      .map(({ ok: _ok, ...rest }) => rest);
+
+    const offenderMsg = `Tenant-table policies that are fail-OPEN (use current_setting(...,true)) or do not reference the fail-closed public.app_current_tenant_id(): ${JSON.stringify(offenders)}`;
+    expect(offenders, offenderMsg).toEqual([]);
+  });
+
   it('every exempt table still actually exists and carries a tenant_id column (no stale allowlist)', async () => {
     const pool = getPool();
     const client = await pool.connect();

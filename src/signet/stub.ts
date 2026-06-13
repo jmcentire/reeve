@@ -141,17 +141,34 @@ class SignetStub implements SignetClient {
     });
   }
 
-  // Capability hard-gate. FAIL-CLOSED: any error resolving the
-  // requirement (DB blip, decryption failure, anything) returns
-  // allowed:false so a transient fault never silently waves an external
-  // action through. Actions with no external side effect resolve to
+  // Capability hard-gate. FAIL-CLOSED on every axis:
+  //   - any error resolving the requirement (DB blip, decryption
+  //     failure, anything) returns allowed:false so a transient fault
+  //     never silently waves an external action through;
+  //   - an UNKNOWN (unclassified) action type is DENIED — deny-by-
+  //     default, so a new/plugin/unrecognized action type cannot ship
+  //     ungoverned (GAP-F-001 follow-up #1);
+  //   - an expired credential is denied unless the send path can
+  //     genuinely refresh it (GAP-F-001 follow-up #2): for a
+  //     refreshable credential we ALSO require the refresh credential
+  //     (oauth_refresh_token) to be present, since ensureFreshAccessToken
+  //     cannot refresh without it — allowing it otherwise just defers the
+  //     failure to the adapter.
+  // Actions classified 'none' (no external side effect) resolve to
   // allowed without a vault read.
   async preflight(args: PreflightArgs): Promise<SignetPreflight> {
     try {
-      const requirement = capabilityForActionType(args.actionType);
-      if (!requirement) {
+      const classification = capabilityForActionType(args.actionType);
+      // Deny-by-default: an action type this build does not classify
+      // must never ship an external mutation ungoverned.
+      if (classification.kind === 'unknown') {
+        return { allowed: false, reason: `unclassified action type: ${args.actionType}` };
+      }
+      // No external side effect → no capability required.
+      if (classification.kind === 'none') {
         return { allowed: true };
       }
+      const { requirement } = classification;
       const cred = await this.get(args.tenantId, requirement.vendor, requirement.credentialKey);
       const reason = `missing capability: ${requirement.vendor}/${requirement.credentialKey}`;
       if (!cred) {
@@ -160,10 +177,31 @@ class SignetStub implements SignetClient {
       // Expired credentials are treated as absent — the capability is
       // not currently usable — unless the send path refreshes the
       // credential on use (OAuth access tokens), in which case an
-      // expired-but-present row is still a satisfied capability.
+      // expired-but-present row is still a satisfied capability...
       const expired = cred.expiresAt !== null && cred.expiresAt.getTime() <= Date.now();
-      if (expired && requirement.expiryRecoverable !== true) {
-        return { allowed: false, reason: `${reason} (expired)` };
+      if (expired) {
+        if (requirement.expiryRecoverable !== true) {
+          return { allowed: false, reason: `${reason} (expired)` };
+        }
+        // ...but only if the refresh can ACTUALLY run. A refreshable
+        // credential needs its refresh credential present
+        // (ensureFreshAccessToken throws MissingCredentialError on
+        // oauth_refresh_token otherwise). An expired access token with no
+        // refresh token cannot be refreshed → DENY; allowing it would
+        // just defer the failure to the adapter (GAP-F-001 follow-up #2).
+        if (requirement.refreshCredentialKey !== undefined) {
+          const refreshCred = await this.get(
+            args.tenantId,
+            requirement.vendor,
+            requirement.refreshCredentialKey,
+          );
+          if (!refreshCred) {
+            return {
+              allowed: false,
+              reason: `${reason} (expired, and no ${requirement.vendor}/${requirement.refreshCredentialKey} to refresh it)`,
+            };
+          }
+        }
       }
       return { allowed: true };
     } catch {

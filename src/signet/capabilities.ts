@@ -3,10 +3,20 @@
 //
 // This is the policy half of the Signet preflight hard-gate (GAP-F-001).
 // `SignetStub.preflight` consults this map, then checks the tenant's
-// vault for the named (vendor, credentialKey). Action types absent from
-// the map have NO external side effect — internal DB writes such as
-// flag_for_human_review, set_tenant_policy, access_request, the booking
-// mutations, or proposal records — and so require no capability.
+// vault for the named (vendor, credentialKey).
+//
+// DENY-BY-DEFAULT (GAP-F-001 follow-up). The map used to be allow-by-
+// absence: an action type with no entry resolved to "no capability →
+// allowed". That meant a NEW / plugin / unclassified action type shipped
+// ungoverned — fail-OPEN. The classification is now total: every action
+// type is EXPLICITLY one of three kinds —
+//   - 'required'  → an external side effect gated on a named credential.
+//   - 'none'      → an internal / no-external-side-effect action (DB
+//                   writes, synthetic flags, decide-time activations).
+//   - 'unknown'   → not classified by this build. preflight DENIES it.
+// An unrecognized action type therefore fails CLOSED until it is
+// explicitly classified here — a new role/plugin/action type cannot ship
+// an external mutation without a capability decision having been made.
 //
 // The vendor/credentialKey pairs MUST match how the outbound shipper's
 // adapters actually read credentials, or the gate would block (or wave
@@ -22,6 +32,10 @@
 //     'sender_number' — see src/adapters/telephony/telnyx.ts +
 //     src/jobs/provision-tenant.ts). Without a provisioned number the
 //     tenant cannot send SMS, so that credential is the capability.
+//   - sync_booking_to_fsm ships via the Housecall Pro adapter, which
+//     authenticates with the tenant's HCP API key (vendor 'housecallpro',
+//     key 'api_key' — see src/jobs/sync-booking-to-fsm.ts +
+//     src/adapters/fsm/housecallpro.ts).
 //
 // Pure data + a pure lookup. No I/O, no vendor SDKs. Keeping it pure
 // means the hypervisor and the shipper share one source of truth for
@@ -39,16 +53,42 @@ export interface CapabilityRequirement {
   // still fails the gate regardless of this flag. Defaults to false:
   // for non-refreshable credentials, expiry means the capability is
   // genuinely unusable.
+  //
+  // GAP-F-001 follow-up #2: "recoverable" is only true if the refresh
+  // can actually run, which needs a stored oauth_refresh_token. The
+  // preflight therefore verifies that refresh credential is present
+  // before honoring this flag for an expired access token. See
+  // refreshCredentialKey + SignetStub.preflight.
   readonly expiryRecoverable?: boolean;
+  // The credential key the refresh path consumes when expiryRecoverable
+  // is true (e.g. 'oauth_refresh_token'). When set, an EXPIRED primary
+  // credential is only allowed if THIS credential is also present for
+  // the tenant — otherwise the access token cannot be refreshed and
+  // allowing it merely defers the failure to the adapter. Required
+  // whenever expiryRecoverable is true.
+  readonly refreshCredentialKey?: string;
 }
+
+// A total classification of an action type. Discriminated on `kind` so
+// the caller cannot accidentally treat an unclassified type as allowed.
+export type CapabilityClassification =
+  // External side effect gated on a named credential.
+  | { readonly kind: 'required'; readonly requirement: CapabilityRequirement }
+  // Internal / no-external-side-effect action — no capability required.
+  | { readonly kind: 'none' }
+  // Not classified by this build — preflight must DENY (fail closed).
+  | { readonly kind: 'unknown' };
 
 // Email send path: the operator's connected Gmail account. The Gmail
 // outbound adapter refreshes from the stored OAuth access token, so an
-// expired access-token row is recoverable as long as it is present.
+// expired access-token row is recoverable — but ONLY when the refresh
+// token is also present (the refresh call needs it). refreshCredentialKey
+// makes preflight verify that.
 const GOOGLE_OAUTH_ACCESS: CapabilityRequirement = {
   vendor: 'google',
   credentialKey: 'oauth_access_token',
   expiryRecoverable: true,
+  refreshCredentialKey: 'oauth_refresh_token',
 };
 
 // SMS send path: the tenant's provisioned Telnyx sender number. Never
@@ -71,9 +111,9 @@ const HOUSECALLPRO_API_KEY: CapabilityRequirement = {
   credentialKey: 'api_key',
 };
 
-// actionType → required credential. Absence means "no external side
-// effect → no capability required → allowed". The email aliases share
-// the send_email_reply credential because the shipper routes them all
+// actionType → required credential. Every entry here is an EXTERNAL,
+// irreversible vendor mutation. The email aliases share the
+// send_email_reply credential because the shipper routes them all
 // through GmailTenantSender (see src/jobs/outbound-action.ts).
 const CAPABILITY_MAP: Readonly<Record<string, CapabilityRequirement>> = {
   send_email_reply: GOOGLE_OAUTH_ACCESS,
@@ -85,9 +125,56 @@ const CAPABILITY_MAP: Readonly<Record<string, CapabilityRequirement>> = {
   sync_booking_to_fsm: HOUSECALLPRO_API_KEY,
 };
 
-// Returns the credential an action of `actionType` requires before it
-// may touch an external system, or null when the action has no external
-// side effect (and therefore needs no capability).
-export function capabilityForActionType(actionType: string): CapabilityRequirement | null {
-  return CAPABILITY_MAP[actionType] ?? null;
+// Action types with NO external side effect — they require no capability
+// and preflight allows them without a vault read. These are explicit (not
+// "everything not in CAPABILITY_MAP") so an unclassified action type
+// stays 'unknown' and fails closed.
+//
+// Two groups, both 'none':
+//   (a) IMPLEMENTED internal handlers — a DB write, a synthetic flag, or
+//       a decide-time activation; no vendor is called.
+//   (b) DECLARED-BUT-UNHANDLED action types — known to the hypervisor
+//       (DEFAULT_REVIEW_CLASS) but with no registered shipper handler
+//       yet. They cannot ship today (the shipper returns 'unsupported'),
+//       so they have no live external side effect; classifying them
+//       'none' keeps the map total. CRITICAL: when a handler is added for
+//       one of these that DOES touch a vendor (issue_refund → Stripe,
+//       export_data → an export target), it MUST move into CAPABILITY_MAP
+//       with its real credential — leaving it here would ship it
+//       ungoverned. The list is the checklist that forces that decision.
+const NO_CAPABILITY_ACTION_TYPES: ReadonlySet<string> = new Set<string>([
+  // (a) implemented internal handlers / decide-time activations:
+  'flag_for_human_review', // synthetic; no handler, no side effect
+  'set_tenant_policy', // tenant_policies DB write
+  'access_request', // creates an operator context capsule (DB)
+  'propose_pricing_model', // activated at decide-time (DB); on_decide dispatch
+  'book_appointment', // bookings table write
+  'reschedule_appointment', // bookings table write
+  'cancel_appointment', // bookings table write
+  'propose_supply_pickup_run', // advisory; records the commitment (DB), no vendor
+  'request_appointment', // public booking request → DB record, no vendor
+  // (b) declared in DEFAULT_REVIEW_CLASS but with no shipper handler yet.
+  // No live external side effect today. MOVE TO CAPABILITY_MAP when a
+  // vendor-touching handler is added (see the comment above).
+  'issue_refund',
+  'reply_to_dispute',
+  'close_account',
+  'export_data',
+  'grant_capability',
+]);
+
+// Total classification of an action type. Returns:
+//   - { kind: 'required', requirement } for external vendor mutations,
+//   - { kind: 'none' } for internal / no-side-effect action types,
+//   - { kind: 'unknown' } for anything not classified by this build —
+//     which preflight DENIES (fail closed).
+export function capabilityForActionType(actionType: string): CapabilityClassification {
+  const requirement = CAPABILITY_MAP[actionType];
+  if (requirement) {
+    return { kind: 'required', requirement };
+  }
+  if (NO_CAPABILITY_ACTION_TYPES.has(actionType)) {
+    return { kind: 'none' };
+  }
+  return { kind: 'unknown' };
 }
