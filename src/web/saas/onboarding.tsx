@@ -206,6 +206,19 @@ export function saasOnboardingRoutes(): Hono {
         { tenantId: auth.tenantId, kind: result.kind },
         'self-serve onboarding: platform subscription step',
       );
+      if (result.kind === 'not_configured') {
+        const policies = await listTenantPolicies(auth.tenantId);
+        const envelope = readEnvelope(policies);
+        return c.html(
+          <OnboardingPage
+            tenant={tenant}
+            envelope={envelope}
+            step={3}
+            ownerName={auth.operator.displayName}
+            billingStubReason={result.reason}
+          />,
+        );
+      }
     } catch (err) {
       // Fail legibly: a Stripe/persistence error here is surfaced as a
       // billing-step error, not a silent pass. The tenant stays pending.
@@ -289,7 +302,16 @@ const OnboardingPage: FC<{
   ownerName: string;
   errors?: readonly string[];
   subscribed?: boolean;
-}> = ({ tenant, envelope, step, ownerName, errors = [], subscribed = false }) => {
+  billingStubReason?: string | undefined;
+}> = ({
+  tenant,
+  envelope,
+  step,
+  ownerName,
+  errors = [],
+  subscribed = false,
+  billingStubReason,
+}) => {
   const vertical = tenant.verticalId ? getVertical(tenant.verticalId) : undefined;
   return (
     <html lang="en">
@@ -324,7 +346,9 @@ const OnboardingPage: FC<{
           <section class="mt-6">
             {step === 1 ? <EnvelopeStep envelope={envelope} /> : null}
             {step === 2 ? <ChannelStep /> : null}
-            {step === 3 ? <BillingStep subscribed={subscribed} /> : null}
+            {step === 3 ? (
+              <BillingStep subscribed={subscribed} billingStubReason={billingStubReason} />
+            ) : null}
           </section>
         </main>
       </body>
@@ -466,9 +490,22 @@ const ChannelStep: FC = () => (
 // billing_state itself; that is platform/webhook authority). When the platform
 // price is not configured, startPlatformSubscription no-ops and this step
 // stays a safe explanatory stub.
-const BillingStep: FC<{ subscribed: boolean }> = ({ subscribed }) => (
+const BillingStep: FC<{ subscribed: boolean; billingStubReason?: string | undefined }> = ({
+  subscribed,
+  billingStubReason,
+}) => (
   <article class="rounded-lg border border-stone-200 bg-white p-5">
     <h2 class="text-lg font-semibold">Billing</h2>
+    {billingStubReason ? (
+      <div class="mt-3 rounded-md border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+        <p class="font-medium">Billing is not configured in this environment.</p>
+        <p class="mt-1 leading-relaxed">
+          Reeve did not start a subscription because {billingStubReason}. Your workspace stays{' '}
+          <span class="font-medium">pending</span> until billing is configured and activation is
+          reviewed.
+        </p>
+      </div>
+    ) : null}
     {subscribed ? (
       <div class="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
         <p class="font-medium">Your subscription is starting.</p>

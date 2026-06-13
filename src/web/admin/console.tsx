@@ -143,7 +143,7 @@ export function adminConsoleRoutes(): Hono {
   );
 
   // POST /admin/tenants/:id/billing — set the billing state (STUB driver;
-  // the real Stripe/Herald slice will drive this on a webhook). billing_state
+  // the real Stripe webhook slice will drive this on a webhook). billing_state
   // comes from the row's <select>; validated against BILLING_STATES.
   app.post('/admin/tenants/:id/billing', async (c) => {
     const admin = requirePlatformAdmin(c);

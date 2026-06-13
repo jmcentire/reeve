@@ -109,9 +109,84 @@ export interface TransitionResult {
   readonly changed: boolean;
 }
 
+type PgClient = Parameters<Parameters<typeof withTenant>[1]>[0];
+
 // Shared transition core. Locks the tenant row FOR UPDATE inside the txn,
 // validates the legal edge via the injected assertion, and — only on a real
 // change — UPDATEs the column and emits the audit event atomically.
+async function transitionDimensionIn(
+  client: PgClient,
+  args: {
+    readonly tenantId: TenantId;
+    readonly column: 'status' | 'provisioning_state' | 'billing_state' | 'security_state';
+    readonly eventType: string;
+    readonly to: string;
+    readonly assertLegal: (from: string, to: string) => void;
+    readonly meta: TransitionMeta;
+  },
+): Promise<TransitionResult> {
+  const { tenantId, column, eventType, to, assertLegal, meta } = args;
+  // SELECT ... FOR UPDATE so a concurrent transition serializes behind us
+  // (the read-validate-write is one atomic step per tenant).
+  const current = await client.query<TenantRow>(
+    `SELECT ${TENANT_COLS} FROM tenants WHERE id = $1 FOR UPDATE`,
+    [tenantId],
+  );
+  const currentRow = current.rows[0];
+  if (!currentRow) throw new TenantNotFoundError(tenantId);
+
+  const from = String((currentRow as unknown as Record<string, unknown>)[column]);
+  // Validate FIRST so an illegal transition throws even when from === to is
+  // false; the domain assertion treats from === to as legal (idempotent).
+  assertLegal(from, to);
+
+  // Idempotent re-apply: no change, no event.
+  if (from === to) {
+    return { tenant: rowToTenant(currentRow), changed: false };
+  }
+
+  const updated = await client.query<TenantRow>(
+    `UPDATE tenants SET ${column} = $2 WHERE id = $1 RETURNING ${TENANT_COLS}`,
+    [tenantId, to],
+  );
+  const updatedRow = updated.rows[0];
+  if (!updatedRow) throw new TenantNotFoundError(tenantId);
+
+  await emitEventIn(client, tenantId, {
+    eventType,
+    actor: meta.actor,
+    correlationId: meta.correlationId ?? null,
+    payload: {
+      dimension: column,
+      from,
+      to,
+      ...(meta.reason !== undefined ? { reason: meta.reason } : {}),
+    },
+  });
+
+  return { tenant: rowToTenant(updatedRow), changed: true };
+}
+
+// Public transaction-scoped helper for system workflows that need the
+// billing transition to commit atomically with another write in the SAME
+// tenant transaction (for example, Stripe webhook dedup ledger + state
+// transition). The caller must already be inside withTenant(tenantId).
+export async function transitionBillingStateIn(
+  client: PgClient,
+  tenantId: TenantId,
+  to: BillingState,
+  meta: TransitionMeta,
+): Promise<TransitionResult> {
+  return transitionDimensionIn(client, {
+    tenantId,
+    column: 'billing_state',
+    eventType: TENANT_BILLING_STATE_CHANGED_EVENT,
+    to,
+    assertLegal: (from, t) => assertLegalBillingTransition(from as BillingState, t as BillingState),
+    meta,
+  });
+}
+
 async function transitionDimension(args: {
   readonly tenantId: TenantId;
   readonly column: 'status' | 'provisioning_state' | 'billing_state' | 'security_state';
@@ -120,48 +195,7 @@ async function transitionDimension(args: {
   readonly assertLegal: (from: string, to: string) => void;
   readonly meta: TransitionMeta;
 }): Promise<TransitionResult> {
-  const { tenantId, column, eventType, to, assertLegal, meta } = args;
-  return withTenant(tenantId, async (client) => {
-    // SELECT ... FOR UPDATE so a concurrent transition serializes behind us
-    // (the read-validate-write is one atomic step per tenant).
-    const current = await client.query<TenantRow>(
-      `SELECT ${TENANT_COLS} FROM tenants WHERE id = $1 FOR UPDATE`,
-      [tenantId],
-    );
-    const currentRow = current.rows[0];
-    if (!currentRow) throw new TenantNotFoundError(tenantId);
-
-    const from = String((currentRow as unknown as Record<string, unknown>)[column]);
-    // Validate FIRST so an illegal transition throws even when from === to is
-    // false; the domain assertion treats from === to as legal (idempotent).
-    assertLegal(from, to);
-
-    // Idempotent re-apply: no change, no event.
-    if (from === to) {
-      return { tenant: rowToTenant(currentRow), changed: false };
-    }
-
-    const updated = await client.query<TenantRow>(
-      `UPDATE tenants SET ${column} = $2 WHERE id = $1 RETURNING ${TENANT_COLS}`,
-      [tenantId, to],
-    );
-    const updatedRow = updated.rows[0];
-    if (!updatedRow) throw new TenantNotFoundError(tenantId);
-
-    await emitEventIn(client, tenantId, {
-      eventType,
-      actor: meta.actor,
-      correlationId: meta.correlationId ?? null,
-      payload: {
-        dimension: column,
-        from,
-        to,
-        ...(meta.reason !== undefined ? { reason: meta.reason } : {}),
-      },
-    });
-
-    return { tenant: rowToTenant(updatedRow), changed: true };
-  });
+  return withTenant(args.tenantId, async (client) => transitionDimensionIn(client, args));
 }
 
 export async function transitionStatus(

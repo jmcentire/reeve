@@ -1,7 +1,7 @@
 // Start a tenant's PLATFORM subscription: create (idempotently) the platform
 // Stripe customer + a subscription on the configured price, and record the
-// tenant <-> Stripe mapping. The verified Stripe webhook (drain-stripe-billing-
-// webhooks.ts) then drives billing_state — this function does NOT set
+// tenant <-> Stripe mapping. The verified Stripe webhook route then drives
+// billing_state — this function does NOT set
 // billing_state itself (that is webhook-authority, admin-only). It only
 // establishes the Stripe objects + the local mapping so a later webhook can be
 // resolved back to this tenant.

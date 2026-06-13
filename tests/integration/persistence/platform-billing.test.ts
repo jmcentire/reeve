@@ -1,14 +1,14 @@
 // PLATFORM subscription-billing persistence — integration tests against a real
 // Postgres (NEVER mock the DB). Covers the tenant<->Stripe mapping
-// (tenant-scoped, RLS), the BYPASSRLS tenant resolver the webhook drain uses,
-// and the platform-wide dedup ledger (claimStripeEvent ON CONFLICT DO NOTHING).
+// (tenant-scoped, RLS), the BYPASSRLS tenant resolver the webhook route uses,
+// and the platform-wide dedup ledger (recordStripeEvent ON CONFLICT DO NOTHING).
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import {
-  claimStripeEvent,
   getPlatformSubscriptionForTenant,
   recordPlatformSubscription,
+  recordStripeEvent,
   resolveTenantFromStripeIds,
   stripeEventSeen,
   upsertPlatformCustomer,
@@ -89,21 +89,19 @@ describe('platform_billing_subscriptions mapping', () => {
 });
 
 describe('stripe_webhook_events dedup ledger', () => {
-  it('claimStripeEvent returns true on first insert, false on a re-claim', async () => {
+  it('recordStripeEvent returns true on first insert, false on a re-record', async () => {
     const eventId = `evt_${Math.random().toString(36).slice(2)}`;
-    const first = await claimStripeEvent({
+    const first = await recordStripeEvent({
       stripeEventId: eventId,
       eventType: 'customer.subscription.updated',
-      heraldMessageId: 'msg_1',
       stripeObjectId: 'sub_1',
     });
     expect(first).toBe(true);
     expect(await stripeEventSeen(eventId)).toBe(true);
 
-    const second = await claimStripeEvent({
+    const second = await recordStripeEvent({
       stripeEventId: eventId,
       eventType: 'customer.subscription.updated',
-      heraldMessageId: 'msg_2',
       stripeObjectId: 'sub_1',
     });
     expect(second).toBe(false);

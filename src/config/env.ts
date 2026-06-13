@@ -57,7 +57,7 @@ const envSchema = z.object({
   STRIPE_REEVE_PUBLISHABLE_KEY: z.string().optional(),
   STRIPE_REEVE_WEBHOOK_SECRET: z.string().optional(),
 
-  // PLATFORM subscription billing (Stripe Billing + Herald relay). This is
+  // PLATFORM subscription billing (Stripe Billing). This is
   // the ONE platform Stripe account that bills tenants for the Reeve SaaS
   // subscription — distinct from the per-tenant Connect Express keys above
   // (which are signet-scoped, merchant-of-record rails). The platform
@@ -75,19 +75,10 @@ const envSchema = z.object({
   // The signing secret for the PLATFORM billing webhook endpoint (whsec_*).
   // Distinct from STRIPE_REEVE_WEBHOOK_SECRET (Connect events) so the two
   // surfaces rotate independently. Verified by the adapter's
-  // constructEvent before any billing_state transition. Unset -> the drain
-  // fail-closes (no event is ever applied without a verified signature).
+  // constructEvent before any billing_state transition. Unset -> the direct
+  // webhook route fail-closes (no event is ever applied without a verified
+  // signature).
   STRIPE_PLATFORM_WEBHOOK_SECRET: z.string().optional(),
-
-  // HERALD webhook relay (~/Code/herald). Stripe POSTs platform billing
-  // webhooks to proxy.herald.tools/<account>/<endpoint>; the drain cron polls
-  // GET <base>/endpoints/<endpoint>/messages with the Bearer api key and acks.
-  // All optional — unset disables the drain (no polling, the cron no-ops).
-  HERALD_BASE_URL: z.string().url().default('https://proxy.herald.tools'),
-  HERALD_REEVE_API_KEY: z.string().optional(),
-  // The Herald endpoint name Stripe billing webhooks land on (the
-  // <endpoint> segment of proxy.herald.tools/<account>/<endpoint>).
-  HERALD_STRIPE_BILLING_ENDPOINT: z.string().default('stripe-billing'),
 
   INTUIT_REEVE_CLIENT_ID: z.string().optional(),
   INTUIT_REEVE_CLIENT_SECRET: z.string().optional(),

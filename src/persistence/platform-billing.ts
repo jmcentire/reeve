@@ -17,10 +17,12 @@
 //
 // depcruise: persistence/ imports domain/ + pg only.
 
-import type { TenantId } from '../domain/types.js';
+import type { BillingState, TenantId } from '../domain/types.js';
 import { tenantId as toTenantId } from '../domain/types.js';
 import { getAuthPool } from './auth-pool.js';
 import { withSystem, withTenant } from './tenant-context.js';
+import type { TransitionMeta } from './tenant-lifecycle.js';
+import { transitionBillingStateIn } from './tenant-lifecycle.js';
 
 // ─── platform_billing_subscriptions ────────────────────────────────────────
 
@@ -137,8 +139,10 @@ export async function resolveTenantFromStripeIds(args: {
   return row ? toTenantId(row.tenant_id) : null;
 }
 
+type PgClient = Parameters<Parameters<typeof withTenant>[1]>[0];
+
 // Persist the latest observed Stripe subscription id/price/status for a tenant
-// from a webhook (tenant-scoped, after the drain resolved + entered context).
+// from a webhook (tenant-scoped, after the webhook resolved + entered context).
 export async function updateSubscriptionStateFromWebhook(args: {
   readonly tenantId: TenantId;
   readonly stripeSubscriptionId: string;
@@ -146,43 +150,113 @@ export async function updateSubscriptionStateFromWebhook(args: {
   readonly status: string;
 }): Promise<void> {
   await withTenant(args.tenantId, async (client) => {
-    await client.query(
-      `UPDATE platform_billing_subscriptions
-          SET stripe_subscription_id = $2,
-              stripe_price_id = COALESCE($3, stripe_price_id),
-              last_stripe_status = $4,
-              updated_at = now()
-        WHERE tenant_id = $1`,
-      [args.tenantId, args.stripeSubscriptionId, args.stripePriceId, args.status],
-    );
+    await updateSubscriptionStateFromWebhookIn(client, args);
   });
+}
+
+async function updateSubscriptionStateFromWebhookIn(
+  client: PgClient,
+  args: {
+    readonly tenantId: TenantId;
+    readonly stripeSubscriptionId: string;
+    readonly stripePriceId: string | null;
+    readonly status: string;
+  },
+): Promise<void> {
+  const result = await client.query(
+    `UPDATE platform_billing_subscriptions
+        SET stripe_subscription_id = $2,
+            stripe_price_id = COALESCE($3, stripe_price_id),
+            last_stripe_status = $4,
+            updated_at = now()
+      WHERE tenant_id = $1`,
+    [args.tenantId, args.stripeSubscriptionId, args.stripePriceId, args.status],
+  );
+  if (result.rowCount !== 1) {
+    throw new Error('updateSubscriptionStateFromWebhook: no subscription mapping row for tenant');
+  }
 }
 
 // ─── stripe_webhook_events (dedup ledger) ───────────────────────────────────
 
-// Claim a Stripe event id for processing. Returns true when THIS call inserted
-// the row (first time seen -> proceed), false when the row already existed
-// (already processed -> skip). The PRIMARY KEY + ON CONFLICT DO NOTHING make
-// this the single idempotency point: a re-delivered event (Herald at-least-
-// once + Stripe retry) drives at most one billing_state transition.
+// Record a Stripe event that does not need a tenant-scoped transition
+// (ignored/unmapped events). The insert is the idempotency point for those
+// outcomes: once recorded, a Stripe retry is acknowledged as a duplicate.
 //
 // Platform-wide ledger (no tenant_id) -> withSystem, no tenant context.
-export async function claimStripeEvent(args: {
+export async function recordStripeEvent(args: {
   readonly stripeEventId: string;
   readonly eventType: string;
-  readonly heraldMessageId: string | null;
   readonly stripeObjectId: string | null;
 }): Promise<boolean> {
   return withSystem(async (client) => {
+    await client.query('BEGIN');
+    try {
+      const result = await client.query<{ stripe_event_id: string }>(
+        `INSERT INTO stripe_webhook_events
+           (stripe_event_id, event_type, stripe_object_id)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (stripe_event_id) DO NOTHING
+         RETURNING stripe_event_id`,
+        [args.stripeEventId, args.eventType, args.stripeObjectId],
+      );
+      await client.query('COMMIT');
+      return result.rows.length > 0;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    }
+  });
+}
+
+// Apply a mapped Stripe subscription event atomically:
+//   1. insert the event id into the platform-wide dedup ledger,
+//   2. transition tenants.billing_state (including its append-only receipt),
+//   3. update platform_billing_subscriptions with the latest Stripe state.
+//
+// All three happen inside ONE tenant transaction. The unique insert blocks a
+// concurrent duplicate until the first transaction commits; if the first
+// transaction rolls back, the retry can claim and apply the event cleanly.
+// This avoids claim-before-transition loss on transient failure.
+export async function applyStripeSubscriptionWebhook(args: {
+  readonly tenantId: TenantId;
+  readonly stripeEventId: string;
+  readonly eventType: string;
+  readonly stripeSubscriptionId: string;
+  readonly stripePriceId: string | null;
+  readonly stripeStatus: string;
+  readonly billingState: BillingState;
+  readonly meta: TransitionMeta;
+}): Promise<
+  { readonly kind: 'applied'; readonly changed: boolean } | { readonly kind: 'duplicate' }
+> {
+  return withTenant(args.tenantId, async (client) => {
     const result = await client.query<{ stripe_event_id: string }>(
       `INSERT INTO stripe_webhook_events
-         (stripe_event_id, event_type, herald_message_id, stripe_object_id)
-       VALUES ($1, $2, $3, $4)
+         (stripe_event_id, event_type, stripe_object_id)
+       VALUES ($1, $2, $3)
        ON CONFLICT (stripe_event_id) DO NOTHING
        RETURNING stripe_event_id`,
-      [args.stripeEventId, args.eventType, args.heraldMessageId, args.stripeObjectId],
+      [args.stripeEventId, args.eventType, args.stripeSubscriptionId],
     );
-    return result.rows.length > 0;
+    if (result.rows.length === 0) {
+      return { kind: 'duplicate' };
+    }
+
+    const transition = await transitionBillingStateIn(
+      client,
+      args.tenantId,
+      args.billingState,
+      args.meta,
+    );
+    await updateSubscriptionStateFromWebhookIn(client, {
+      tenantId: args.tenantId,
+      stripeSubscriptionId: args.stripeSubscriptionId,
+      stripePriceId: args.stripePriceId,
+      status: args.stripeStatus,
+    });
+
+    return { kind: 'applied', changed: transition.changed };
   });
 }
 

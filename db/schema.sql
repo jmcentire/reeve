@@ -1171,7 +1171,7 @@ ALTER TABLE ONLY public.platform_billing_subscriptions FORCE ROW LEVEL SECURITY;
 -- Name: TABLE platform_billing_subscriptions; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.platform_billing_subscriptions IS 'PLATFORM subscription billing: tenant <-> Stripe customer/subscription mapping (one platform Stripe account, NOT Connect). The Herald webhook drain resolves tenant_id from a Stripe id here.';
+COMMENT ON TABLE public.platform_billing_subscriptions IS 'PLATFORM subscription billing: tenant <-> Stripe customer/subscription mapping (one platform Stripe account, NOT Connect). The direct Stripe webhook route resolves tenant_id from a Stripe id here.';
 
 
 --
@@ -1295,7 +1295,6 @@ ALTER TABLE ONLY public.signet_vault_stub FORCE ROW LEVEL SECURITY;
 CREATE TABLE public.stripe_webhook_events (
     stripe_event_id text NOT NULL,
     event_type text NOT NULL,
-    herald_message_id text,
     stripe_object_id text,
     processed_at timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -1503,7 +1502,7 @@ COMMENT ON COLUMN public.tenants.provisioning_state IS 'SaaS provisioning core: 
 -- Name: COLUMN tenants.billing_state; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.tenants.billing_state IS 'SaaS provisioning core (STUB): financial standing. none|trialing|active|past_due|canceled. Set by the real Stripe/Herald slice; mirrors Stripe subscription statuses.';
+COMMENT ON COLUMN public.tenants.billing_state IS 'SaaS provisioning core (STUB): financial standing. none|trialing|active|past_due|canceled. Set by the real Stripe webhook slice; mirrors Stripe subscription statuses.';
 
 
 --

@@ -1,6 +1,6 @@
 -- migrate:up
 
--- PLATFORM subscription billing (Stripe Billing + Herald webhook relay).
+-- PLATFORM subscription billing (Stripe Billing direct webhook).
 --
 -- This is the PLATFORM's billing of its tenants — one Stripe account that
 -- Reeve owns, billing each tenant for the Reeve SaaS subscription. It is
@@ -16,14 +16,14 @@
 --     per tenant once a platform customer + subscription exist. TENANT-SCOPED
 --     business data (tenant_id NOT NULL) -> ENABLE + FORCE RLS + fail-closed
 --     policy, exactly like every other business table (rls-meta-guard). The
---     Herald webhook drain resolves tenant_id from a Stripe customer/
+--     Direct Stripe webhook route resolves tenant_id from a Stripe customer/
 --     subscription id via the BYPASSRLS auth pool BEFORE entering tenant
 --     context, then drives setBillingState under that context.
 --
 --   stripe_webhook_events — the platform-wide dedup ledger for processed
 --     Stripe events, keyed on the Stripe event id (evt_*). Idempotency: the
---     drain records the event id with ON CONFLICT DO NOTHING; a re-delivered
---     event (Herald at-least-once + Stripe retry) is a no-op on the second
+--     route records the event id with ON CONFLICT DO NOTHING; a re-delivered
+--     Stripe event is a no-op on the second
 --     pass, so one Stripe event id drives at most one billing_state
 --     transition. This table has NO tenant_id column on purpose: billing
 --     events arrive with no tenant context and the dedup key is platform-wide
@@ -63,17 +63,15 @@ CREATE POLICY platform_billing_subscriptions_tenant_isolation
   WITH CHECK (tenant_id = public.app_current_tenant_id());
 
 COMMENT ON TABLE public.platform_billing_subscriptions IS
-  'PLATFORM subscription billing: tenant <-> Stripe customer/subscription mapping (one platform Stripe account, NOT Connect). The Herald webhook drain resolves tenant_id from a Stripe id here.';
+  'PLATFORM subscription billing: tenant <-> Stripe customer/subscription mapping (one platform Stripe account, NOT Connect). The direct Stripe webhook route resolves tenant_id from a Stripe id here.';
 
 -- Platform-wide dedup ledger for processed Stripe webhook events. NO
 -- tenant_id column on purpose (see header) -> intentionally outside the
--- tenant-RLS regime. The privileged drain inserts ON CONFLICT DO NOTHING.
+-- tenant-RLS regime. The privileged route inserts ON CONFLICT DO NOTHING.
 CREATE TABLE public.stripe_webhook_events (
   -- Stripe event id (evt_*). PRIMARY KEY = the idempotency guarantee.
   stripe_event_id     text PRIMARY KEY,
   event_type          text NOT NULL,
-  -- The Herald message id we acked for this event, for trace/debug.
-  herald_message_id   text,
   -- Resolved Stripe customer/subscription, recorded for audit (NOT a
   -- tenant_id; resolution to a tenant lives in
   -- platform_billing_subscriptions).

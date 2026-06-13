@@ -258,7 +258,7 @@ export interface SetBillingStateArgs extends LifecycleOpArgs {
   readonly billingState: BillingState;
 }
 
-// STUB driver: the real Stripe/Herald slice will call this on a webhook. For
+// STUB driver: the real Stripe webhook slice will call this on a webhook. For
 // now it's a platform-admin-settable column with an audited transition.
 export async function setBillingState(args: SetBillingStateArgs): Promise<TransitionResult> {
   authorize(args.actor, 'set_billing_state', args.tenantId);

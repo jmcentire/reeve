@@ -12,10 +12,8 @@ import { GmailInboundFetcher } from '../adapters/email/gmail-inbound.js';
 import { GmailTenantSender } from '../adapters/email/gmail-outbound.js';
 import type { EmailSender } from '../adapters/email/interface.js';
 import { ResendEmailSender } from '../adapters/email/resend.js';
-import { HttpHeraldClient } from '../adapters/herald/client.js';
 import { AnthropicTransport } from '../adapters/llm/anthropic.js';
 import { GoogleOauthProvider } from '../adapters/oauth/google.js';
-import { StripeBillingAdapter } from '../adapters/payments/stripe-billing.js';
 import { loadEnv } from '../config/env.js';
 import {
   type NotificationPublisher,
@@ -25,7 +23,6 @@ import { logger } from '../observability/logger.js';
 import { reconcileStaleOperations } from '../observability/operations/index.js';
 import { getSignet } from '../signet/stub.js';
 import { draftPendingMessages } from './draft-inbound.js';
-import { drainStripeBillingWebhooks } from './drain-stripe-billing-webhooks.js';
 import { runMorningSummaryCycle } from './morning-summary.js';
 import { registerOutboundShipReconciler, shipOutboundActions } from './outbound-action.js';
 import { pollAllTenantsForCalendar } from './poll-calendar.js';
@@ -58,10 +55,6 @@ const RECONCILE_OLDER_THAN_MS = 5 * 60_000; // 5 minutes
 // on tamper.
 const CHAIN_VERIFY_CYCLE_NAME = 'reeve.verify-event-chains';
 const CHAIN_VERIFY_CRON = '*/30 * * * *'; // every 30 minutes
-// PLATFORM billing: drain Stripe subscription webhooks from Herald and map
-// subscription.status -> billing_state. Polls the Reeve Herald endpoint.
-const BILLING_DRAIN_CYCLE_NAME = 'reeve.drain-stripe-billing-webhooks';
-const BILLING_DRAIN_CRON = '* * * * *'; // every minute
 const DEFAULT_CRON = '* * * * *'; // every minute
 // Morning summary fires at the top of each quarter hour. Tenant-local
 // 6 AM lands in the 06:00–06:14 window for everyone, regardless of
@@ -92,9 +85,6 @@ export interface StartSchedulerOptions {
   readonly reconcileCron?: string;
   // GAP-F-011: override the chain-verify cron (tests). Default: every 30 min.
   readonly chainVerifyCron?: string;
-  // PLATFORM billing: override the Stripe-billing-drain cron (tests).
-  // Default: every minute.
-  readonly billingDrainCron?: string;
 }
 
 export async function startScheduler(options: StartSchedulerOptions = {}): Promise<void> {
@@ -249,47 +239,6 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await ensureQueue(RECONCILE_CYCLE_NAME);
   await ensureQueue(CHAIN_VERIFY_CYCLE_NAME);
 
-  // PLATFORM billing drain: armed only when the Herald api key + platform
-  // webhook secret are configured. Without them there is nothing to poll and
-  // no way to verify signatures — the cron would no-op every tick, so we
-  // simply don't arm it (mirrors the google/anthropic gating above).
-  const hasBillingDrain = Boolean(
-    env.HERALD_REEVE_API_KEY && env.STRIPE_REEVE_SECRET_KEY && env.STRIPE_PLATFORM_WEBHOOK_SECRET,
-  );
-  if (hasBillingDrain) {
-    await ensureQueue(BILLING_DRAIN_CYCLE_NAME);
-    const heraldClient = new HttpHeraldClient({
-      baseUrl: env.HERALD_BASE_URL,
-      apiKey: env.HERALD_REEVE_API_KEY ?? '',
-    });
-    const billingAdapter = new StripeBillingAdapter({
-      secretKey: env.STRIPE_REEVE_SECRET_KEY ?? '',
-      webhookSecret: env.STRIPE_PLATFORM_WEBHOOK_SECRET ?? null,
-    });
-    const billingEndpoint = env.HERALD_STRIPE_BILLING_ENDPOINT;
-    await boss.work(BILLING_DRAIN_CYCLE_NAME, async () => {
-      const start = Date.now();
-      try {
-        const result = await drainStripeBillingWebhooks({
-          herald: heraldClient,
-          billing: billingAdapter,
-          endpoint: billingEndpoint,
-        });
-        if (result.polled > 0) {
-          logger.info(
-            { ...result, duration_ms: Date.now() - start },
-            'stripe-billing drain cycle complete',
-          );
-        }
-      } catch (err) {
-        logger.error({ err }, 'stripe-billing drain cycle failed at the top level');
-        throw err;
-      }
-    });
-  } else {
-    logger.info('HERALD/platform-billing not configured; billing drain cycle disabled');
-  }
-
   await boss.work(MORNING_SUMMARY_CYCLE_NAME, async () => {
     const start = Date.now();
     try {
@@ -390,7 +339,6 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const chroniclerShipCron = options.chroniclerShipCron ?? DEFAULT_CRON;
   const reconcileCron = options.reconcileCron ?? RECONCILE_CRON;
   const chainVerifyCron = options.chainVerifyCron ?? CHAIN_VERIFY_CRON;
-  const billingDrainCron = options.billingDrainCron ?? BILLING_DRAIN_CRON;
   if (hasGoogleOauth) {
     await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
     await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
@@ -404,9 +352,6 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await boss.schedule(TESSERA_ATTEST_CYCLE_NAME, TESSERA_ATTEST_CRON);
   await boss.schedule(RECONCILE_CYCLE_NAME, reconcileCron);
   await boss.schedule(CHAIN_VERIFY_CYCLE_NAME, chainVerifyCron);
-  if (hasBillingDrain) {
-    await boss.schedule(BILLING_DRAIN_CYCLE_NAME, billingDrainCron);
-  }
 
   // GAP-F-014: also reconcile ONCE on startup. A crash that left
   // in_flight rows shouldn't wait a full cron interval for recovery; the
@@ -437,10 +382,8 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
       tesseraAttestCron: TESSERA_ATTEST_CRON,
       reconcileCron,
       chainVerifyCron,
-      billingDrainCron: hasBillingDrain ? billingDrainCron : 'disabled',
       googleCyclesArmed: hasGoogleOauth,
       agentCyclesArmed: hasAnthropic,
-      billingDrainArmed: hasBillingDrain,
     },
     'scheduler started',
   );

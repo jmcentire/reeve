@@ -15,7 +15,7 @@
 //                        F-007 number provisioning + onboarding.
 //   billing_state     — "is the tenant paying / in good financial standing".
 //                        STUB in this slice: a settable column the real
-//                        Stripe-Billing/Herald slice will drive. The values
+//                        Stripe-Billing webhook slice will drive. The values
 //                        mirror Stripe subscription statuses.
 //   security_state    — "are the tenant's credentials/keys healthy". keys_missing
 //                        when required vault credentials are absent; suspended
@@ -54,7 +54,7 @@ export const PROVISIONING_STATES: readonly ProvisioningState[] = [
 
 // "Is the tenant in good financial standing?" STUB in this slice — a settable
 // column with no Stripe wiring yet. Values mirror Stripe subscription
-// statuses so the real Herald slice can map 1:1 without a schema change.
+// statuses so the real Stripe webhook slice can map 1:1 without a schema change.
 //   none      — no billing relationship yet (pre-trial / self-serve signup)
 //   trialing  — in a trial window; external actions allowed
 //   active    — paying; external actions allowed
@@ -149,7 +149,7 @@ const SECURITY_TRANSITIONS: Readonly<Record<SecurityState, readonly SecurityStat
   suspended: ['healthy'],
 };
 
-// billing_state is a STUB: the real Herald/Stripe slice owns its transition
+// billing_state is a STUB: the real Stripe webhook slice owns its transition
 // semantics. For now ANY billing transition is legal (it's a settable column
 // the next slice drives); the value still must be a valid BillingState. We
 // keep the map for symmetry + future tightening.
