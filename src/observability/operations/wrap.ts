@@ -26,11 +26,13 @@ import {
   markDone,
   markFailed,
   markQuarantined,
+  markRetryable,
+  updatePayload,
 } from '../../persistence/operation-manifest.js';
 import { logger } from '../logger.js';
 import { lookupOperation } from './registry.js';
 import type { OperationExecutionContext } from './types.js';
-import { OperationOwnershipLost } from './types.js';
+import { OperationOwnershipLost, RecoverableDispatchError } from './types.js';
 
 let cachedInstanceId: string | undefined;
 function getInstanceId(): string {
@@ -71,6 +73,7 @@ export async function recordOperation<T>(args: {
   }
 
   let dispatchAttempted = false;
+  const workingPayload: Record<string, unknown> = { ...args.payload };
   const context: OperationExecutionContext = {
     markDispatchAttempted: async () => {
       const won = await markDispatchAttempted(args.opId, instanceId);
@@ -79,10 +82,17 @@ export async function recordOperation<T>(args: {
       }
       dispatchAttempted = true;
     },
+    updatePayload: async (patch) => {
+      const won = await updatePayload(args.opId, instanceId, patch);
+      if (!won) {
+        throw new OperationOwnershipLost(args.opId, instanceId);
+      }
+      Object.assign(workingPayload, patch);
+    },
   };
 
   try {
-    const result = await args.fn(args.payload, context);
+    const result = await args.fn(workingPayload, context);
     const won = await markDone(args.opId, instanceId);
     if (!won) {
       // Reconciler reassigned ownership while we were running. The fn
@@ -98,6 +108,26 @@ export async function recordOperation<T>(args: {
   } catch (err) {
     if (err instanceof OperationOwnershipLost) throw err;
     const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof RecoverableDispatchError && def.recovery.kind === 'reconcile') {
+      const won = await markRetryable(args.opId, instanceId, message).catch((markErr) => {
+        logger.error(
+          {
+            opId: args.opId,
+            opKind: args.opKind,
+            markError: markErr instanceof Error ? markErr.message : String(markErr),
+          },
+          'operations.markRetryable_error',
+        );
+        return false;
+      });
+      if (!won) {
+        logger.warn(
+          { opId: args.opId, owner: instanceId, opKind: args.opKind },
+          'operations.markRetryable_lost_ownership',
+        );
+      }
+      throw err;
+    }
     if (dispatchAttempted) {
       if (def.onUnknownOutcome) {
         await def.onUnknownOutcome(args.payload, new Error(message)).catch((hookErr) => {

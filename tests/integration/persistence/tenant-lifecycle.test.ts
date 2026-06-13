@@ -91,6 +91,12 @@ class FakeTelnyxProvisioningClient implements TelnyxProvisioningClient {
   }): Promise<{ phoneNumber: string; phoneNumberId: string } | null> {
     return this.assignedByProfile.get(args.messagingProfileId) ?? null;
   }
+  async findOwnedNumberByPhoneNumber(): Promise<{
+    phoneNumber: string;
+    phoneNumberId: string;
+  } | null> {
+    return null;
+  }
   async orderNumber(args: { phoneNumber: string }): Promise<{ phoneNumberId: string }> {
     this.orderCalls.push(args);
     return { phoneNumberId: `pn_${this.orderCalls.length}` };

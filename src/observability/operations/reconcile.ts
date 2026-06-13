@@ -16,14 +16,17 @@ import {
   markDone,
   markFailed,
   markQuarantined,
+  markRetryable,
+  updatePayload,
 } from '../../persistence/operation-manifest.js';
 import { logger } from '../logger.js';
 import { lookupOperation } from './registry.js';
 import type { ManifestRow, OperationExecutionContext, RecoveryProbeOutcome } from './types.js';
-import { OperationOwnershipLost } from './types.js';
+import { OperationOwnershipLost, RecoverableDispatchError } from './types.js';
 
 export type ReconcileVerdict =
   | 'recovered'
+  | 'retryable'
   | 'quarantined'
   | 'failed'
   | 'unregistered'
@@ -61,6 +64,7 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
   }
 
   let dispatchAttempted = row.dispatchAttemptedAt !== null;
+  const workingPayload: Record<string, unknown> = { ...row.payload };
   const context: OperationExecutionContext = {
     markDispatchAttempted: async () => {
       const won = await markDispatchAttempted(row.opId, owner);
@@ -68,6 +72,13 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
         throw new OperationOwnershipLost(row.opId, owner);
       }
       dispatchAttempted = true;
+    },
+    updatePayload: async (patch) => {
+      const won = await updatePayload(row.opId, owner, patch);
+      if (!won) {
+        throw new OperationOwnershipLost(row.opId, owner);
+      }
+      Object.assign(workingPayload, patch);
     },
   };
 
@@ -124,7 +135,15 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
         def.recovery.kind === 'check_then_retry' ? def.recovery.check : def.recovery.reconcile;
       let outcome: RecoveryProbeOutcome;
       try {
-        outcome = row.dispatchAttemptedAt !== null ? 'unknown' : await probe(row.payload);
+        // check_then_retry is local-state-only, so a post-dispatch row is
+        // ambiguous and must quarantine. reconcile is explicitly vendor-backed:
+        // it may inspect vendor state after dispatch and resume only when the
+        // op-specific probe can prove a safe continuation.
+        const canProbeAfterDispatch = def.recovery.kind === 'reconcile';
+        outcome =
+          row.dispatchAttemptedAt !== null && !canProbeAfterDispatch
+            ? 'unknown'
+            : await probe(workingPayload);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const won = await markQuarantined(row.opId, owner, `probe threw: ${message}`);
@@ -156,7 +175,7 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
       }
       if (outcome === 'not_started') {
         try {
-          await def.execute(row.payload, context);
+          await def.execute(workingPayload, context);
           const won = await markDone(row.opId, owner);
           return {
             opId: row.opId,
@@ -166,6 +185,16 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
           };
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          if (err instanceof RecoverableDispatchError && def.recovery.kind === 'reconcile') {
+            const won = await markRetryable(row.opId, owner, message);
+            return {
+              opId: row.opId,
+              opKind: row.opKind,
+              verdict: won ? 'retryable' : 'ownership_lost',
+              probeOutcome: outcome,
+              error: message,
+            };
+          }
           if (dispatchAttempted) {
             return quarantineUnknown(message, outcome);
           }

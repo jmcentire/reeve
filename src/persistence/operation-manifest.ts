@@ -126,6 +126,26 @@ export async function markQuarantined(
   return (r.rowCount ?? 0) > 0;
 }
 
+// Keep a known-safe, vendor-backed operation retryable after a recoverable
+// post-dispatch failure. The operation stays in_flight for the reconciler,
+// but records the latest error for operator forensics.
+export async function markRetryable(
+  opId: string,
+  owner: string,
+  errorMessage: string,
+): Promise<boolean> {
+  const pool = getPool();
+  const r = await pool.query(
+    `UPDATE operation_manifest
+        SET status = 'in_flight', updated_at = now(), last_error = $3
+      WHERE op_id = $1
+        AND current_owner = $2
+        AND status IN ('intent', 'in_flight')`,
+    [opId, owner, errorMessage.slice(0, 4000)],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
 // Durable write-ahead marker for an irreversible external dispatch.
 // Call immediately before the vendor request. A false return means the
 // caller no longer owns the manifest row and must not dispatch.
@@ -139,6 +159,28 @@ export async function markDispatchAttempted(opId: string, owner: string): Promis
         AND current_owner = $2
         AND status IN ('intent', 'in_flight')`,
     [opId, owner],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+// Merge recovery-relevant fields into a live manifest payload. Used when an
+// operation crosses a vendor boundary in multiple steps and must persist the
+// cursor between those steps (for example number ordered -> number assigned).
+// A false return means another actor owns or terminalized the row.
+export async function updatePayload(
+  opId: string,
+  owner: string,
+  patch: Readonly<Record<string, unknown>>,
+): Promise<boolean> {
+  const pool = getPool();
+  const r = await pool.query(
+    `UPDATE operation_manifest
+        SET payload = payload || $3::jsonb,
+            updated_at = now()
+      WHERE op_id = $1
+        AND current_owner = $2
+        AND status IN ('intent', 'in_flight')`,
+    [opId, owner, JSON.stringify(patch)],
   );
   return (r.rowCount ?? 0) > 0;
 }
