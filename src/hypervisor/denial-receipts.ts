@@ -48,6 +48,7 @@ export {
   POLICY_UNAVAILABLE_EVENT,
   type SecurityEventType as DenialReceiptEventType,
   type SecuritySqlstate,
+  TENANT_AUTHORITY_DENIED_EVENT,
   TENANT_ISOLATION_SQLSTATES,
   TENANT_ISOLATION_VIOLATION_EVENT,
 } from '../domain/security-events.js';

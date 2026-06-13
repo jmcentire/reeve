@@ -23,11 +23,18 @@ export const POLICY_UNAVAILABLE_EVENT = 'security.policy_unavailable' as const;
 // even though the write itself was refused.
 export const TENANT_ISOLATION_VIOLATION_EVENT = 'security.tenant_isolation_violation' as const;
 
+// Per-TENANT authority denial in the outbound shipper: the tenant's
+// effective_external_authority is denied (status != active / provisioning
+// not ready / billing blocked / security unhealthy). No side effect shipped
+// — the action is held (human-approved) or requeued (auto-shipped).
+export const TENANT_AUTHORITY_DENIED_EVENT = 'security.tenant_authority_denied' as const;
+
 export type SecurityEventType =
   | typeof CAPABILITY_DENIED_EVENT
   | typeof POLICY_DENIED_EVENT
   | typeof POLICY_UNAVAILABLE_EVENT
-  | typeof TENANT_ISOLATION_VIOLATION_EVENT;
+  | typeof TENANT_ISOLATION_VIOLATION_EVENT
+  | typeof TENANT_AUTHORITY_DENIED_EVENT;
 
 // SQLSTATEs that indicate a tenant-isolation / policy DB rejection worth a
 // tamper-evident security receipt:

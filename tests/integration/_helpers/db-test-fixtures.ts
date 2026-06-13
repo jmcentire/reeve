@@ -44,12 +44,27 @@ async function closeCleanupPool(): Promise<void> {
   }
 }
 
+// Register a tenant created OUTSIDE createTestTenant (e.g. via the
+// provisioning service's provisionTenant) so the afterEach cleanup wipes it
+// along with the fixture tenants. Without this, a service-created tenant's
+// rows + events would leak across test files (crowding cross-tenant cycles
+// and breaking the chain verifier — see the truncate-all rationale below).
+export function trackTenantForCleanup(id: TenantId): void {
+  createdTenantIds.push(id);
+}
+
 // Each test or describe block can call this to get a fresh tenant.
 export async function createTestTenant(prefix = 'test'): Promise<Tenant> {
   const tenant = await createTenant({
     name: `${prefix}-${Math.random().toString(36).slice(2, 10)}`,
     status: 'active',
     timezone: 'America/Chicago',
+    // SaaS provisioning core: test tenants are active + fully wired so the
+    // per-tenant effective_external_authority gate (status==active AND
+    // provisioning_state==ready AND billing==active AND security==healthy)
+    // does not block sends in the many tests that ship. createTenant defaults
+    // a real new tenant to 'unprovisioned'; the fixture opts into 'ready'.
+    provisioningState: 'ready',
   });
   createdTenantIds.push(tenant.id);
   return tenant;

@@ -1419,7 +1419,13 @@ CREATE TABLE public.tenants (
     contact_email text,
     contact_phone text,
     vertical_id text,
+    provisioning_state text DEFAULT 'ready'::text NOT NULL,
+    billing_state text DEFAULT 'active'::text NOT NULL,
+    security_state text DEFAULT 'healthy'::text NOT NULL,
+    CONSTRAINT tenants_billing_state_check CHECK ((billing_state = ANY (ARRAY['none'::text, 'trialing'::text, 'active'::text, 'past_due'::text, 'canceled'::text]))),
+    CONSTRAINT tenants_provisioning_state_check CHECK ((provisioning_state = ANY (ARRAY['unprovisioned'::text, 'provisioning'::text, 'ready'::text, 'failed'::text]))),
     CONSTRAINT tenants_receptionist_voice_profile_check CHECK ((receptionist_voice_profile = ANY (ARRAY['warm_professional'::text, 'direct_transactional'::text, 'boutique_personal'::text, 'formal_dispatch'::text]))),
+    CONSTRAINT tenants_security_state_check CHECK ((security_state = ANY (ARRAY['healthy'::text, 'keys_missing'::text, 'suspended'::text]))),
     CONSTRAINT tenants_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'suspended'::text, 'archived'::text]))),
     CONSTRAINT tenants_voice_mode_check CHECK ((voice_mode = ANY (ARRAY['voicemail'::text, 'live'::text])))
 );
@@ -1440,6 +1446,27 @@ COMMENT ON TABLE public.tenants IS 'One row per tenant business. Tenants table i
 
 COMMENT ON COLUMN public.tenants.vertical_id IS 'Snake_case vertical archetype id from src/domain/vertical-catalog.ts.
      NULL until the operator picks one (typically during onboarding step 2).';
+
+
+--
+-- Name: COLUMN tenants.provisioning_state; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tenants.provisioning_state IS 'SaaS provisioning core: is the tenant machinery wired? unprovisioned|provisioning|ready|failed. Transition graph + authority in src/domain/tenant-lifecycle.ts.';
+
+
+--
+-- Name: COLUMN tenants.billing_state; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tenants.billing_state IS 'SaaS provisioning core (STUB): financial standing. none|trialing|active|past_due|canceled. Set by the real Stripe/Herald slice; mirrors Stripe subscription statuses.';
+
+
+--
+-- Name: COLUMN tenants.security_state; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tenants.security_state IS 'SaaS provisioning core: credential health. healthy|keys_missing|suspended.';
 
 
 --
@@ -4882,4 +4909,5 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260613075500'),
     ('20260613081446'),
     ('20260613083707'),
-    ('20260613102802');
+    ('20260613102802'),
+    ('20260613104031');

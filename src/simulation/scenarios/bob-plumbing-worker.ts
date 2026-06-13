@@ -109,6 +109,7 @@ export const bobPlumbingWorkerScenario: SimulationScenario = {
     const tenant = await createTenant({
       name: `Bob's Plumbing Worker (sim-${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
+      provisioningState: 'ready',
       timezone: 'America/Chicago',
     });
     await activateComponentForTenant(tenant.id, { componentId: TCPA_COMPONENT_ID });

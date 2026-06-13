@@ -177,6 +177,7 @@ function buildScenario(shape: WeatherShape): {
       const tenant = await createTenant({
         name: `Painting Weather Sim ${shape} (${Math.random().toString(36).slice(2, 8)})`,
         status: 'active',
+        provisioningState: 'ready',
         timezone: 'America/New_York',
       });
       await activateComponentForTenant(tenant.id, { componentId: TCPA_COMPONENT_ID });

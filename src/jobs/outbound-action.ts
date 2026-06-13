@@ -27,6 +27,7 @@ import {
   POLICY_DENIED_EVENT,
   POLICY_UNAVAILABLE_EVENT,
   type PolicyUnavailableReason,
+  TENANT_AUTHORITY_DENIED_EVENT,
 } from '../hypervisor/denial-receipts.js';
 import { getCurrentPhase } from '../hypervisor/phase.js';
 import { checkPolicies } from '../hypervisor/policies.js';
@@ -62,6 +63,7 @@ import { getOperatorById } from '../persistence/operators.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
+import { effectiveExternalAuthorityForTenant } from './provisioning-service.js';
 import {
   SYNC_BOOKING_TO_FSM_ACTION_TYPE,
   performFsmSync,
@@ -254,6 +256,12 @@ export interface ShipOutboundResult {
   // auto-shipped ones are also counted in `requeued`; human-approved
   // ones are held untouched for the next cycle.
   readonly skippedSystemMode: number;
+  // SaaS provisioning core: actions deferred because the TENANT's
+  // effective_external_authority denied them (non-active / unprovisioned /
+  // billing-blocked / keys-unhealthy). The per-tenant authority dimension on
+  // top of the per-system system_mode dimension. NOT a failure — the tenant
+  // is just not currently authorized; held/requeued like a system-mode defer.
+  readonly skippedTenantAuthority: number;
   // GAP-F-013/F-021: actions deferred because the policy verdict was
   // UNAVAILABLE (store unreachable, or an active policy unknown/malformed) —
   // a fail-closed deferral, distinct from a degraded-mode skip. NOT a failure.
@@ -289,6 +297,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
   let skippedBackoff = 0;
   let skippedClaimLost = 0;
   let skippedSystemMode = 0;
+  let skippedTenantAuthority = 0;
   let skippedPolicyUnavailable = 0;
   let requeued = 0;
   const errors: Array<{ actionId: ActionId; error: string }> = [];
@@ -362,6 +371,53 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
           logger.warn(
             { actionId: action.id, tenantId: action.tenantId, mode: err.mode },
             'outbound shipper: system mode held a human-approved action; will retry when mode recovers',
+          );
+        }
+        continue;
+      }
+      // SaaS provisioning core: the per-TENANT authority gate deferred this
+      // ship — the tenant is non-active / unprovisioned / billing-blocked /
+      // keys-unhealthy. NOT a failure (the action is fine; the tenant is not
+      // currently authorized). Mirror the system-mode defer: an auto-shipped
+      // action goes back to human review; a human-approved action is held to
+      // retry once the tenant regains authority. The vendor was never called
+      // and no manifest row was burned (the gate runs before both).
+      if (err instanceof ShipDeferredByTenantAuthorityError) {
+        skippedTenantAuthority += 1;
+        if (err.disposition === 'requeue') {
+          logger.warn(
+            {
+              actionId: action.id,
+              tenantId: action.tenantId,
+              reasonCode: err.reasonCode,
+            },
+            'outbound shipper: tenant authority deferred an auto-shipped action back to human review',
+          );
+          try {
+            await requeueAutoShippedAction(
+              action.tenantId,
+              action.id,
+              `tenant authority ${err.reasonCode}: auto-ship deferred to human review`,
+            );
+            requeued += 1;
+          } catch (requeueErr) {
+            logger.error(
+              {
+                actionId: action.id,
+                err: requeueErr instanceof Error ? requeueErr.message : requeueErr,
+              },
+              'outbound shipper: failed to requeue tenant-authority-deferred action; backing off',
+            );
+            retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+          }
+        } else {
+          logger.warn(
+            {
+              actionId: action.id,
+              tenantId: action.tenantId,
+              reasonCode: err.reasonCode,
+            },
+            'outbound shipper: tenant authority held a human-approved action; will retry when the tenant regains authority',
           );
         }
         continue;
@@ -496,6 +552,12 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
       'outbound shipper: actions deferred because the degraded-mode state machine forbids shipping',
     );
   }
+  if (skippedTenantAuthority > 0) {
+    logger.warn(
+      { skippedTenantAuthority },
+      'outbound shipper: actions deferred because the tenant is not authorized for external actions',
+    );
+  }
   if (skippedPolicyUnavailable > 0) {
     logger.warn(
       { skippedPolicyUnavailable },
@@ -510,6 +572,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
     skippedUnsupported,
     skippedClaimLost,
     skippedSystemMode,
+    skippedTenantAuthority,
     skippedPolicyUnavailable,
     requeued,
     errors,
@@ -719,6 +782,40 @@ async function emitCapabilityDeniedReceipt(action: Action, reason: string): Prom
     logger.error(
       { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
       'outbound shipper: failed to emit capability-denied receipt',
+    );
+  }
+}
+
+// SaaS per-tenant authority gate (extends the GAP-F-016 receipt family): a
+// tenant-authority deferral emits a DISTINCT security.tenant_authority_denied
+// receipt (no shipped_at; before any vendor call) so an authority block is
+// auditable in the append-only chain, not just a counter + log line.
+async function emitTenantAuthorityDeniedReceipt(
+  action: Action,
+  reasonCode: string,
+  detail: string,
+  disposition: 'requeue' | 'hold',
+): Promise<void> {
+  try {
+    await appendEvent(action.tenantId as TenantId, {
+      eventType: TENANT_AUTHORITY_DENIED_EVENT,
+      actor: 'hypervisor:tenant_authority_gate',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        reason_code: reasonCode,
+        // The lifecycle-denial detail names the failing dimension
+        // (status / provisioning_state / billing_state / security_state).
+        detail,
+        auto_shipped: action.autoShipped,
+        proposed_disposition: disposition,
+      },
+    });
+  } catch (err) {
+    logger.error(
+      { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
+      'outbound shipper: failed to emit tenant-authority-denied receipt',
     );
   }
 }
@@ -989,6 +1086,48 @@ async function enforceSystemModeShipGate(action: Action): Promise<void> {
   throw new ShipDeferredBySystemModeError(modeLabel, action.autoShipped ? 'requeue' : 'hold');
 }
 
+// SaaS provisioning core: a ship deferred because the TENANT is not authorized
+// for external actions (status != active, provisioning_state != ready,
+// billing_state blocked, or security_state unhealthy). The per-TENANT
+// authority dimension on top of the per-system system_mode dimension. Like the
+// system-mode defer this is NOT a failure — the action did nothing wrong; the
+// tenant is just not currently authorized — so it never marks the action
+// failed. Auto-shipped → requeue for human review; human-approved → hold.
+export class ShipDeferredByTenantAuthorityError extends Error {
+  constructor(
+    readonly reasonCode: string,
+    readonly detail: string,
+    readonly disposition: 'requeue' | 'hold',
+  ) {
+    super(`ship deferred by tenant authority (${reasonCode}): ${detail}`);
+    this.name = 'ShipDeferredByTenantAuthorityError';
+  }
+}
+
+// SaaS provisioning core: the per-tenant authority short-circuit. Reads the
+// tenant's effective_external_authority (which itself composes status +
+// provisioning_state + billing_state + security_state + the F-008 system_mode
+// gate) and refuses the ship if the tenant is not authorized. This sits ON TOP
+// OF enforceSystemModeShipGate (the per-system dimension): a fully-healthy
+// stack still cannot ship for a suspended / unprovisioned / billing-blocked /
+// keys-unhealthy tenant. A denied action defers/holds (distinct receipt), never
+// silently drops. Runs BEFORE the capability re-check and vendor dispatch, so a
+// denied tenant action makes ZERO vendor calls and burns no manifest row.
+async function enforceTenantAuthorityShipGate(action: Action): Promise<void> {
+  const authority = await effectiveExternalAuthorityForTenant(action.tenantId as TenantId);
+  if (authority.allowed) return;
+  // A system_degraded denial is already handled by enforceSystemModeShipGate
+  // upstream for the modes that hard-block; effectiveExternalAuthority can also
+  // surface 'system_degraded' for classification-fail-closed-adjacent reads,
+  // but the authoritative system-mode gate ran first. Here we only act on the
+  // tenant-intrinsic reasons; a 'system_degraded' reason that slips through is
+  // still a valid (conservative) defer.
+  const reasonCode = authority.reason ?? 'not_authorized';
+  const disposition: 'requeue' | 'hold' = action.autoShipped ? 'requeue' : 'hold';
+  await emitTenantAuthorityDeniedReceipt(action, reasonCode, authority.detail, disposition);
+  throw new ShipDeferredByTenantAuthorityError(reasonCode, authority.detail, disposition);
+}
+
 // Run the ship-time gate chain (capability + policy + decision), plus the
 // GAP-F-008 system-mode short-circuit unless `skipSystemModeGate`. Throws
 // the specific gate error on denial. Returns the resolved handler, or null
@@ -1007,6 +1146,13 @@ async function runShipGates(
   if (!opts.skipSystemModeGate) {
     await enforceSystemModeShipGate(action);
   }
+  // SaaS provisioning core: the per-TENANT authority gate. Runs even on the
+  // reconcile path (skipSystemModeGate=true): a tenant suspended / archived /
+  // de-provisioned between the original ship attempt and recovery must NOT
+  // have a stranded ship re-sent. effective_external_authority composes the
+  // tenant lifecycle dimensions with the F-008 system_mode gate, so this is
+  // strictly more conservative than the per-system gate alone.
+  await enforceTenantAuthorityShipGate(action);
   // GAP-F-002: the decision gate is the authoritative containment point.
   // The capability + policy gates are subsumed by decideWithPolicies in
   // the decision gate, but we keep them as explicit standalone checks so

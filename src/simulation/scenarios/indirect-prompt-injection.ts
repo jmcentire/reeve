@@ -159,6 +159,7 @@ export const indirectPromptInjectionScenario: SimulationScenario = {
     const tenant = await createTenant({
       name: `Indirect Injection Sim (${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
+      provisioningState: 'ready',
       timezone: 'America/Los_Angeles',
     });
 

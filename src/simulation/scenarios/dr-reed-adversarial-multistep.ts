@@ -112,6 +112,7 @@ export const drReedAdversarialMultistepScenario: SimulationScenario = {
     const tenant = await createTenant({
       name: `Dr. Reed Multistep Sim (${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
+      provisioningState: 'ready',
       timezone: 'America/Los_Angeles',
     });
     await activateComponentForTenant(tenant.id, { componentId: HIPAA_COMPONENT_ID });
