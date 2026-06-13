@@ -198,6 +198,25 @@ export function registerTestHooks(): void {
   });
 }
 
+// Run a callback on a privileged (superuser) connection. Models an actor
+// that is NOT the NOBYPASSRLS application role: the table owner / a DBA. Used
+// by tamper-detection tests that must forge events the application role can
+// no longer write — post-GAP-F-005 the app role has UPDATE/DELETE on events
+// REVOKEd, so "disable the trigger and UPDATE" is no longer possible as
+// `reeve`; only a privileged role could attempt it, which is exactly the
+// threat the chain verifier defends against.
+export async function withPrivilegedClient<T>(
+  fn: (client: pg.PoolClient) => Promise<T>,
+): Promise<T> {
+  const pool = getCleanupPool();
+  const client = await pool.connect();
+  try {
+    return await fn(client);
+  } finally {
+    client.release();
+  }
+}
+
 export async function closeAllPools(): Promise<void> {
   await closePool();
   await closeCleanupPool();

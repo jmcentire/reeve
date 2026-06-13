@@ -10,7 +10,11 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { computeEventHash, verifyEventChain } from '../../../src/persistence/event-chain.js';
 import { appendEvent } from '../../../src/persistence/events.js';
 import { closePool, getPool } from '../../../src/persistence/pool.js';
-import { createTestTenant, registerTestHooks } from '../_helpers/db-test-fixtures.js';
+import {
+  createTestTenant,
+  registerTestHooks,
+  withPrivilegedClient,
+} from '../_helpers/db-test-fixtures.js';
 
 registerTestHooks();
 
@@ -67,28 +71,29 @@ describe('events hash chain', () => {
     });
     await appendEvent(tenant.id, { eventType: 'e3', actor: 'system', payload: { x: 3 } });
 
-    // Simulate an attacker who has DROP TRIGGER privilege and bypasses
-    // the append-only invariant to rewrite history. The DDL + UPDATE
-    // must be wrapped in a transaction so the trigger-disable does
-    // not leak to other connections in the test pool (parallel tests
-    // would see the trigger as off otherwise).
-    const pool = getPool();
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
-      await client.query('ALTER TABLE events DISABLE TRIGGER events_no_update');
-      await client.query(`UPDATE events SET payload = '{"x": 999}'::jsonb WHERE id = $1`, [
-        target.id,
-      ]);
-      await client.query('ALTER TABLE events ENABLE TRIGGER events_no_update');
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+    // Simulate a PRIVILEGED attacker (table owner / DBA) who bypasses BOTH
+    // the append-only trigger AND the grant-level append-only protection to
+    // rewrite history. Post-GAP-F-005 the application role (`reeve`) has
+    // UPDATE/DELETE on events REVOKEd, so it can no longer do this at all —
+    // only a privileged role can, which is exactly the residual threat the
+    // chain verifier exists to detect. We therefore run the forging UPDATE on
+    // the privileged (superuser) connection. The DDL + UPDATE are wrapped in
+    // a transaction so the trigger-disable does not leak to other connections.
+    await withPrivilegedClient(async (client) => {
+      try {
+        await client.query('BEGIN');
+        await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
+        await client.query('ALTER TABLE events DISABLE TRIGGER events_no_update');
+        await client.query(`UPDATE events SET payload = '{"x": 999}'::jsonb WHERE id = $1`, [
+          target.id,
+        ]);
+        await client.query('ALTER TABLE events ENABLE TRIGGER events_no_update');
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
+    });
 
     const result = await verifyEventChain(tenant.id);
     expect(result.tamperedAtEventId).toBe(target.id);
