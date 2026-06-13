@@ -34,6 +34,8 @@ import { getConversationById } from '../persistence/conversations.js';
 import { createCapsuleFromAccessRequestAction } from '../persistence/operator-context-capsules.js';
 import { getOperatorById } from '../persistence/operators.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
+import type { SignetClient } from '../signet/interface.js';
+import { getSignet } from '../signet/stub.js';
 
 export interface ShipOutboundArgs {
   readonly emailSender: TenantEmailSender;
@@ -41,6 +43,11 @@ export interface ShipOutboundArgs {
   // unsupported when no telephony adapter is provided. Lets the
   // shipper run in environments that haven't wired Telnyx yet.
   readonly telephony?: Telephony;
+  // Capability hard-gate at ship time. Defaults to the in-DB stub
+  // singleton; tests inject their own client. Re-checked here (not
+  // only at propose time) so a credential revoked between approval and
+  // ship still blocks the vendor call.
+  readonly signet?: SignetClient;
   // Soft cap on actions per cycle so a backlog doesn't monopolize the run.
   readonly limit?: number;
 }
@@ -69,6 +76,7 @@ export async function shipOutboundActions(args: ShipOutboundArgs): Promise<ShipO
 }
 
 async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOutboundResult> {
+  const signet = args.signet ?? getSignet();
   const actions = await listShippableActions(args.limit ?? 200);
   let shipped = 0;
   let failed = 0;
@@ -90,6 +98,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
     try {
       const outcome = await shipOne(action, {
         emailSender: args.emailSender,
+        signet,
         ...(args.telephony ? { telephony: args.telephony } : {}),
       });
       if (outcome.kind === 'shipped') shipped += 1;
@@ -101,13 +110,18 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
       // pactKeyOf in beforeSend to tag the event.
       enrichErrorWithPact(err);
       const msg = err instanceof Error ? err.message : String(err);
-      // Policy violations are expected behavior (the operator added a
-      // rule between approve and ship); log at info, not warn.
+      // Policy violations and capability denials are expected behavior
+      // (the operator added a rule, or revoked/expired a credential,
+      // between approve and ship); log at info, not warn.
       const isPolicyViolation = err instanceof PolicyViolationError;
+      const isCapabilityDenial = err instanceof CapabilityDeniedError;
+      const expected = isPolicyViolation || isCapabilityDenial;
       const logLine = isPolicyViolation
         ? 'outbound shipper: policy denied at ship time'
-        : 'outbound shipper: action failed';
-      if (isPolicyViolation) {
+        : isCapabilityDenial
+          ? 'outbound shipper: signet capability denied at ship time'
+          : 'outbound shipper: action failed';
+      if (expected) {
         logger.info({ actionId: action.id, tenantId: action.tenantId, err: msg }, logLine);
       } else {
         logger.warn({ actionId: action.id, tenantId: action.tenantId, err: msg }, logLine);
@@ -163,6 +177,8 @@ interface ShipOneOutcome {
 export interface ShipOneDeps {
   readonly emailSender: TenantEmailSender;
   readonly telephony?: Telephony;
+  // Capability hard-gate, re-checked before vendor dispatch.
+  readonly signet: SignetClient;
 }
 
 export type ActionHandler = (action: Action, deps: ShipOneDeps) => Promise<ShipOneOutcome>;
@@ -222,7 +238,39 @@ class PolicyViolationError extends Error {
   }
 }
 
+// Distinguishable error type for a Signet capability denial at ship
+// time. Like PolicyViolationError this is expected behavior (a tenant
+// disconnected the vendor, or a credential expired between approval and
+// ship), not a shipper bug. Thrown BEFORE any vendor adapter is
+// touched, so a denied action never produces an external side effect.
+export class CapabilityDeniedError extends Error {
+  constructor(reason: string) {
+    super(`signet capability denied at ship time — ${reason}`);
+    this.name = 'CapabilityDeniedError';
+  }
+}
+
+// Re-check the Signet capability hard-gate at ship time, before any
+// vendor adapter is dispatched. The propose-time preflight (in the
+// agents) can go stale: a credential may be revoked or expire between
+// operator approval and execution. F-001 scope is this capability
+// re-check only; a full decide() re-run (phase/class/policy) is F-002.
+async function enforceShipTimeCapability(action: Action, signet: SignetClient): Promise<void> {
+  const preflight = await signet.preflight({
+    tenantId: action.tenantId as TenantId,
+    actionType: action.actionType,
+  });
+  if (!preflight.allowed) {
+    throw new CapabilityDeniedError(preflight.reason ?? 'no reason given');
+  }
+}
+
 async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcome> {
+  // Order matters: the capability hard-gate and policy gate both run
+  // BEFORE the handler dispatch, so a denial here means no vendor call
+  // ever happens. Either gate throwing bubbles to shipOutboundActions,
+  // which marks the action failed with the reason.
+  await enforceShipTimeCapability(action, deps.signet);
   await enforceShipTimePolicies(action);
   const handler = actionHandlers.get(action.actionType);
   if (!handler) {

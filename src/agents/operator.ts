@@ -47,6 +47,7 @@ import { listCustomers } from '../persistence/customers.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../persistence/operator-chat.js';
 import { listActiveOperatorsByRole } from '../persistence/operators.js';
 import { getOnboardingState } from '../persistence/tenant-onboarding.js';
+import { getSignet } from '../signet/stub.js';
 import { renderPostActionHook, renderPreActionHook } from './action-hooks.js';
 import { type ToolGateMap, filterToolsForRole, isToolAllowedForRole } from './role-gating.js';
 import type { AgentTool, AgentTransport, AgentTurnResult } from './runtime.js';
@@ -1036,6 +1037,7 @@ async function proposeAccessRequest(
     proposerRole,
   });
   const phase = await getCurrentPhase(tenantId, actionType);
+  const signetPreflight = await getSignet().preflight({ tenantId, actionType });
   const { decision } = await decideWithPolicies({
     tenantId,
     actionType,
@@ -1043,7 +1045,7 @@ async function proposeAccessRequest(
     confidence: 1,
     phase,
     payload,
-    signetPreflight: { allowed: true },
+    signetPreflight,
   });
   const action = await createAction(tenantId, {
     proposedBy: 'operator-facing',
@@ -1105,6 +1107,7 @@ async function proposeTenantPolicy(
 
   const reviewClass: ReviewClass = classifyAction({ actionType, payload, proposerRole });
   const phase = await getCurrentPhase(tenantId, actionType);
+  const signetPreflight = await getSignet().preflight({ tenantId, actionType });
   const { decision } = await decideWithPolicies({
     tenantId,
     actionType,
@@ -1112,7 +1115,7 @@ async function proposeTenantPolicy(
     confidence: 1, // operator-initiated; the agent isn't guessing
     phase,
     payload,
-    signetPreflight: { allowed: true },
+    signetPreflight,
   });
 
   // Even rejected proposals get persisted as actions (with disposition

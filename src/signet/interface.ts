@@ -29,9 +29,33 @@ export interface PutCredentialArgs {
   readonly expiresAt?: Date | null;
 }
 
+// Capability preflight: does this tenant hold the credential an action
+// of `actionType` requires before it may touch an external system?
+//
+// `SignetPreflight` is the canonical preflight-result type. It lives
+// here (in `signet/`) rather than in `hypervisor/` because the module
+// dependency rules (CLAUDE.md) forbid `signet/` from importing
+// `hypervisor/`, while `hypervisor/` is allowed to import `signet/`.
+// The hypervisor's `decision.ts` imports this type from here so there
+// is exactly one definition.
+export interface SignetPreflight {
+  readonly allowed: boolean;
+  readonly reason?: string;
+}
+
+export interface PreflightArgs {
+  readonly tenantId: TenantId;
+  readonly actionType: string;
+}
+
 export interface SignetClient {
   put(args: PutCredentialArgs): Promise<void>;
   get(tenantId: TenantId, vendor: string, credentialKey: string): Promise<VaultCredential | null>;
   delete(tenantId: TenantId, vendor: string, credentialKey: string): Promise<void>;
   list(tenantId: TenantId, vendor?: string): Promise<readonly VaultCredential[]>;
+  // Capability hard-gate. Returns `{ allowed: true }` when the action
+  // needs no external credential or the tenant holds a non-expired one;
+  // `{ allowed: false, reason }` otherwise. MUST fail closed: any error
+  // resolving the requirement yields `allowed: false`.
+  preflight(args: PreflightArgs): Promise<SignetPreflight>;
 }

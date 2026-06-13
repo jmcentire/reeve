@@ -45,6 +45,7 @@ import type { ReviewClass } from '../hypervisor/review-classes.js';
 import { logger } from '../observability/logger.js';
 import { withPactKey } from '../observability/sentinel.js';
 import { type Action, createAction } from '../persistence/actions.js';
+import { getSignet } from '../signet/stub.js';
 import {
   type ReceptionistInput,
   type ReceptionistRunResult,
@@ -212,6 +213,10 @@ async function persistEmailFromApprentice(
     payload,
   });
   const phase = await getCurrentPhase(input.tenantId, 'send_email_reply');
+  const signetPreflight = await getSignet().preflight({
+    tenantId: input.tenantId,
+    actionType: 'send_email_reply',
+  });
   const decision = decide({
     actionType: 'send_email_reply',
     reviewClass,
@@ -224,7 +229,7 @@ async function persistEmailFromApprentice(
     // varies — confidence stays anchored.
     confidence: 0.7,
     phase,
-    signetPreflight: { allowed: true },
+    signetPreflight,
   });
 
   const action = await createAction(input.tenantId, {
@@ -271,12 +276,16 @@ async function persistSmsFromApprentice(
     payload,
   });
   const phase = await getCurrentPhase(input.tenantId, 'send_sms_reply');
+  const signetPreflight = await getSignet().preflight({
+    tenantId: input.tenantId,
+    actionType: 'send_sms_reply',
+  });
   const decision = decide({
     actionType: 'send_sms_reply',
     reviewClass,
     confidence: 0.7,
     phase,
-    signetPreflight: { allowed: true },
+    signetPreflight,
   });
 
   const action = await createAction(input.tenantId, {
@@ -308,12 +317,16 @@ async function persistFlagged(
 ): Promise<ReceptionistRunResult> {
   const reviewClass: ReviewClass = 'sensitive';
   const phase = await getCurrentPhase(input.tenantId, 'flag_for_human_review');
+  const signetPreflight = await getSignet().preflight({
+    tenantId: input.tenantId,
+    actionType: 'flag_for_human_review',
+  });
   const decision: Decision = decide({
     actionType: 'flag_for_human_review',
     reviewClass,
     confidence: 0,
     phase,
-    signetPreflight: { allowed: true },
+    signetPreflight,
   });
   const action: Action = await createAction(input.tenantId, {
     proposedBy: 'receptionist',

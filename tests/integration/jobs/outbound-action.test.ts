@@ -24,6 +24,14 @@ import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { createConversation } from '../../../src/persistence/conversations.js';
 import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
 import { createOperator } from '../../../src/persistence/operators.js';
+import type {
+  PreflightArgs,
+  PutCredentialArgs,
+  SignetClient,
+  SignetPreflight,
+  VaultCredential,
+} from '../../../src/signet/interface.js';
+import { getSignet } from '../../../src/signet/stub.js';
 import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
@@ -62,6 +70,40 @@ class StubSender implements TenantEmailSender {
   }
 }
 
+// Signet client whose preflight always denies. Used to prove the
+// ship-time capability gate fires BEFORE the vendor adapter is touched.
+// The vault methods are unused by the gated path; they no-op / return
+// empty so the object satisfies SignetClient.
+class DenyAllSignet implements SignetClient {
+  preflightCalls: PreflightArgs[] = [];
+  async preflight(args: PreflightArgs): Promise<SignetPreflight> {
+    this.preflightCalls.push(args);
+    return { allowed: false, reason: 'missing capability: google/oauth_access_token' };
+  }
+  async put(_args: PutCredentialArgs): Promise<void> {}
+  async get(): Promise<VaultCredential | null> {
+    return null;
+  }
+  async delete(): Promise<void> {}
+  async list(): Promise<readonly VaultCredential[]> {
+    return [];
+  }
+}
+
+// Give the tenant the Google OAuth capability the email send path
+// requires, so the ship-time Signet hard-gate (GAP-F-001) allows the
+// action and the test exercises the path it actually intends (policy
+// gate, payload handling, vendor dispatch). The dedicated gate tests
+// above cover the denied path.
+async function provisionEmailCapability(tenantId: never): Promise<void> {
+  await getSignet().put({
+    tenantId: tenantId as never,
+    vendor: 'google',
+    credentialKey: 'oauth_access_token',
+    value: 'ya29.test-token',
+  });
+}
+
 async function approvedAction(
   tenantId: ReturnType<typeof createTestTenant> extends Promise<{ id: infer I }> ? I : never,
   args: {
@@ -70,6 +112,7 @@ async function approvedAction(
     conversationId?: string;
   },
 ): Promise<Action> {
+  await provisionEmailCapability(tenantId as never);
   const operator = await createOperator(tenantId as never, {
     email: `op-${Math.random().toString(36).slice(2, 6)}@example.com`,
     displayName: 'Op',
@@ -119,6 +162,69 @@ describe('shipOutboundActions', () => {
     expect(stored.shippedAt).toBeInstanceOf(Date);
     expect(stored.externalSendId).toMatch(/^gmail-msg-/);
     expect(stored.disposition).toBe('approved');
+  });
+
+  it('does NOT call the vendor adapter when the ship-time capability gate denies', async () => {
+    // Security-critical (GAP-F-001): a credential revoked between
+    // approval and ship must block the vendor call. The denied action
+    // ends 'failed' with the capability reason, and the sender records
+    // zero calls — proving the gate short-circuits before dispatch.
+    const tenant = await createTestTenant();
+    const action = await approvedAction(tenant.id, {
+      payload: {
+        to: 'gated@cust.example',
+        subject: 'Re: question',
+        body: 'This must never reach the vendor.',
+      },
+    });
+
+    const sender = new StubSender();
+    const denyAll = new DenyAllSignet();
+    const result = await shipOutboundActions({ emailSender: sender, signet: denyAll });
+
+    // Zero vendor calls for this tenant — no external side effect.
+    expect(sender.sends.filter((s) => s.tenantId === tenant.id)).toHaveLength(0);
+
+    // The gate ran for our action.
+    expect(denyAll.preflightCalls.some((c) => c.actionType === 'send_email_reply')).toBe(true);
+
+    // The action ends failed with the capability denial as the reason.
+    const ourErr = result.errors.find((e) => e.actionId === action.id);
+    expect(ourErr?.error).toContain('signet capability denied at ship time');
+    expect(ourErr?.error).toContain('missing capability');
+
+    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(stored.disposition).toBe('failed');
+    expect(stored.shippedAt).toBeNull();
+    expect(stored.rationale).toMatchObject({
+      failure_reason: expect.stringContaining('signet capability denied'),
+    });
+  });
+
+  it('ships normally when the ship-time capability gate allows (credential present)', async () => {
+    // The complement of the denial test: an allow-all signet lets the
+    // approved send proceed to the vendor exactly once.
+    const tenant = await createTestTenant();
+    await approvedAction(tenant.id, {
+      payload: { to: 'ok@cust.example', subject: 'Re: hi', body: 'allowed to send' },
+    });
+
+    const sender = new StubSender();
+    const allowAll: SignetClient = {
+      async preflight(): Promise<SignetPreflight> {
+        return { allowed: true };
+      },
+      async put(): Promise<void> {},
+      async get(): Promise<VaultCredential | null> {
+        return null;
+      },
+      async delete(): Promise<void> {},
+      async list(): Promise<readonly VaultCredential[]> {
+        return [];
+      },
+    };
+    await shipOutboundActions({ emailSender: sender, signet: allowAll });
+    expect(sender.sends.filter((s) => s.tenantId === tenant.id)).toHaveLength(1);
   });
 
   it('uses payload_final over payload when the operator edited the draft', async () => {
@@ -235,6 +341,7 @@ describe('shipOutboundActions', () => {
 
   it('ships customer-facing email aliases through the email handler', async () => {
     const tenant = await createTestTenant();
+    await provisionEmailCapability(tenant.id as never);
     const operator = await createOperator(tenant.id, {
       email: 'aliases@example.com',
       displayName: 'Op',
@@ -325,6 +432,9 @@ describe('shipOutboundActions', () => {
     // policies and refuse to ship — the policy is the operator's wish
     // at the moment of execution, not at the moment of approval.
     const tenant = await createTestTenant();
+    // Capability is present so the policy gate is the one that fires
+    // (the capability gate runs first; this test targets the policy gate).
+    await provisionEmailCapability(tenant.id as never);
     const operator = await createOperator(tenant.id, {
       email: `gatedop-${Math.random().toString(36).slice(2, 6)}@example.com`,
       displayName: 'Op',

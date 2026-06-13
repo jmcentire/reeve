@@ -28,6 +28,7 @@ import {
 } from '../../../src/persistence/customer-phones.js';
 import { createOperator } from '../../../src/persistence/operators.js';
 import { activateComponentForTenant } from '../../../src/persistence/tenant-compliance.js';
+import { getSignet } from '../../../src/signet/stub.js';
 import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
@@ -57,6 +58,14 @@ async function approvedSmsAction(
     payloadFinal?: Record<string, unknown>;
   },
 ): Promise<Action> {
+  // Telnyx capability present so the Signet ship-time hard-gate
+  // (GAP-F-001) passes and the TCPA gate is the one under test.
+  await getSignet().put({
+    tenantId: tenantId as never,
+    vendor: 'telnyx',
+    credentialKey: 'sender_number',
+    value: '+15555550100',
+  });
   const operator = await createOperator(tenantId as never, {
     email: `op-${Math.random().toString(36).slice(2, 8)}@example.com`,
     displayName: 'Op',

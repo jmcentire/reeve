@@ -21,7 +21,11 @@ import { listPendingActions } from '../../../src/persistence/actions.js';
 import { createConversation } from '../../../src/persistence/conversations.js';
 import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
 import { closePool } from '../../../src/persistence/pool.js';
-import { createTestTenant, registerTestHooks } from '../_helpers/db-test-fixtures.js';
+import {
+  createTestTenant,
+  provisionSendCapabilities,
+  registerTestHooks,
+} from '../_helpers/db-test-fixtures.js';
 
 registerTestHooks();
 
@@ -101,6 +105,7 @@ async function buildTestInput(tenantId: ReturnType<typeof toTenantId>) {
 describe('runReceptionistViaApprentice — happy path', () => {
   it('routes to propose_email_reply and persists an email action', async () => {
     const tenant = await createTestTenant();
+    await provisionSendCapabilities(tenant.id);
     const tenantId = toTenantId(tenant.id);
     const apprentice = new StubApprenticeClient();
     apprentice.setResponse('route_inbound_message', {

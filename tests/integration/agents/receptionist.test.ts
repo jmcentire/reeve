@@ -16,6 +16,7 @@ import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-e
 import {
   closeAllPools,
   createTestTenant,
+  provisionSendCapabilities,
   registerTestHooks,
 } from '../_helpers/db-test-fixtures.js';
 
@@ -53,6 +54,7 @@ function turnWithToolUse(
 describe('runReceptionist', () => {
   it('drafts a reply and stores it as a pending action with hypervisor decision recorded', async () => {
     const tenant = await createTestTenant();
+    await provisionSendCapabilities(tenant.id);
     const customer = await findOrCreateCustomerByEmail(tenant.id, 'bob@cust.example');
 
     const transport = new StubTransport(
@@ -179,6 +181,7 @@ describe('runReceptionist', () => {
 
   it('the persisted action shows up in listPendingActions for the operator', async () => {
     const tenant = await createTestTenant();
+    await provisionSendCapabilities(tenant.id);
     const customer = await findOrCreateCustomerByEmail(tenant.id, 'queue@cust.example');
     const transport = new StubTransport(
       turnWithToolUse('propose_email_reply', {

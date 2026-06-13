@@ -19,7 +19,14 @@ import { loadEnv } from '../config/env.js';
 import type { TenantId } from '../domain/types.js';
 import { tenantId as toTenantId } from '../domain/types.js';
 import { withTenant } from '../persistence/tenant-context.js';
-import type { PutCredentialArgs, SignetClient, VaultCredential } from './interface.js';
+import { capabilityForActionType } from './capabilities.js';
+import type {
+  PreflightArgs,
+  PutCredentialArgs,
+  SignetClient,
+  SignetPreflight,
+  VaultCredential,
+} from './interface.js';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96-bit IV recommended for GCM
@@ -132,6 +139,36 @@ class SignetStub implements SignetClient {
         [vendor, credentialKey],
       );
     });
+  }
+
+  // Capability hard-gate. FAIL-CLOSED: any error resolving the
+  // requirement (DB blip, decryption failure, anything) returns
+  // allowed:false so a transient fault never silently waves an external
+  // action through. Actions with no external side effect resolve to
+  // allowed without a vault read.
+  async preflight(args: PreflightArgs): Promise<SignetPreflight> {
+    try {
+      const requirement = capabilityForActionType(args.actionType);
+      if (!requirement) {
+        return { allowed: true };
+      }
+      const cred = await this.get(args.tenantId, requirement.vendor, requirement.credentialKey);
+      const reason = `missing capability: ${requirement.vendor}/${requirement.credentialKey}`;
+      if (!cred) {
+        return { allowed: false, reason };
+      }
+      // Expired credentials are treated as absent — the capability is
+      // not currently usable — unless the send path refreshes the
+      // credential on use (OAuth access tokens), in which case an
+      // expired-but-present row is still a satisfied capability.
+      const expired = cred.expiresAt !== null && cred.expiresAt.getTime() <= Date.now();
+      if (expired && requirement.expiryRecoverable !== true) {
+        return { allowed: false, reason: `${reason} (expired)` };
+      }
+      return { allowed: true };
+    } catch {
+      return { allowed: false, reason: 'signet preflight unavailable' };
+    }
   }
 
   async list(tenantId: TenantId, vendor?: string): Promise<readonly VaultCredential[]> {

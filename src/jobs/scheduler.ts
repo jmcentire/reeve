@@ -139,7 +139,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     await boss.work(OUTBOUND_CYCLE_NAME, async () => {
       const start = Date.now();
       try {
-        const result = await shipOutboundActions({ emailSender: gmailSender });
+        const result = await shipOutboundActions({ emailSender: gmailSender, signet });
         logger.info(
           { ...result, duration_ms: Date.now() - start },
           'outbound shipper cycle complete',

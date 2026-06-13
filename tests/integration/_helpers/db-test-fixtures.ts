@@ -15,6 +15,7 @@ import { tenantId as toTenantId } from '../../../src/domain/types.js';
 import { installStackAdapters } from '../../../src/observability/stack-adapters.js';
 import { closePool, getPool } from '../../../src/persistence/pool.js';
 import { createTenant } from '../../../src/persistence/tenants.js';
+import { getSignet } from '../../../src/signet/stub.js';
 
 const createdTenantIds: TenantId[] = [];
 
@@ -52,6 +53,29 @@ export async function createTestTenant(prefix = 'test'): Promise<Tenant> {
   });
   createdTenantIds.push(tenant.id);
   return tenant;
+}
+
+// Give a test tenant the baseline send capabilities (Gmail OAuth + a
+// Telnyx sender number) so the Signet capability hard-gate (GAP-F-001)
+// allows email/SMS sends. Tests that exercise the receptionist/draft
+// loop or the outbound shipper for a connected business call this so
+// proposals are not rejected at propose time and sends are not blocked
+// at ship time. Tests that specifically assert the denial path do NOT
+// call this (or inject a deny-all Signet client instead).
+export async function provisionSendCapabilities(tenantId: TenantId): Promise<void> {
+  const signet = getSignet();
+  await signet.put({
+    tenantId,
+    vendor: 'google',
+    credentialKey: 'oauth_access_token',
+    value: 'ya29.test-token',
+  });
+  await signet.put({
+    tenantId,
+    vendor: 'telnyx',
+    credentialKey: 'sender_number',
+    value: '+15555550100',
+  });
 }
 
 // Tables with a `tenant_id` column we'll wipe between tests. Discovered

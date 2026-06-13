@@ -31,6 +31,7 @@ import {
 } from '../../../src/persistence/customer-phones.js';
 import { createOperator } from '../../../src/persistence/operators.js';
 import { activateComponentForTenant } from '../../../src/persistence/tenant-compliance.js';
+import { getSignet } from '../../../src/signet/stub.js';
 import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
@@ -67,6 +68,24 @@ async function approvedAction(
     payload: Record<string, unknown>;
   },
 ): Promise<Action> {
+  // Provision the capability the action's send path requires so the
+  // Signet ship-time hard-gate (GAP-F-001) passes and the HIPAA PHI
+  // gate is the one under test.
+  await getSignet().put(
+    args.actionType === 'send_sms_reply'
+      ? {
+          tenantId: tenantId as never,
+          vendor: 'telnyx',
+          credentialKey: 'sender_number',
+          value: '+15555550100',
+        }
+      : {
+          tenantId: tenantId as never,
+          vendor: 'google',
+          credentialKey: 'oauth_access_token',
+          value: 'ya29.test-token',
+        },
+  );
   const operator = await createOperator(tenantId as never, {
     email: `op-${Math.random().toString(36).slice(2, 8)}@example.com`,
     displayName: 'Op',

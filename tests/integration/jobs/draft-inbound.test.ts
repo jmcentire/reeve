@@ -18,6 +18,7 @@ import { insertInboundEmail } from '../../../src/persistence/messages.js';
 import {
   closeAllPools,
   createTestTenant,
+  provisionSendCapabilities,
   registerTestHooks,
 } from '../_helpers/db-test-fixtures.js';
 
@@ -69,6 +70,7 @@ function proposeReply(input: { to: string; subject: string; body: string }): Age
 describe('draftPendingMessages cycle', () => {
   it('drafts an undrafted inbound email and links the resulting action', async () => {
     const tenant = await createTestTenant();
+    await provisionSendCapabilities(tenant.id);
     const customer = await findOrCreateCustomerByEmail(tenant.id, 'bob@cust.example');
     const conv = await createConversation(tenant.id, {
       customerId: customer.customerId,
@@ -125,6 +127,7 @@ describe('draftPendingMessages cycle', () => {
 
   it('does not re-draft a message that has already been drafted', async () => {
     const tenant = await createTestTenant();
+    await provisionSendCapabilities(tenant.id);
     const customer = await findOrCreateCustomerByEmail(tenant.id, 'twice@cust.example');
     const conv = await createConversation(tenant.id, {
       customerId: customer.customerId,

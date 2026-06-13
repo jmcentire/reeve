@@ -31,6 +31,7 @@ import {
 import { findOrCreateCustomerByEmail } from '../persistence/customer-emails.js';
 import { type Message, insertInboundEmail } from '../persistence/messages.js';
 import { readProjection } from '../plugins/projections/api.js';
+import { getSignet } from '../signet/stub.js';
 import type {
   AssertionResult,
   NamedAssertionResult,
@@ -80,6 +81,26 @@ export async function runScenario(args: RunScenarioArgs): Promise<SimulationRepo
   const emailSender = new CapturingTenantEmailSender();
 
   const world = await scenario.setUp({ receptionistTransport });
+
+  // The simulated business is fully connected: give its tenant the
+  // Gmail + Telnyx send capabilities so the Signet capability hard-gate
+  // (GAP-F-001) allows drafts at propose time and sends at ship time.
+  // Scenarios model an onboarded operator, not a half-configured one;
+  // the dedicated unit/integration tests cover the denial path.
+  const signet = getSignet();
+  await signet.put({
+    tenantId: world.tenantId,
+    vendor: 'google',
+    credentialKey: 'oauth_access_token',
+    value: 'simulation-google-oauth-token',
+  });
+  await signet.put({
+    tenantId: world.tenantId,
+    vendor: 'telnyx',
+    credentialKey: 'sender_number',
+    value: '+15555550100',
+  });
+
   const transcript: TranscriptEntry[] = [];
 
   // Track the most-recent inbound message per persona so that a

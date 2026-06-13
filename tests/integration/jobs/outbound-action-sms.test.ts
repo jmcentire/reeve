@@ -12,6 +12,7 @@ import { shipOutboundActions } from '../../../src/jobs/outbound-action.js';
 import { createAction, decideAction, getActionById } from '../../../src/persistence/actions.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { createOperator } from '../../../src/persistence/operators.js';
+import { getSignet } from '../../../src/signet/stub.js';
 import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
@@ -40,6 +41,14 @@ async function approvedSmsAction(
   tenantId: ReturnType<typeof createTestTenant> extends Promise<{ id: infer I }> ? I : never,
   payload: Record<string, unknown>,
 ) {
+  // Give the tenant the Telnyx capability the SMS send path requires so
+  // the ship-time Signet hard-gate (GAP-F-001) allows the action.
+  await getSignet().put({
+    tenantId: tenantId as never,
+    vendor: 'telnyx',
+    credentialKey: 'sender_number',
+    value: '+15555550100',
+  });
   const operator = await createOperator(tenantId as never, {
     email: `op-${Math.random().toString(36).slice(2, 6)}@example.com`,
     displayName: 'Op',
@@ -117,6 +126,12 @@ describe('shipOutboundActions (send_sms_reply)', () => {
 
   it('uses payload_final over payload when the operator edited the SMS draft', async () => {
     const tenant = await createTestTenant();
+    await getSignet().put({
+      tenantId: tenant.id,
+      vendor: 'telnyx',
+      credentialKey: 'sender_number',
+      value: '+15555550100',
+    });
     const operator = await createOperator(tenant.id, {
       email: 'op-edit-sms@example.com',
       displayName: 'OpEdit',
