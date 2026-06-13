@@ -6,9 +6,8 @@ deployment receipt, a vendor-console artifact, or a written sign-off that can
 be pointed at.
 
 **Snapshot:** 2026-06-13
-**Current branch:** `codex/fa-unknown-outcome` (verify with
-`git rev-parse --short HEAD`)
-**Open PRs:** #55 (`saas/honest-security-state`)
+**Current branch:** `main` (verify with `git rev-parse --short HEAD`)
+**Open PRs:** none (`gh pr list --state open` returned `[]`)
 **Current local evidence:** `make verify` passed; `make test-integration`
 passed 124 files / 927 tests; `make test-e2e` passed 20 files / 123 tests;
 `make preflight` reported `safe-to-deploy`.
@@ -64,8 +63,8 @@ manual validation remains intentionally unchecked.
       fail-closed for the shipper: a durable `dispatch_attempted_at` marker
       distinguishes pre-dispatch failures from ambiguous post-dispatch outcomes;
       ambiguous outcomes become `unknown_outcome` + quarantined and cannot
-      auto-retry. Evidence: current branch HEAD, outbound idempotency +
-      reconciler regression tests.
+      auto-retry. Evidence: merged PR #56, outbound idempotency + reconciler
+      regression tests.
 - [ ] Provisioning retry still has an order-number-to-assignment crash window.
 
 ## Gate 3: Operator Product Surface
@@ -188,9 +187,8 @@ in the sense of production certification. The remaining work is mostly
 evidence, live integration proof, operational rehearsal, and a few explicitly
 tracked hardening gaps. The next honest milestone is:
 
-1. merge the closed first-A outbound ambiguity gate (current branch HEAD) and
-   PR #55;
-2. run the staging manual checklist and attach receipts;
+1. run the staging manual checklist and attach receipts;
+2. decide whether the remaining hardening follow-ups are pilot blockers;
 3. only then decide whether production design-partner traffic is allowed.
 
 ## Tracked Engineering Follow-Ups
@@ -204,11 +202,11 @@ classification is an explicit next decision.
 - [ ] F-007d provisioning retry order-number-to-assignment crash window:
       `52d9f60cfb8d`.
 - [x] F-006/F-007 post-dispatch unknown-outcome recovery:
-      `fa85ed73694c` (current branch HEAD).
+      `fa85ed73694c` (merged PR #56).
 - [x] Billing-state stub hardening for new tenants:
       `3fd7b6ba0583`.
 - [x] Security-state semantics / observed credential health:
-      `69d1858ffdd1` (PR #55 — derived from Signet credential presence;
+      `69d1858ffdd1` (merged PR #55 — derived from Signet credential presence;
       fail-closed fresh tenants; channel-derived required creds).
 - [ ] OAuth refresh concurrency and rotated-token hardening:
       `1635d3d59f99`.
