@@ -11,7 +11,8 @@
 // All the moving parts: real Postgres, real Hono router, real auth flow,
 // stub LLM transport, stub tenant email sender. No vendor calls.
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type {
   FetchInboundArgs,
   FetchInboundResult,
@@ -43,7 +44,34 @@ const BASE = 'http://localhost:8080';
 let emailSender: MemoryEmailSender;
 let app: ReturnType<typeof buildApp>;
 
-beforeAll(() => {
+// Seed the global system_mode singleton fresh+safe so scram-readonly
+// middleware doesn't 503 the mutating routes (POST /signup, the approve
+// endpoint). The stack-health aggregator is OFF under NODE_ENV=test, so
+// without this the singleton ages past the staleness threshold and every
+// POST is refused. Mirrors the super-admin-console e2e test.
+const cleanupConnString =
+  process.env.TEST_CLEANUP_DATABASE_URL ??
+  'postgres://jmcentire@localhost:5432/reeve_test?sslmode=disable';
+let seedPool: pg.Pool | undefined;
+
+async function seedSafeSystemMode(): Promise<void> {
+  if (!seedPool) {
+    seedPool = new pg.Pool({
+      connectionString: cleanupConnString,
+      max: 2,
+      idleTimeoutMillis: 5_000,
+    });
+  }
+  await seedPool.query(
+    `INSERT INTO system_mode (id, mode, stack_state, derived_at, derived_by)
+       VALUES ('current', 'safe', '{}'::jsonb, now(), 'agent-loop-e2e')
+     ON CONFLICT (id) DO UPDATE
+       SET mode = 'safe', stack_state = '{}'::jsonb,
+           derived_at = now(), derived_by = 'agent-loop-e2e'`,
+  );
+}
+
+beforeAll(async () => {
   emailSender = new MemoryEmailSender();
   const flows = createAuthFlows({ emailSender, baseUrl: BASE });
   app = buildApp({
@@ -52,9 +80,15 @@ beforeAll(() => {
     baseUrl: BASE,
     secureCookies: false,
   });
+  await seedSafeSystemMode();
+});
+
+beforeEach(async () => {
+  await seedSafeSystemMode();
 });
 
 afterAll(async () => {
+  if (seedPool) await seedPool.end();
   await closeAllPools();
   await closeAuthPool();
 });
@@ -139,6 +173,33 @@ async function signUpAndAuthenticate(label: string): Promise<{ cookie: string; t
   const cookieValue = mustBeDefined(m?.[2]);
   const cookie = `${cookieName}=${cookieValue}`;
   const tenantId = await tenantIdForCookie(cookieValue);
+
+  // Signup mints a PENDING + unprovisioned tenant (the self_serve authority
+  // boundary — see src/web/auth/flows.ts + the saas/self-serve slice). A
+  // pending/unprovisioned tenant has NO effective external authority, so the
+  // outbound shipper would HOLD every send. Model the production gating that
+  // precedes shipping: a platform_admin activates the tenant and provisioning
+  // reaches 'ready'. (In production this is the super-admin console + number
+  // provisioning; here we drive the same provisioning-service transitions.)
+  const { activateTenant, setProvisioningState } = await import(
+    '../../src/jobs/provisioning-service.js'
+  );
+  const admin = { kind: 'platform_admin' as const, id: 'e2e-founder' };
+  const tid = tenantId as never;
+  await activateTenant({ actor: admin, tenantId: tid, reason: 'e2e: activate after signup' });
+  await setProvisioningState({
+    actor: admin,
+    tenantId: tid,
+    provisioningState: 'provisioning',
+    reason: 'e2e',
+  });
+  await setProvisioningState({
+    actor: admin,
+    tenantId: tid,
+    provisioningState: 'ready',
+    reason: 'e2e: provisioned',
+  });
+
   return { cookie, tenantId };
 }
 

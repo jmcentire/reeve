@@ -36,12 +36,27 @@ const enabledWithCents = z
   })
   .strict();
 
+// service_area: part of the self-serve commitment-envelope. enabled +
+// a free-text radius/region description + an optional remote-allowed
+// flag. Descriptive (informational) — there is no action payload to
+// gate on yet, so the registered rule is inert; the schema makes the
+// key KNOWN so an enabled service_area policy is fail-closed-CLEAN
+// (F-013) rather than treated as an unknown-key queue.
+const serviceArea = z
+  .object({
+    enabled: z.boolean(),
+    description: z.string().min(1).max(280),
+    remoteAllowed: z.boolean().optional(),
+  })
+  .strict();
+
 // First-party policy-value schemas, keyed by policy key. Mirrors the rule
 // registry in policies.ts (one schema per registered rule key).
 const firstPartySchemas: Record<string, z.ZodType<Record<string, unknown>>> = {
   no_sundays: enabledOnly,
   pricing_min_amount: enabledWithCents,
   refund_max_amount: enabledWithCents,
+  service_area: serviceArea,
 };
 
 // Mutable registry so plugins can add their own key schemas at load time

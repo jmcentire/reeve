@@ -240,6 +240,17 @@ function refundMaxAmountRule(
   return null;
 }
 
+// service_area: a DESCRIPTIVE commitment-envelope dimension (set by the
+// self-serve onboarding flow). There is no action payload to gate on yet
+// — it documents the operator's stated territory for the public profile
+// and future scheduler bias. The rule is intentionally inert (never votes
+// reject); it exists so the key is registered (parallel to its schema in
+// policy-schema.ts), keeping an enabled service_area policy fail-closed-
+// CLEAN rather than an unknown-key queue (F-013).
+function serviceAreaRule(_policy: TenantPolicy, _input: PolicyCheckInput): PolicyViolation | null {
+  return null;
+}
+
 function readBoolean(value: unknown): boolean {
   return value === true;
 }
@@ -270,3 +281,4 @@ function formatCents(cents: number): string {
 registerPolicyRule('no_sundays', noSundaysRule);
 registerPolicyRule('pricing_min_amount', pricingMinAmountRule);
 registerPolicyRule('refund_max_amount', refundMaxAmountRule);
+registerPolicyRule('service_area', serviceAreaRule);

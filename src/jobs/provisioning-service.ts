@@ -77,6 +77,23 @@ function authorize(
   }
 }
 
+// ─── Actor constructors ────────────────────────────────────────────────
+
+// Build a self_serve LifecycleActor from a server-known marker (an operator
+// id, or a pre-account signup-session id). self_serve actors may ONLY
+// create a pending tenant and drive their OWN onboarding/provisioning; the
+// authority model refuses activate/suspend/archive/billing/security for them.
+//
+// IMPORTANT (kindex C-provisioning-authority): the authority model does not
+// scope self_serve by tenantId, so callers MUST server-bind the actor to
+// exactly the tenant the authenticated owner-session owns — never a
+// client-supplied tenant id. The web layer (src/web/saas/*) derives both the
+// actor marker AND the target tenant id from the session, satisfying the
+// "bound to exactly one pending tenant/session" invariant.
+export function selfServeActor(marker: string): LifecycleActor {
+  return { kind: 'self_serve', id: marker };
+}
+
 // ─── Create ─────────────────────────────────────────────────────────────
 
 export interface ProvisionTenantArgs {
