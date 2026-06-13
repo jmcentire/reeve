@@ -4,9 +4,14 @@
 // search + order + assign + write vault).
 
 import { afterAll, describe, expect, it } from 'vitest';
-import { provisionTenantNumber } from '../../../src/jobs/provision-tenant.js';
+import {
+  PROVISION_NUMBER_OP_KIND,
+  ProvisioningInFlightError,
+  provisionTenantNumber,
+} from '../../../src/jobs/provision-tenant.js';
 import type { TelnyxProvisioningClient } from '../../../src/jobs/provision-tenant.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
+import { claimAndStart } from '../../../src/persistence/operation-manifest.js';
 import { getSignet } from '../../../src/signet/stub.js';
 import {
   closeAllPools,
@@ -37,6 +42,12 @@ class FakeTelnyxProvisioningClient implements TelnyxProvisioningClient {
   readonly preExistingApps = new Map<string, string>();
   // Number search result. Set to null to simulate "no numbers available".
   candidateNumber: string | null = '+15555550100';
+  // GAP-F-007b: numbers already assigned to a Messaging Profile, keyed by
+  // messagingProfileId. Populated by assignNumber so a re-run's
+  // check-then-order probe finds the already-ordered number. Tests can
+  // also pre-seed it to simulate "ordered before crash".
+  readonly assignedByProfile = new Map<string, { phoneNumber: string; phoneNumberId: string }>();
+  readonly findAssignedCalls: { messagingProfileId: string }[] = [];
 
   async findOrCreateMessagingProfile(args: {
     name: string;
@@ -70,6 +81,13 @@ class FakeTelnyxProvisioningClient implements TelnyxProvisioningClient {
     return this.candidateNumber;
   }
 
+  async findAssignedNumber(args: {
+    messagingProfileId: string;
+  }): Promise<{ phoneNumber: string; phoneNumberId: string } | null> {
+    this.findAssignedCalls.push(args);
+    return this.assignedByProfile.get(args.messagingProfileId) ?? null;
+  }
+
   async orderNumber(args: { phoneNumber: string }): Promise<{ phoneNumberId: string }> {
     this.orderCalls.push(args);
     return { phoneNumberId: `pn_${this.orderCalls.length}` };
@@ -81,6 +99,16 @@ class FakeTelnyxProvisioningClient implements TelnyxProvisioningClient {
     callControlAppId: string;
   }): Promise<void> {
     this.assignCalls.push(args);
+    // Once assigned, the number is discoverable by the check-then-order
+    // probe (mirrors Telnyx: the ordered number now belongs to the
+    // profile even if the run crashes before the vault write).
+    const ordered = this.orderCalls[this.orderCalls.length - 1];
+    if (ordered) {
+      this.assignedByProfile.set(args.messagingProfileId, {
+        phoneNumber: ordered.phoneNumber,
+        phoneNumberId: args.phoneNumberId,
+      });
+    }
   }
 }
 
@@ -198,6 +226,75 @@ describe('provisionTenantNumber', () => {
     });
     expect(result.messagingProfileId).toBe('mp_existing');
     expect(result.callControlAppId).toBe('cc_existing');
+  });
+
+  it('does NOT order a second number when a prior run crashed mid-window (GAP-F-007d)', async () => {
+    // Model a mid-window crash: a prior run claimed the provisioning op
+    // (in_flight) and ordered a number, then died BEFORE the signet vault
+    // write. So: no sender_number in the vault (idempotency short-circuit
+    // does not fire) AND an in_flight manifest row keyed on
+    // provision:<tenantId>. A re-run must LOSE the claim and order NOTHING.
+    const tenant = await createTestTenant();
+    const client = new FakeTelnyxProvisioningClient();
+
+    // The stranded in_flight row from the crashed attempt.
+    const claimed = await claimAndStart({
+      instanceId: 'crashed-instance',
+      opId: `provision:${tenant.id}`,
+      opKind: PROVISION_NUMBER_OP_KIND,
+      payload: { tenantId: tenant.id },
+      tenantId: tenant.id,
+    });
+    expect(claimed).not.toBeNull();
+
+    await expect(
+      provisionTenantNumber({
+        tenantId: tenant.id,
+        baseUrl: 'https://app.reeve.tools',
+        client,
+        signet: getSignet(),
+      }),
+    ).rejects.toBeInstanceOf(ProvisioningInFlightError);
+
+    // No number was ordered or assigned on the re-run.
+    expect(client.orderCalls).toHaveLength(0);
+    expect(client.assignCalls).toHaveLength(0);
+    // And the vault still has no sender_number — nothing was billed twice.
+    const vault = await getSignet().get(tenant.id, 'telnyx', 'sender_number');
+    expect(vault).toBeNull();
+  });
+
+  it('reuses an already-ordered number via check-then-order when the vault write was lost (GAP-F-007b)', async () => {
+    // Variant: the prior attempt ordered AND assigned a number to the
+    // profile, then crashed before the vault write — but its manifest row
+    // already cleared (e.g. reconciler marked it done/quarantined and a
+    // human re-ran). The op claim now succeeds, but check-then-order finds
+    // the assigned number and reuses it rather than ordering a second.
+    const tenant = await createTestTenant();
+    const client = new FakeTelnyxProvisioningClient();
+    const profileLabel = `reeve-${String(tenant.id).slice(0, 8)}`;
+    // Pre-seed: the profile already exists with a number assigned to it.
+    client.preExistingProfiles.set(profileLabel, 'mp_existing');
+    client.preExistingApps.set(profileLabel, 'cc_existing');
+    client.assignedByProfile.set('mp_existing', {
+      phoneNumber: '+15555559999',
+      phoneNumberId: 'pn_prior',
+    });
+
+    const result = await provisionTenantNumber({
+      tenantId: tenant.id,
+      baseUrl: 'https://app.reeve.tools',
+      client,
+      signet: getSignet(),
+    });
+
+    expect(result.phoneNumber).toBe('+15555559999');
+    // No NEW order — the existing number was reused.
+    expect(client.orderCalls).toHaveLength(0);
+    expect(client.findAssignedCalls).toHaveLength(1);
+    // Vault was repaired with the reused number.
+    const vault = await getSignet().get(tenant.id, 'telnyx', 'sender_number');
+    expect(vault?.value).toBe('+15555559999');
   });
 
   it('handles a baseUrl that has a trailing slash without doubling it in the webhook path', async () => {

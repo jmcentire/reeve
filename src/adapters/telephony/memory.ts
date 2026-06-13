@@ -24,6 +24,9 @@ export interface RecordedSend {
   readonly externalId: string;
   readonly fromNumber: string;
   readonly sentAt: Date;
+  // GAP-F-007: the idempotency key the shipper threaded through, so
+  // tests can assert the key reaches the adapter.
+  readonly idempotencyKey?: string;
 }
 
 export class MemoryTelephony implements Telephony {
@@ -42,6 +45,7 @@ export class MemoryTelephony implements Telephony {
       externalId,
       fromNumber: this.fromNumber,
       sentAt: new Date(),
+      ...(args.idempotencyKey !== undefined ? { idempotencyKey: args.idempotencyKey } : {}),
     });
     return { externalId, fromNumber: this.fromNumber };
   }

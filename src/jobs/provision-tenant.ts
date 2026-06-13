@@ -26,11 +26,52 @@
 
 import type { TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
+import {
+  OperationOwnershipLost,
+  recordOperation,
+  registerOperation,
+} from '../observability/operations/index.js';
 import type { SignetClient } from '../signet/interface.js';
 
 const VENDOR = 'telnyx';
 const SENDER_NUMBER_KEY = 'sender_number';
 const DEFAULT_API_BASE = 'https://api.telnyx.com';
+
+// GAP-F-006/F-007d: op kind under which the irreversible number-order +
+// vault-write is recorded. opId = provision:<tenantId>, so a concurrent
+// run or a re-run after a mid-window crash (ordered the number, crashed
+// before the vault write) LOSES the manifest claim instead of ordering a
+// SECOND, billed number. Recovery is quarantine until the reconciler
+// (F-014) can probe Telnyx for the already-ordered number; a stranded
+// in_flight provision goes to human review rather than being re-run.
+export const PROVISION_NUMBER_OP_KIND = 'reeve.tenant.provision.number';
+
+function provisionOpId(tenantId: TenantId): string {
+  return `provision:${tenantId}`;
+}
+
+let provisionOpRegistered = false;
+
+export function registerProvisionNumberOpKind(): void {
+  if (provisionOpRegistered) return;
+  registerOperation({
+    opKind: PROVISION_NUMBER_OP_KIND,
+    execute: async () => {
+      throw new Error(
+        'reeve.tenant.provision.number: no reconciler execute() in v0 (recovery is quarantine until F-014)',
+      );
+    },
+    recovery: { kind: 'quarantine' },
+  });
+  provisionOpRegistered = true;
+}
+
+// Test-only reset so a test can re-register against a cleared registry.
+export function __test_resetProvisionNumberOpRegistration(): void {
+  provisionOpRegistered = false;
+}
+
+registerProvisionNumberOpKind();
 
 export interface ProvisionTenantArgs {
   readonly tenantId: TenantId;
@@ -88,9 +129,97 @@ export async function provisionTenantNumber(
     webhookUrl: voiceWebhookUrl,
   });
 
+  // GAP-F-007d + F-006: persist the provisioning intent in the
+  // operation_manifest BEFORE the irreversible orderNumber call. The
+  // claim is keyed on the tenant, so a concurrent run or a re-run after a
+  // mid-window crash (number ordered, crashed before the vault write)
+  // LOSES the claim — claimAndStart's INSERT ... ON CONFLICT DO NOTHING
+  // returns null → recordOperation throws OperationOwnershipLost — and
+  // never orders a SECOND, billed number. The reconciler (F-014) drains
+  // the stranded in_flight row.
+  try {
+    return await recordOperation({
+      opId: provisionOpId(tenantId),
+      opKind: PROVISION_NUMBER_OP_KIND,
+      tenantId,
+      payload: { tenantId, messagingProfileId, callControlAppId },
+      fn: async () =>
+        orderAssignAndStore({
+          tenantId,
+          areaCode: args.areaCode ?? null,
+          client,
+          signet,
+          messagingProfileId,
+          callControlAppId,
+        }),
+    });
+  } catch (err) {
+    if (err instanceof OperationOwnershipLost) {
+      // Another run owns (or owned) this tenant's provisioning. Do NOT
+      // order a number. Surface a typed signal so the caller can retry
+      // later once the rightful owner finishes (or the reconciler acts).
+      logger.warn(
+        { tenantId },
+        'provisionTenantNumber: provisioning claim lost (concurrent run or prior crash); not ordering',
+      );
+      throw new ProvisioningInFlightError(tenantId);
+    }
+    throw err;
+  }
+}
+
+// Thrown when the provisioning op claim is lost — a concurrent run or a
+// prior crashed attempt already owns this tenant's number order. The
+// caller must NOT re-order; retry after the in_flight row clears.
+export class ProvisioningInFlightError extends Error {
+  constructor(readonly tenantId: TenantId) {
+    super(
+      `provisionTenantNumber: provisioning already in flight for tenant ${tenantId}; not ordering a second number`,
+    );
+    this.name = 'ProvisioningInFlightError';
+  }
+}
+
+// The irreversible core: search → (check-then-order) → assign → vault.
+// Runs inside the operation_manifest claim.
+async function orderAssignAndStore(args: {
+  tenantId: TenantId;
+  areaCode: string | null;
+  client: TelnyxProvisioningClient;
+  signet: SignetClient;
+  messagingProfileId: string;
+  callControlAppId: string;
+}): Promise<ProvisionTenantResult> {
+  const { tenantId, client, signet, messagingProfileId, callControlAppId } = args;
+
+  // GAP-F-007b: check-then-order. Before searching/ordering a NEW number,
+  // ask Telnyx whether this tenant's Messaging Profile already has a
+  // number assigned (a prior run ordered+assigned but crashed before the
+  // vault write). If so, reuse it instead of ordering a second one.
+  const existingAssigned = await client.findAssignedNumber({ messagingProfileId });
+  if (existingAssigned) {
+    await signet.put({
+      tenantId,
+      vendor: VENDOR,
+      credentialKey: SENDER_NUMBER_KEY,
+      value: existingAssigned.phoneNumber,
+    });
+    logger.info(
+      { tenantId, phoneNumber: existingAssigned.phoneNumber },
+      'provisionTenantNumber: reused already-ordered number (check-then-order)',
+    );
+    return {
+      phoneNumber: existingAssigned.phoneNumber,
+      messagingProfileId,
+      callControlAppId,
+      phoneNumberId: existingAssigned.phoneNumberId,
+      alreadyProvisioned: false,
+    };
+  }
+
   const candidate = await client.searchAvailableNumber({
     countryCode: 'US',
-    areaCode: args.areaCode ?? null,
+    areaCode: args.areaCode,
   });
   if (!candidate) {
     throw new Error(
@@ -153,6 +282,13 @@ export interface TelnyxProvisioningClient {
     countryCode: 'US';
     areaCode: string | null;
   }): Promise<string | null>; // E.164, or null if none found
+  // GAP-F-007b: check-then-order probe. Returns a number already assigned
+  // to this Messaging Profile (a prior run ordered+assigned before
+  // crashing), or null if none. Lets a re-run reuse the already-billed
+  // number instead of ordering a second.
+  findAssignedNumber(args: {
+    messagingProfileId: string;
+  }): Promise<{ phoneNumber: string; phoneNumberId: string } | null>;
   orderNumber(args: { phoneNumber: string }): Promise<{ phoneNumberId: string }>;
   assignNumber(args: {
     phoneNumberId: string;
@@ -252,6 +388,19 @@ export class RestTelnyxProvisioningClient implements TelnyxProvisioningClient {
       data: ReadonlyArray<{ phone_number: string }>;
     }>(`/v2/available_phone_numbers?${params.toString()}`);
     return json.data[0]?.phone_number ?? null;
+  }
+
+  async findAssignedNumber(args: {
+    messagingProfileId: string;
+  }): Promise<{ phoneNumber: string; phoneNumberId: string } | null> {
+    const params = new URLSearchParams();
+    params.set('filter[messaging_profile_id]', args.messagingProfileId);
+    params.set('page[size]', '1');
+    const json = await this.getJson<{
+      data: ReadonlyArray<{ id: string; phone_number: string }>;
+    }>(`/v2/phone_numbers?${params.toString()}`);
+    const hit = json.data[0];
+    return hit ? { phoneNumber: hit.phone_number, phoneNumberId: hit.id } : null;
   }
 
   async orderNumber(args: { phoneNumber: string }): Promise<{ phoneNumberId: string }> {

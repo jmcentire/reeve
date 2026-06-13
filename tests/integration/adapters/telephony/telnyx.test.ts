@@ -102,6 +102,61 @@ describe('TelnyxAdapter.sendSms', () => {
     });
   });
 
+  it('sets the Idempotency-Key header when an idempotencyKey is supplied (GAP-F-007)', async () => {
+    const tenant = await setupTenantWithSenderNumber('+15555550100');
+    const captured: CapturedRequest[] = [];
+    const fakeFetch = makeFetch(
+      () =>
+        new Response(JSON.stringify({ data: { id: 'msg_idem' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      captured,
+    );
+    const adapter = new TelnyxAdapter({
+      apiKey: 'KEY',
+      publicSigningKeyPem: null,
+      signet: getSignet(),
+      fetchImpl: fakeFetch,
+    });
+
+    await adapter.sendSms({
+      tenantId: tenant.id,
+      to: '+15555550199',
+      body: 'hello',
+      idempotencyKey: 'ship:action-123',
+    });
+
+    const req = captured[0];
+    if (!req) throw new Error('no captured request');
+    // Header is captured lowercased by makeFetch.
+    expect(req.headers['idempotency-key']).toBe('ship:action-123');
+  });
+
+  it('omits the Idempotency-Key header when no key is supplied', async () => {
+    const tenant = await setupTenantWithSenderNumber('+15555550100');
+    const captured: CapturedRequest[] = [];
+    const fakeFetch = makeFetch(
+      () =>
+        new Response(JSON.stringify({ data: { id: 'msg_no_idem' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      captured,
+    );
+    const adapter = new TelnyxAdapter({
+      apiKey: 'KEY',
+      publicSigningKeyPem: null,
+      signet: getSignet(),
+      fetchImpl: fakeFetch,
+    });
+
+    await adapter.sendSms({ tenantId: tenant.id, to: '+15555550199', body: 'hi' });
+    const req = captured[0];
+    if (!req) throw new Error('no captured request');
+    expect(req.headers['idempotency-key']).toBeUndefined();
+  });
+
   it('throws when the tenant has no sender_number in the vault', async () => {
     const tenant = await createTestTenant();
     const adapter = new TelnyxAdapter({
