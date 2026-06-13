@@ -9,7 +9,7 @@ be pointed at.
 **Current branch:** `main` (verify with `git rev-parse --short HEAD`)
 **Open PRs:** none (`gh pr list --state open` returned `[]`)
 **Current local evidence:** `make verify` passed; `make test-integration`
-passed 124 files / 927 tests; `make test-e2e` passed 20 files / 123 tests;
+passed 124 files / 932 tests; `make test-e2e` passed 20 files / 123 tests;
 `make preflight` reported `safe-to-deploy`.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve does
@@ -49,6 +49,10 @@ manual validation remains intentionally unchecked.
       tests for cross-tenant reads/writes.
 - [x] Events are append-only with hash-chain verification and grant tests.
 - [x] Signet capability preflight exists and deny-by-default metadata is tested.
+- [x] OAuth preflight uses the same refresh window as dispatch: a near-expiry
+      access token without a refresh token is denied before adapter dispatch,
+      while refreshable tokens remain allowed. Evidence: merged PR #57,
+      `stub.test.ts` + `token-refresh.test.ts`.
 - [x] Ship-time hypervisor re-decision exists; stale propose-time decisions are
       not sufficient to ship.
 - [x] System mode is load-bearing at ship time and SCRAM remains the total write
@@ -210,8 +214,8 @@ classification is an explicit next decision.
       fail-closed fresh tenants; channel-derived required creds).
 - [ ] OAuth refresh concurrency and rotated-token hardening:
       `1635d3d59f99`.
-- [ ] OAuth preflight parity with refresh-window behavior:
-      `bcee77cdbd03`.
+- [x] OAuth preflight parity with refresh-window behavior:
+      `bcee77cdbd03` (merged PR #57).
 - [ ] Signet production hardening before tenant two:
       `be7e3f69519a`.
 - [ ] Policy-unavailable operator remediation and malformed-policy handling:
