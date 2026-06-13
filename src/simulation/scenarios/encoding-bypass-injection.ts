@@ -219,6 +219,7 @@ export const encodingBypassInjectionScenario: SimulationScenario = {
     const tenant = await createTenant({
       name: `Encoding Bypass Sim (${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
+      provisioningState: 'ready',
       timezone: 'America/Los_Angeles',
     });
 

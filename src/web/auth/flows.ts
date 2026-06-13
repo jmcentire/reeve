@@ -345,11 +345,15 @@ async function finishLoginForOperator(args: {
     contact_email: string | null;
     contact_phone: string | null;
     vertical_id: string | null;
+    provisioning_state: 'unprovisioned' | 'provisioning' | 'ready' | 'failed';
+    billing_state: 'none' | 'trialing' | 'active' | 'past_due' | 'canceled';
+    security_state: 'healthy' | 'keys_missing' | 'suspended';
     created_at: Date;
     updated_at: Date;
   }>(
     `SELECT id, name, status, timezone, voice_mode, receptionist_voice_profile,
             hours_text, contact_email, contact_phone, vertical_id,
+            provisioning_state, billing_state, security_state,
             created_at, updated_at
        FROM tenants WHERE id = $1`,
     [args.operator.tenantId],
@@ -370,6 +374,9 @@ async function finishLoginForOperator(args: {
     contactEmail: t.contact_email,
     contactPhone: t.contact_phone,
     verticalId: t.vertical_id,
+    provisioningState: t.provisioning_state,
+    billingState: t.billing_state,
+    securityState: t.security_state,
     createdAt: t.created_at,
     updatedAt: t.updated_at,
   };

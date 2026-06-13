@@ -9,7 +9,10 @@
 //   - getTenantById: tenant-mode SELECT (the regular path; RLS verifies)
 
 import type {
+  BillingState,
+  ProvisioningState,
   ReceptionistVoiceProfileId,
+  SecurityState,
   Tenant,
   TenantId,
   TenantStatus,
@@ -23,6 +26,12 @@ interface CreateTenantInput {
   readonly name: string;
   readonly timezone?: string;
   readonly status?: TenantStatus;
+  // SaaS provisioning core: a genuinely new tenant is born 'unprovisioned'
+  // (the default). The test fixture, which wants ready+active tenants, passes
+  // 'ready' explicitly. Note the COLUMN default is 'ready' (it governs the
+  // ADD COLUMN backfill of pre-existing rows); createTenant defaults the
+  // INSERT to 'unprovisioned' so a freshly-minted tenant is honestly unwired.
+  readonly provisioningState?: ProvisioningState;
 }
 
 interface TenantRow {
@@ -36,12 +45,15 @@ interface TenantRow {
   readonly contact_email: string | null;
   readonly contact_phone: string | null;
   readonly vertical_id: string | null;
+  readonly provisioning_state: ProvisioningState;
+  readonly billing_state: BillingState;
+  readonly security_state: SecurityState;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
 
 const TENANT_COLS =
-  'id, name, status, timezone, voice_mode, receptionist_voice_profile, hours_text, contact_email, contact_phone, vertical_id, created_at, updated_at';
+  'id, name, status, timezone, voice_mode, receptionist_voice_profile, hours_text, contact_email, contact_phone, vertical_id, provisioning_state, billing_state, security_state, created_at, updated_at';
 
 function rowToTenant(row: TenantRow): Tenant {
   return {
@@ -55,6 +67,9 @@ function rowToTenant(row: TenantRow): Tenant {
     contactEmail: row.contact_email,
     contactPhone: row.contact_phone,
     verticalId: row.vertical_id,
+    provisioningState: row.provisioning_state,
+    billingState: row.billing_state,
+    securityState: row.security_state,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -81,10 +96,16 @@ export async function createTenant(input: CreateTenantInput): Promise<Tenant> {
       }
       await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [newId]);
       const result = await client.query<TenantRow>(
-        `INSERT INTO tenants (id, name, status, timezone)
-         VALUES ($1, $2, COALESCE($3, 'pending'), COALESCE($4, 'America/Chicago'))
+        `INSERT INTO tenants (id, name, status, timezone, provisioning_state)
+         VALUES ($1, $2, COALESCE($3, 'pending'), COALESCE($4, 'America/Chicago'), COALESCE($5, 'unprovisioned'))
          RETURNING ${TENANT_COLS}`,
-        [newId, input.name, input.status ?? null, input.timezone ?? null],
+        [
+          newId,
+          input.name,
+          input.status ?? null,
+          input.timezone ?? null,
+          input.provisioningState ?? null,
+        ],
       );
       await client.query('COMMIT');
       const row = result.rows[0];

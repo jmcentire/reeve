@@ -117,6 +117,7 @@ function buildVerticalScenario(gate: VerticalGate): {
       const tenant = await createTenant({
         name: `${gate.tenantLabel} (${Math.random().toString(36).slice(2, 8)})`,
         status: 'active',
+        provisioningState: 'ready',
         timezone: 'America/Los_Angeles',
       });
 

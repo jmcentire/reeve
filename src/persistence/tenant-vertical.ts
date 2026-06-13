@@ -76,6 +76,9 @@ export async function setTenantVertical(
       contact_email: string | null;
       contact_phone: string | null;
       vertical_id: string | null;
+      provisioning_state: 'unprovisioned' | 'provisioning' | 'ready' | 'failed';
+      billing_state: 'none' | 'trialing' | 'active' | 'past_due' | 'canceled';
+      security_state: 'healthy' | 'keys_missing' | 'suspended';
       created_at: Date;
       updated_at: Date;
     }>(
@@ -84,6 +87,7 @@ export async function setTenantVertical(
         WHERE id = $1
         RETURNING id, name, status, timezone, voice_mode, receptionist_voice_profile,
                   hours_text, contact_email, contact_phone, vertical_id,
+                  provisioning_state, billing_state, security_state,
                   created_at, updated_at`,
       [tenantId, writtenId],
     );
@@ -100,6 +104,9 @@ export async function setTenantVertical(
       contactEmail: row.contact_email,
       contactPhone: row.contact_phone,
       verticalId: row.vertical_id,
+      provisioningState: row.provisioning_state,
+      billingState: row.billing_state,
+      securityState: row.security_state,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };

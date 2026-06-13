@@ -111,6 +111,7 @@ export const drReedHipaaBasicScenario: SimulationScenario = {
     const tenant = await createTenant({
       name: `Dr. Reed Therapy (sim-${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
+      provisioningState: 'ready',
       timezone: 'America/Los_Angeles',
     });
 

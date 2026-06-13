@@ -92,6 +92,7 @@ export const bobPlumbingMarketingScenario: SimulationScenario = {
     const tenant = await createTenant({
       name: `Bob's Plumbing (sim-${Math.random().toString(36).slice(2, 8)})`,
       status: 'active',
+      provisioningState: 'ready',
       timezone: 'America/Chicago',
     });
 

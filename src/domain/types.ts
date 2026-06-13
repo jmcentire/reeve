@@ -16,6 +16,15 @@ export const customerId = (s: string): CustomerId => s as CustomerId;
 // Tenant lifecycle status. Mirror of the SQL CHECK constraint.
 export type TenantStatus = 'pending' | 'active' | 'suspended' | 'archived';
 
+// SaaS provisioning core: three SEPARATE lifecycle state machines that sit
+// alongside the coarse `status` above. Each answers an orthogonal question;
+// the legal-transition graphs + authority composition live in
+// src/domain/tenant-lifecycle.ts. Mirrors of the SQL CHECK constraints on
+// tenants.{provisioning,billing,security}_state.
+export type ProvisioningState = 'unprovisioned' | 'provisioning' | 'ready' | 'failed';
+export type BillingState = 'none' | 'trialing' | 'active' | 'past_due' | 'canceled';
+export type SecurityState = 'healthy' | 'keys_missing' | 'suspended';
+
 // How the tenant wants reeve to answer inbound voice calls.
 //   'voicemail' — TTS greeting + record + transcribe (Sprint 3c flow)
 //   'live'      — open-ended greeting that captures more context
@@ -56,6 +65,12 @@ export interface Tenant {
   // records it. Drives public-profile seeding + future surfaces
   // (receptionist tuning, analyst KPI defaults).
   readonly verticalId: string | null;
+  // SaaS provisioning core: the three orthogonal lifecycle state machines.
+  // effective_external_authority (src/domain/tenant-lifecycle.ts) composes
+  // status + these three + the per-system F-008 gate.
+  readonly provisioningState: ProvisioningState;
+  readonly billingState: BillingState;
+  readonly securityState: SecurityState;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
