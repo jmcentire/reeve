@@ -9,7 +9,7 @@ be pointed at.
 **Current branch:** `main` (verify with `git rev-parse --short HEAD`)
 **Open PRs:** none (`gh pr list --state open` returned `[]`)
 **Current local evidence:** `make verify` passed; `make test-integration`
-passed 124 files / 932 tests; `make test-e2e` passed 20 files / 123 tests;
+passed 124 files / 934 tests; `make test-e2e` passed 20 files / 123 tests;
 `make preflight` reported `safe-to-deploy`.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve does
@@ -69,7 +69,11 @@ manual validation remains intentionally unchecked.
       ambiguous outcomes become `unknown_outcome` + quarantined and cannot
       auto-retry. Evidence: merged PR #56, outbound idempotency + reconciler
       regression tests.
-- [ ] Provisioning retry still has an order-number-to-assignment crash window.
+- [x] Provisioning retry persists the Telnyx order cursor before/after the
+      order boundary, probes owned-but-unassigned numbers during reconcile,
+      and resumes assign/vault repair without a second paid order. Ambiguous
+      order responses quarantine instead of auto-retrying. Evidence: merged
+      PR #60, `provision-tenant.test.ts` regressions.
 
 ## Gate 3: Operator Product Surface
 
@@ -203,8 +207,8 @@ classification is an explicit next decision.
 
 - [ ] F-008 risk-class degraded-mode matrix:
       `83c2f89aff5d`.
-- [ ] F-007d provisioning retry order-number-to-assignment crash window:
-      `52d9f60cfb8d`.
+- [x] F-007d provisioning retry order-number-to-assignment crash window:
+      `52d9f60cfb8d` (merged PR #60).
 - [x] F-006/F-007 post-dispatch unknown-outcome recovery:
       `fa85ed73694c` (merged PR #56).
 - [x] Billing-state stub hardening for new tenants:
