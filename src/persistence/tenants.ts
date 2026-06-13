@@ -224,3 +224,21 @@ export async function listAllActiveTenants(): Promise<readonly Tenant[]> {
   );
   return result.rows.map(rowToTenant);
 }
+
+// Privileged cross-tenant lister for the platform-admin (super-admin)
+// console. Unlike listAllActiveTenants, this returns tenants in EVERY
+// status (pending/active/suspended/archived) so the founder sees the
+// whole estate, including suspended/archived tenants that need
+// attention. Bypasses RLS via the auth pool the same way
+// listAllActiveTenants does; the caller (the admin console) is gated
+// behind the fail-closed platform-admin allowlist, which is where the
+// authority check lives. Newest-first so freshly-provisioned tenants
+// surface at the top of the list.
+export async function listAllTenants(): Promise<readonly Tenant[]> {
+  const result = await getAuthPool().query<TenantRow>(
+    `SELECT ${TENANT_COLS}
+       FROM tenants
+      ORDER BY created_at DESC`,
+  );
+  return result.rows.map(rowToTenant);
+}

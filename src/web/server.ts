@@ -43,6 +43,7 @@ import { getSignet } from '../signet/stub.js';
 import { R2Storage } from '../storage/r2.js';
 import type { ObjectStorage } from '../storage/r2.js';
 import { aboutRoutes } from './about.js';
+import { adminConsoleRoutes } from './admin/console.js';
 import { adminInjectRoutes, isInjectedFailure } from './admin/inject.js';
 import { attestationRoutes } from './attestations.js';
 import { acceptInviteRoutes } from './auth/accept-invite.js';
@@ -237,6 +238,16 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
       }),
     );
   }
+
+  // Super-admin (platform-admin) console — the SaaS platform surface.
+  // Every /admin console route is behind the FAIL-CLOSED platform-admin
+  // gate (requirePlatformAdmin checks the authenticated operator's email
+  // against REEVE_PLATFORM_ADMIN_EMAILS). Unset allowlist → all /admin
+  // denied. Distinct from the Bearer-gated /admin/inject/* harness above;
+  // the path namespaces do not collide (/admin and /admin/tenants/* here,
+  // /admin/inject/* there). scramReadonlyMiddleware (mounted on '*' above)
+  // already guards the console's POST mutations during a kill-switch.
+  app.route('/', adminConsoleRoutes());
 
   app.route('/', reviewQueueRoutes());
   app.route('/', rolesRoutes());

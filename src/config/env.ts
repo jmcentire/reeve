@@ -105,6 +105,16 @@ const envSchema = z.object({
   // verification can run against staging by passing the token.
   ADMIN_INJECT_TOKEN: z.string().min(16).optional(),
 
+  // Platform-admin (super-admin console) allowlist. Comma-separated
+  // email addresses, matched case-insensitively (trimmed + lowercased)
+  // against the AUTHENTICATED operator's email. Only operators on this
+  // list reach /admin. FAIL-CLOSED: an unset or empty value denies ALL
+  // /admin access — the console is never open by default. The
+  // platform_admin LifecycleActor passed to the provisioning service is
+  // derived from the authenticated session, NEVER from this list or any
+  // client input; the list is purely the gate, not the identity source.
+  REEVE_PLATFORM_ADMIN_EMAILS: z.string().optional(),
+
   // Tenant id that beta-interest form submissions are ingested into
   // as synthesized inbound emails. When set, the marketing-form
   // POST creates a customer + inbound email in this tenant's queue
