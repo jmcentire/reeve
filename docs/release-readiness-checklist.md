@@ -110,8 +110,14 @@ manual validation remains intentionally unchecked.
 - [x] Billing-state default hardening: new tenants are inserted with
       `billing_state='none'`; legacy column default remains only for the
       migration backfill, and fixtures opt into `active` explicitly.
-- [ ] Security-state semantics are still open: `healthy` is currently asserted,
-      not observed credential health.
+- [x] Security-state is DERIVED from observed Signet credential presence
+      (credential-health verifier + a */30min reconcile cron); a fresh tenant is
+      fail-closed `keys_missing` until verified, and required credentials are
+      channel-derived (the `skip_inbox_calendar` opt-out drops the email
+      requirement). The F-001 capability preflight remains the live per-send
+      gate. Evidence: PR #55 — unit `credential-health.test.ts` + integration
+      `security-state-health.test.ts` (revoked cred → keys_missing → authority
+      denied; fresh-tenant fail-closed; SMS-only opt-out).
 
 ## Gate 6: Observability And Operations
 
@@ -177,7 +183,8 @@ in the sense of production certification. The remaining work is mostly
 evidence, live integration proof, operational rehearsal, and a few explicitly
 tracked hardening gaps. The next honest milestone is:
 
-1. close the billing default and security-state semantics gaps;
+1. land the remaining first-A blocker (`fa85ed73694c` double-send); the
+   billing-default and security-state semantics gaps are now closed;
 2. run the staging manual checklist and attach receipts;
 3. only then decide whether production design-partner traffic is allowed.
 
@@ -195,8 +202,9 @@ classification is an explicit next decision.
       `fa85ed73694c`.
 - [x] Billing-state stub hardening for new tenants:
       `3fd7b6ba0583`.
-- [ ] Security-state semantics / observed credential health:
-      `69d1858ffdd1`.
+- [x] Security-state semantics / observed credential health:
+      `69d1858ffdd1` (PR #55 — derived from Signet credential presence;
+      fail-closed fresh tenants; channel-derived required creds).
 - [ ] OAuth refresh concurrency and rotated-token hardening:
       `1635d3d59f99`.
 - [ ] OAuth preflight parity with refresh-window behavior:

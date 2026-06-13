@@ -17,6 +17,7 @@
 import type { LifecycleActor } from '../domain/tenant-lifecycle.js';
 import type { SecurityState, TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
+import { getOnboardingState } from '../persistence/tenant-onboarding.js';
 import { getTenantById, listAllActiveTenants } from '../persistence/tenants.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
@@ -36,18 +37,44 @@ export interface RequiredCredential {
   readonly credentialKey: string;
 }
 
-// The baseline operational send credentials a connected tenant needs. v0
-// requires the two send-channel primary credentials — google oauth_access_token
-// (email) and telnyx sender_number (SMS) — matching the test fixture's
-// provisionSendCapabilities and the capability map's primary external
-// requirements. The OAuth refresh-token longevity path is the F-001 preflight's
-// and the OAuth-hardening tasks' concern, not this coarse presence signal.
-// Exposed as a verifier parameter so a future per-tenant channel config can
-// refine which credentials are required for THAT tenant.
+// The send-channel credentials. SMS (telnyx sender_number) is the baseline
+// channel every tenant provisions; email (google oauth_access_token) is the
+// inbox/calendar channel an operator may skip during onboarding. The OAuth
+// refresh-token longevity path is the F-001 preflight's + the OAuth-hardening
+// tasks' concern, not this coarse presence signal.
+const SMS_SEND_CREDENTIAL: RequiredCredential = {
+  vendor: 'telnyx',
+  credentialKey: 'sender_number',
+};
+const EMAIL_SEND_CREDENTIAL: RequiredCredential = {
+  vendor: 'google',
+  credentialKey: 'oauth_access_token',
+};
+
+// The both-channels set, for direct/unit use. The reconciler derives the
+// per-tenant required set from enabled channels (requiredCredentialsForTenant).
 export const DEFAULT_REQUIRED_SEND_CREDENTIALS: readonly RequiredCredential[] = [
-  { vendor: 'google', credentialKey: 'oauth_access_token' },
-  { vendor: 'telnyx', credentialKey: 'sender_number' },
+  SMS_SEND_CREDENTIAL,
+  EMAIL_SEND_CREDENTIAL,
 ];
+
+// Derive the required send credentials from the tenant's ENABLED channels
+// (PR #55 review #246). SMS is the baseline every tenant provisions; email is
+// required UNLESS the operator explicitly skipped inbox/calendar during
+// onboarding (skip_inbox_calendar -> onboarding step_data['4'].skipped, which
+// persists durably as a JSONB-merged per-step record). This stops a deliberately
+// SMS-only tenant from being flagged keys_missing for a channel it opted out of.
+export async function requiredCredentialsForTenant(
+  tenantId: TenantId,
+): Promise<readonly RequiredCredential[]> {
+  const onboarding = await getOnboardingState(tenantId);
+  const step4 = onboarding?.stepData?.['4'];
+  const emailSkipped =
+    typeof step4 === 'object' &&
+    step4 !== null &&
+    (step4 as Record<string, unknown>).skipped === true;
+  return emailSkipped ? [SMS_SEND_CREDENTIAL] : [SMS_SEND_CREDENTIAL, EMAIL_SEND_CREDENTIAL];
+}
 
 export interface CredentialHealth {
   // healthy when every required credential is present; keys_missing otherwise.
@@ -113,10 +140,13 @@ export async function reconcileTenantSecurityState(args: {
     throw new Error(`reconcileTenantSecurityState: tenant ${args.tenantId} not found`);
   }
 
+  // Channel-derived required set (unless the caller pinned one): an SMS-only
+  // tenant that skipped inbox/calendar is not flagged for missing email creds.
+  const required = args.required ?? (await requiredCredentialsForTenant(args.tenantId));
   const health = await deriveTenantCredentialHealth({
     tenantId: args.tenantId,
     signet,
-    ...(args.required !== undefined ? { required: args.required } : {}),
+    required,
   });
 
   // Never auto-clear a manual security-incident suspension. The verifier only

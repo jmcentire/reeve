@@ -15,13 +15,18 @@ import {
   setSecurityState,
 } from '../../../src/jobs/provisioning-service.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
-import { getTenantById } from '../../../src/persistence/tenants.js';
+import {
+  ensureOnboardingState,
+  recordStepCompletion,
+} from '../../../src/persistence/tenant-onboarding.js';
+import { createTenant, getTenantById } from '../../../src/persistence/tenants.js';
 import { getSignet } from '../../../src/signet/stub.js';
 import {
   closeAllPools,
   createTestTenant,
   provisionSendCapabilities,
   registerTestHooks,
+  trackTenantForCleanup,
 } from '../_helpers/db-test-fixtures.js';
 
 registerTestHooks();
@@ -107,5 +112,44 @@ describe('credential-health: honest security_state derivation', () => {
     expect(res.failed).toBe(0);
     expect((await getTenantById(healthy.id))?.securityState).toBe('healthy');
     expect((await getTenantById(unhealthy.id))?.securityState).toBe('keys_missing');
+  });
+
+  it('FAIL-CLOSED: a fresh tenant starts keys_missing and is DENIED authority before verification', async () => {
+    // Active + provisioning-ready + billing-active but NOT credential-verified
+    // must NOT get effective external authority. createTenant defaults
+    // security_state to keys_missing (the fixture 'healthy' opt-in is NOT used).
+    const tenant = await createTenant({
+      name: `failclosed-${Math.random().toString(36).slice(2, 10)}`,
+      status: 'active',
+      provisioningState: 'ready',
+      billingState: 'active',
+    });
+    trackTenantForCleanup(tenant.id);
+    expect(tenant.securityState).toBe('keys_missing');
+    const auth = await effectiveExternalAuthorityForTenant(tenant.id);
+    expect(auth.allowed).toBe(false);
+    expect(auth.reason).toBe('security_unhealthy');
+  });
+
+  it('CHANNEL-DERIVED: an SMS-only tenant that skipped inbox/calendar is healthy with only a sender number', async () => {
+    const tenant = await createTestTenant();
+    // Record the skip_inbox_calendar onboarding signal (step 4 skipped).
+    await ensureOnboardingState(tenant.id);
+    await recordStepCompletion(tenant.id, {
+      step: 4,
+      stepData: { skipped: true, reason: 'sms-only' },
+      nextStep: 5,
+    });
+    // Give ONLY the SMS sender number — no Google OAuth.
+    await getSignet().put({
+      tenantId: tenant.id,
+      vendor: 'telnyx',
+      credentialKey: 'sender_number',
+      value: '+15555550133',
+    });
+    const r = await reconcileTenantSecurityState({ tenantId: tenant.id });
+    expect(r.derived).toBe('healthy');
+    expect(r.missing).toHaveLength(0);
+    expect((await getTenantById(tenant.id))?.securityState).toBe('healthy');
   });
 });

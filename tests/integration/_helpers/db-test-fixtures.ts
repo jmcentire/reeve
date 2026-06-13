@@ -66,6 +66,9 @@ export async function createTestTenant(prefix = 'test'): Promise<Tenant> {
     // a real new tenant to 'unprovisioned'; the fixture opts into 'ready'.
     provisioningState: 'ready',
     billingState: 'active',
+    // Honest security_state: fixtures are fully wired, so opt into 'healthy'
+    // (createTenant now defaults a fresh tenant to fail-closed 'keys_missing').
+    securityState: 'healthy',
   });
   createdTenantIds.push(tenant.id);
   return tenant;
