@@ -179,6 +179,13 @@ async function truncateAllOncePerProcess(): Promise<void> {
       );
     }
     await client.query('TRUNCATE TABLE tenants RESTART IDENTITY CASCADE');
+    // Platform-wide tables carry NO tenant_id, so discoverTenantChildTables
+    // (keyed on a tenant_id column) never finds them and a leaked row survives
+    // across runs. stripe_webhook_events is the Stripe-event dedup ledger keyed
+    // on the Stripe event id; a leftover evt_* row from a prior run makes every
+    // fresh drain in the next run look like a duplicate (applied=0) — exactly
+    // the cross-run flake the truncate-all guard exists to prevent.
+    await client.query('TRUNCATE TABLE stripe_webhook_events RESTART IDENTITY CASCADE');
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
