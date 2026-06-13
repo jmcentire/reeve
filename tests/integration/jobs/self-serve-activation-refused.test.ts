@@ -48,22 +48,46 @@ describe('self_serve authority: pending-only, cannot self-activate', () => {
     expect(tenant.provisioningState).toBe('unprovisioned');
   });
 
-  it('a self_serve actor MAY drive its own provisioning (set_provisioning_state) but NOT to ready-by-jump', async () => {
+  it('a self_serve actor (server-bound) MAY drive →provisioning but is REFUSED a direct →ready', async () => {
     const tenant = await provisionTenant({ actor: SELF_SERVE, name: 'self-serve-provision' });
     trackTenantForCleanup(tenant.id);
+    // The web layer binds the self_serve actor to exactly the session's tenant.
+    const bound = selfServeActor('signup:self-serve@example.invalid', tenant.id);
 
-    // unprovisioned → provisioning is authorized for self_serve and legal.
+    // unprovisioned → provisioning is authorized for a bound self_serve + legal.
     const result = await setProvisioningState({
-      actor: SELF_SERVE,
+      actor: bound,
       tenantId: tenant.id,
       provisioningState: 'provisioning',
       reason: 'onboarding',
     });
     expect(result.tenant.provisioningState).toBe('provisioning');
 
+    // But a DIRECT →ready is refused: ready is not self-grantable (it requires
+    // platform authority or the evidence-bearing provisioning path). No write.
+    await expect(
+      setProvisioningState({ actor: bound, tenantId: tenant.id, provisioningState: 'ready' }),
+    ).rejects.toBeInstanceOf(LifecycleAuthorityError);
+    expect((await getTenantById(tenant.id))?.provisioningState).toBe('provisioning');
+
     // The tenant is still pending — driving provisioning does not promote.
     const reread = await getTenantById(tenant.id);
     expect(reread?.status).toBe('pending');
+  });
+
+  it('an UNBOUND self_serve actor is REFUSED a tenant-scoped provisioning op', async () => {
+    const tenant = await provisionTenant({ actor: SELF_SERVE, name: 'self-serve-unbound' });
+    trackTenantForCleanup(tenant.id);
+    // SELF_SERVE carries no bound tenantId → tenant-scoped op refused (the
+    // actor must be server-bound to exactly its own pending tenant).
+    await expect(
+      setProvisioningState({
+        actor: SELF_SERVE,
+        tenantId: tenant.id,
+        provisioningState: 'provisioning',
+      }),
+    ).rejects.toBeInstanceOf(LifecycleAuthorityError);
+    expect((await getTenantById(tenant.id))?.provisioningState).toBe('unprovisioned');
   });
 
   it('a self_serve actor CANNOT activate its own tenant — the service refuses and writes nothing', async () => {

@@ -148,7 +148,10 @@ export function saasOnboardingRoutes(): Hono {
     if (tenant.provisioningState === 'unprovisioned') {
       try {
         await setProvisioningState({
-          actor: selfServeActor(`onboarding:${auth.operator.id}`),
+          // Server-bind the self_serve actor to exactly this session's tenant
+          // (C-provisioning-authority): both the marker AND the bound tenantId
+          // come from the authenticated session, never a client field.
+          actor: selfServeActor(`onboarding:${auth.operator.id}`, auth.tenantId),
           tenantId: auth.tenantId,
           provisioningState: 'provisioning',
           reason: 'self-serve onboarding: commitment envelope configured',

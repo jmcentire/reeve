@@ -104,7 +104,8 @@ describe('tenant lifecycle — parse helpers fail closed', () => {
 describe('tenant lifecycle — actor authority model', () => {
   const admin: LifecycleActor = { kind: 'platform_admin', id: 'founder' };
   const owner: LifecycleActor = { kind: 'tenant_owner', id: 'op-1', tenantId: 'tenant-A' };
-  const selfServe: LifecycleActor = { kind: 'self_serve', id: 'session-xyz' };
+  // Bound to its tenant (the web layer derives the bound id from the session).
+  const selfServe: LifecycleActor = { kind: 'self_serve', id: 'session-xyz', tenantId: 'tenant-A' };
 
   const PLATFORM_ONLY: LifecycleOperation[] = [
     'activate_tenant',
@@ -171,6 +172,63 @@ describe('tenant lifecycle — actor authority model', () => {
         }).allowed,
       ).toBe(false);
     }
+  });
+
+  it("provisioning_state='ready' is not self-grantable by tenant-side actors", () => {
+    // self_serve + tenant_owner may DRIVE provisioning, but a direct →ready is
+    // refused: ready is an authority grant (it lets a tenant contribute to
+    // effective_external_authority), reachable only via platform/service.
+    for (const actor of [selfServe, owner]) {
+      const denied = authorizeLifecycleOperation({
+        actor,
+        operation: 'set_provisioning_state',
+        targetTenantId: 'tenant-A',
+        desiredProvisioningState: 'ready',
+      });
+      expect(denied.allowed).toBe(false);
+      expect(denied.reason).toMatch(/ready requires platform authority/);
+      // ...but the SAME actor MAY drive →provisioning on its own tenant.
+      expect(
+        authorizeLifecycleOperation({
+          actor,
+          operation: 'set_provisioning_state',
+          targetTenantId: 'tenant-A',
+          desiredProvisioningState: 'provisioning',
+        }).allowed,
+      ).toBe(true);
+    }
+    // platform_admin retains a break-glass →ready override.
+    expect(
+      authorizeLifecycleOperation({
+        actor: admin,
+        operation: 'set_provisioning_state',
+        targetTenantId: 'tenant-A',
+        desiredProvisioningState: 'ready',
+      }).allowed,
+    ).toBe(true);
+  });
+
+  it('self_serve must be server-bound to its own tenant for tenant-scoped ops', () => {
+    const unbound: LifecycleActor = { kind: 'self_serve', id: 'sess-unbound' };
+    // Unbound → tenant-scoped ops refused (no server-bound tenantId).
+    for (const op of ['set_provisioning_state', 'configure_tenant'] as LifecycleOperation[]) {
+      expect(
+        authorizeLifecycleOperation({ actor: unbound, operation: op, targetTenantId: 'tenant-A' })
+          .allowed,
+      ).toBe(false);
+    }
+    // Bound to tenant-A but TARGETING tenant-B → refused.
+    expect(
+      authorizeLifecycleOperation({
+        actor: selfServe,
+        operation: 'configure_tenant',
+        targetTenantId: 'tenant-B',
+      }).allowed,
+    ).toBe(false);
+    // create_tenant needs no binding (there is no tenant yet).
+    expect(
+      authorizeLifecycleOperation({ actor: unbound, operation: 'create_tenant' }).allowed,
+    ).toBe(true);
   });
 
   it('tenant_owner is scoped to their OWN tenant for configure/provisioning', () => {
