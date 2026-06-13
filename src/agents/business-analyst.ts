@@ -303,6 +303,8 @@ function readNumber(v: unknown): number | null {
 // here keeps the operator-visible documentation honest.
 registerRole({
   id: 'business-analyst',
+  privilegeClass: 'pa',
+  directability: 'principal_only',
   description:
     'Analytical agent for owners + bookkeepers. Answers operational questions about queue depth, revenue, customer growth, and ticket health using read-only projections.',
   promptPath: 'src/agents/prompts/business-analyst.md',

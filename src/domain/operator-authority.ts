@@ -13,9 +13,15 @@
 // role-scoped UI visibility — a bookkeeper's queue shows only financial
 // proposals, a journeyman's shows only work.
 
+import {
+  type DataScope,
+  canGrantAnyDataAccess,
+  canGrantDataAccess,
+  parseDataScope,
+} from './privilege-context.js';
 import type { OperatorRole } from './types.js';
 
-export type ActionCategory = 'work' | 'financial' | 'policy' | 'restricted_op';
+export type ActionCategory = 'work' | 'financial' | 'policy' | 'restricted_op' | 'data_access';
 
 const FINANCIAL_ACTION_TYPES: ReadonlySet<string> = new Set([
   'issue_refund',
@@ -26,6 +32,8 @@ const FINANCIAL_ACTION_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 const POLICY_ACTION_TYPES: ReadonlySet<string> = new Set(['set_tenant_policy']);
+
+const DATA_ACCESS_ACTION_TYPES: ReadonlySet<string> = new Set(['access_request']);
 
 const RESTRICTED_OP_ACTION_TYPES: ReadonlySet<string> = new Set([
   'close_account',
@@ -40,6 +48,7 @@ const RESTRICTED_OP_ACTION_TYPES: ReadonlySet<string> = new Set([
 export function actionCategoryFor(actionType: string): ActionCategory {
   if (FINANCIAL_ACTION_TYPES.has(actionType)) return 'financial';
   if (POLICY_ACTION_TYPES.has(actionType)) return 'policy';
+  if (DATA_ACCESS_ACTION_TYPES.has(actionType)) return 'data_access';
   if (RESTRICTED_OP_ACTION_TYPES.has(actionType)) return 'restricted_op';
   return 'work';
 }
@@ -67,6 +76,10 @@ export function canProposeWorkActions(role: OperatorRole): boolean {
 
 export function canProposeFinancialActions(role: OperatorRole): boolean {
   return FINANCIAL_ACTION_ROLES.has(role);
+}
+
+export function canRequestDataAccess(role: OperatorRole): boolean {
+  return role !== 'read_only';
 }
 
 // Customer messages contain PII and trade context that journeyman and
@@ -114,13 +127,13 @@ export function actionCategoriesVisibleToRole(role: OperatorRole): readonly Acti
   switch (role) {
     case 'owner':
     case 'read_only':
-      return ['work', 'financial', 'policy', 'restricted_op'];
+      return ['work', 'financial', 'policy', 'restricted_op', 'data_access'];
     case 'journeyman':
-      return ['work'];
+      return ['work', 'data_access'];
     case 'apprentice':
       return ['work'];
     case 'bookkeeper':
-      return ['financial'];
+      return ['financial', 'data_access'];
   }
 }
 
@@ -131,6 +144,39 @@ export function actionCategoriesVisibleToRole(role: OperatorRole): readonly Acti
 // everything.
 export function canDecideOnCategory(role: OperatorRole, category: ActionCategory): boolean {
   if (role === 'read_only') return false;
+  if (category === 'data_access') return canGrantAnyDataAccess(role);
   const visible = actionCategoriesVisibleToRole(role);
   return visible.includes(category);
+}
+
+export function requestedDataScopeFromPayload(
+  payload: Readonly<Record<string, unknown>>,
+): DataScope | null {
+  return parseDataScope(payload.requestedScope ?? payload.requested_scope);
+}
+
+export function canViewActionForRole(
+  role: OperatorRole,
+  actionType: string,
+  payload: Readonly<Record<string, unknown>>,
+): boolean {
+  if (actionType === 'access_request') {
+    if (role === 'read_only') return true;
+    const scope = requestedDataScopeFromPayload(payload);
+    return scope ? canGrantDataAccess(role, scope) : role === 'owner';
+  }
+  return actionCategoriesVisibleToRole(role).includes(actionCategoryFor(actionType));
+}
+
+export function canDecideOnAction(
+  role: OperatorRole,
+  actionType: string,
+  payload: Readonly<Record<string, unknown>>,
+): boolean {
+  if (role === 'read_only') return false;
+  if (actionType === 'access_request') {
+    const scope = requestedDataScopeFromPayload(payload);
+    return scope ? canGrantDataAccess(role, scope) : role === 'owner';
+  }
+  return canDecideOnCategory(role, actionCategoryFor(actionType));
 }

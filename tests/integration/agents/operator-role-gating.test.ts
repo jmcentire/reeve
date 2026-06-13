@@ -72,6 +72,7 @@ const EXPECTED_PER_ROLE: Readonly<Record<OperatorRole, readonly string[]>> = {
     'get_customer_timeline',
     'render_customer_profile',
     'propose_tenant_policy',
+    'request_data_access',
     'find_eligible_operators',
     'refresh_pricing_scrape',
   ],
@@ -79,15 +80,17 @@ const EXPECTED_PER_ROLE: Readonly<Record<OperatorRole, readonly string[]>> = {
     'find_customer_by_query',
     'get_customer_timeline',
     'render_customer_profile',
+    'request_data_access',
     'find_eligible_operators',
   ],
   apprentice: [
     'find_customer_by_query',
     'get_customer_timeline',
     'render_customer_profile',
+    'request_data_access',
     'find_eligible_operators',
   ],
-  bookkeeper: ['find_eligible_operators', 'refresh_pricing_scrape'],
+  bookkeeper: ['find_eligible_operators', 'refresh_pricing_scrape', 'request_data_access'],
   read_only: ['find_eligible_operators'],
 };
 

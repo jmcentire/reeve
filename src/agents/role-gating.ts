@@ -19,6 +19,7 @@ import {
   canProposeFinancialActions,
   canProposePolicyChanges,
   canProposeWorkActions,
+  canRequestDataAccess,
   canSeeCustomerMessages,
   canSeeFinancials,
 } from '../domain/operator-authority.js';
@@ -37,7 +38,8 @@ export type ToolGateName =
   | 'see_financials'
   | 'propose_work'
   | 'propose_financial'
-  | 'propose_policy';
+  | 'propose_policy'
+  | 'request_data_access';
 
 // A tool list's gate map: keyed by tool name, values are the gate to
 // consult. Tool names not in the map default to `always_available`.
@@ -85,5 +87,7 @@ export function isToolAllowedForRole(
       return canProposeFinancialActions(role);
     case 'propose_policy':
       return canProposePolicyChanges(role);
+    case 'request_data_access':
+      return canRequestDataAccess(role);
   }
 }

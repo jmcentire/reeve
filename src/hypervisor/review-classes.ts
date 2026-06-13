@@ -47,6 +47,7 @@ export type ActionType =
   | 'reply_to_dispute'
   // Operator-facing config
   | 'set_tenant_policy'
+  | 'access_request'
   // Restricted
   | 'close_account'
   | 'export_data'
@@ -90,6 +91,7 @@ export const DEFAULT_REVIEW_CLASS: Record<ActionType, ReviewClass> = {
   // even though the operator is the one proposing them — the operator
   // reviews their own proposal in the queue, which is the point.
   set_tenant_policy: 'sensitive',
+  access_request: 'sensitive',
   close_account: 'restricted',
   export_data: 'restricted',
   grant_capability: 'restricted',

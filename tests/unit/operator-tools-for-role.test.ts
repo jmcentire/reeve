@@ -10,7 +10,7 @@
 // the omission. Same when a role mapping changes.
 
 import { describe, expect, it } from 'vitest';
-import { operatorToolsForRole } from '../../src/agents/operator.ts';
+import { operatorToolsForRole, operatorToolsForRoleAndHat } from '../../src/agents/operator.ts';
 import type { OperatorRole } from '../../src/domain/types.ts';
 
 const ALL_TOOL_NAMES = [
@@ -18,6 +18,7 @@ const ALL_TOOL_NAMES = [
   'get_customer_timeline',
   'render_customer_profile',
   'propose_tenant_policy',
+  'request_data_access',
   'find_eligible_operators',
   'refresh_pricing_scrape',
 ] as const;
@@ -31,6 +32,7 @@ const EXPECTED: Readonly<Record<OperatorRole, ReadonlySet<string>>> = {
     'get_customer_timeline',
     'render_customer_profile',
     'propose_tenant_policy',
+    'request_data_access',
     'find_eligible_operators',
     'refresh_pricing_scrape',
   ]),
@@ -39,6 +41,7 @@ const EXPECTED: Readonly<Record<OperatorRole, ReadonlySet<string>>> = {
     'find_customer_by_query',
     'get_customer_timeline',
     'render_customer_profile',
+    'request_data_access',
     'find_eligible_operators',
   ]),
   apprentice: new Set([
@@ -48,12 +51,14 @@ const EXPECTED: Readonly<Record<OperatorRole, ReadonlySet<string>>> = {
     'find_customer_by_query',
     'get_customer_timeline',
     'render_customer_profile',
+    'request_data_access',
     'find_eligible_operators',
   ]),
   bookkeeper: new Set([
     // Bookkeepers don't see customer messages (canSeeCustomerMessages
     // is false). They CAN propose financial work, so refresh_pricing_scrape
     // is in scope. find_eligible_operators is always_available.
+    'request_data_access',
     'find_eligible_operators',
     'refresh_pricing_scrape',
   ]),
@@ -90,6 +95,7 @@ describe('operatorToolsForRole', () => {
     expect(tools.find((t) => t.name === 'get_customer_timeline')).toBeUndefined();
     expect(tools.find((t) => t.name === 'render_customer_profile')).toBeUndefined();
     expect(tools.find((t) => t.name === 'propose_tenant_policy')).toBeUndefined();
+    expect(tools.find((t) => t.name === 'request_data_access')).toBeDefined();
   });
 
   it('read_only sees only the always_available tools', () => {
@@ -110,5 +116,32 @@ describe('operatorToolsForRole', () => {
     for (const name of ALL_TOOL_NAMES) {
       expect(ownerNames.has(name)).toBe(true);
     }
+  });
+
+  it('active hats narrow role-visible tools without changing the role table', () => {
+    expect(
+      operatorToolsForRoleAndHat('owner', 'operations')
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(
+      [
+        'find_customer_by_query',
+        'find_eligible_operators',
+        'get_customer_timeline',
+        'render_customer_profile',
+        'request_data_access',
+      ].sort(),
+    );
+    expect(
+      operatorToolsForRoleAndHat('owner', 'admin')
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(['propose_tenant_policy', 'request_data_access'].sort());
+    expect(
+      operatorToolsForRoleAndHat('bookkeeper', 'finance')
+        .map((t) => t.name)
+        .sort(),
+    ).toEqual(['refresh_pricing_scrape', 'request_data_access'].sort());
+    expect(operatorToolsForRoleAndHat('journeyman', 'finance')).toEqual([]);
   });
 });

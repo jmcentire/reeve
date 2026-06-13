@@ -112,6 +112,33 @@ COMMENT ON FUNCTION public.app_current_tenant_id() IS 'Returns the tenant_id fro
 
 
 --
+-- Name: events_allow_watermark_update(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.events_allow_watermark_update() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF TG_OP = 'UPDATE'
+       AND NEW.id IS NOT DISTINCT FROM OLD.id
+       AND NEW.tenant_id IS NOT DISTINCT FROM OLD.tenant_id
+       AND NEW.event_type IS NOT DISTINCT FROM OLD.event_type
+       AND NEW.actor IS NOT DISTINCT FROM OLD.actor
+       AND NEW.correlation_id IS NOT DISTINCT FROM OLD.correlation_id
+       AND NEW.payload IS NOT DISTINCT FROM OLD.payload
+       AND NEW.occurred_at IS NOT DISTINCT FROM OLD.occurred_at
+       AND NEW.prev_hash IS NOT DISTINCT FROM OLD.prev_hash
+       AND NEW.this_hash IS NOT DISTINCT FROM OLD.this_hash THEN
+        RETURN NEW;
+    END IF;
+
+    RAISE EXCEPTION 'events table is append-only; only shipment and attestation watermark updates are allowed'
+        USING ERRCODE = 'P0001';
+END;
+$$;
+
+
+--
 -- Name: events_append_only(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -949,6 +976,34 @@ CREATE TABLE public.operator_chat_turns (
 );
 
 ALTER TABLE ONLY public.operator_chat_turns FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: operator_context_capsules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.operator_context_capsules (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    owner_operator_id uuid NOT NULL,
+    data_scope text NOT NULL,
+    origin_hat text NOT NULL,
+    allowed_recipient_hats text[] DEFAULT '{}'::text[] NOT NULL,
+    redaction_policy text NOT NULL,
+    content jsonb DEFAULT '{}'::jsonb NOT NULL,
+    source_refs jsonb DEFAULT '[]'::jsonb NOT NULL,
+    created_by_action_id uuid,
+    expires_at timestamp with time zone NOT NULL,
+    reauth_after timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT operator_context_capsules_data_scope_check CHECK ((data_scope = ANY (ARRAY['public_business_profile'::text, 'customer_profile'::text, 'customer_messages'::text, 'team_operations'::text, 'financial_summary'::text, 'financial_records'::text, 'policy_state'::text, 'admin_controls'::text]))),
+    CONSTRAINT operator_context_capsules_expiry_check CHECK ((expires_at > created_at)),
+    CONSTRAINT operator_context_capsules_origin_hat_check CHECK ((origin_hat = ANY (ARRAY['operations'::text, 'finance'::text, 'admin'::text]))),
+    CONSTRAINT operator_context_capsules_reauth_check CHECK ((reauth_after <= expires_at)),
+    CONSTRAINT operator_context_capsules_redaction_policy_check CHECK ((redaction_policy = ANY (ARRAY['none'::text, 'summary'::text, 'status_only'::text, 'counts_only'::text])))
+);
+
+ALTER TABLE ONLY public.operator_context_capsules FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -1887,6 +1942,14 @@ ALTER TABLE ONLY public.operator_chat_turns
 
 
 --
+-- Name: operator_context_capsules operator_context_capsules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_context_capsules
+    ADD CONSTRAINT operator_context_capsules_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: operator_invites operator_invites_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2754,6 +2817,20 @@ CREATE INDEX operator_chat_turns_tenant_operator_idx ON public.operator_chat_tur
 
 
 --
+-- Name: operator_context_capsules_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operator_context_capsules_active_idx ON public.operator_context_capsules USING btree (tenant_id, owner_operator_id, expires_at DESC);
+
+
+--
+-- Name: operator_context_capsules_scope_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX operator_context_capsules_scope_idx ON public.operator_context_capsules USING btree (tenant_id, data_scope, expires_at DESC);
+
+
+--
 -- Name: operator_invites_pending_unique; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3100,7 +3177,7 @@ CREATE TRIGGER events_no_truncate BEFORE TRUNCATE ON public.events FOR EACH STAT
 -- Name: events events_no_update; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER events_no_update BEFORE UPDATE ON public.events FOR EACH STATEMENT EXECUTE FUNCTION public.events_append_only();
+CREATE TRIGGER events_no_update BEFORE UPDATE ON public.events FOR EACH ROW EXECUTE FUNCTION public.events_allow_watermark_update();
 
 
 --
@@ -3739,6 +3816,30 @@ ALTER TABLE ONLY public.operator_chat_turns
 
 
 --
+-- Name: operator_context_capsules operator_context_capsules_created_by_action_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_context_capsules
+    ADD CONSTRAINT operator_context_capsules_created_by_action_id_fkey FOREIGN KEY (created_by_action_id) REFERENCES public.actions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: operator_context_capsules operator_context_capsules_owner_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_context_capsules
+    ADD CONSTRAINT operator_context_capsules_owner_operator_id_fkey FOREIGN KEY (owner_operator_id) REFERENCES public.operators(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operator_context_capsules operator_context_capsules_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.operator_context_capsules
+    ADD CONSTRAINT operator_context_capsules_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: operator_invites operator_invites_accepted_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4254,6 +4355,12 @@ ALTER TABLE public.oauth_pending_states ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.operator_chat_turns ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: operator_context_capsules; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.operator_context_capsules ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: operator_invites; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -4484,6 +4591,13 @@ CREATE POLICY tenant_isolation ON public.oauth_pending_states USING ((tenant_id 
 --
 
 CREATE POLICY tenant_isolation ON public.operator_chat_turns USING ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: operator_context_capsules tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.operator_context_capsules USING ((tenant_id = public.app_current_tenant_id()));
 
 
 --
@@ -4753,4 +4867,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260506133113'),
     ('20260506140000'),
     ('20260506172348'),
-    ('20260506172910');
+    ('20260506172910'),
+    ('20260507010000'),
+    ('20260527010000');

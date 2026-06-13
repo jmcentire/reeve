@@ -351,6 +351,8 @@ const ONBOARDER_TOOLS: readonly AgentTool[] = [
 // special status.
 registerRole({
   id: 'onboarder',
+  privilegeClass: 'doer',
+  directability: 'principal_only',
   description:
     'Walks a freshly-signed-up operator through the eight-step v0.5 self-serve onboarding flow. Pre-Phase-1: tools mutate tenant state directly rather than queue actions, because the operator is the principal driving the flow.',
   promptPath: 'src/agents/prompts/onboarder.md',

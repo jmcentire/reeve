@@ -11,7 +11,7 @@
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
 import { emitDecisionFeedback } from '../../apprentice/index.js';
-import { actionCategoryFor, canDecideOnCategory } from '../../domain/operator-authority.js';
+import { canDecideOnAction, canViewActionForRole } from '../../domain/operator-authority.js';
 import type { OperatorRole } from '../../domain/types.js';
 import {
   type Action,
@@ -285,17 +285,11 @@ const ActionCard: FC<{ action: Action; role: OperatorRole; expanded?: boolean }>
 };
 
 function isVisibleToRole(action: Action, role: OperatorRole): boolean {
-  const category = actionCategoryFor(action.actionType);
-  // Visibility uses the same set as decision categories; a role that
-  // can't decide on a category also can't see individual entries by id.
-  // Read-only is the exception: it sees everything but decides nothing,
-  // so we explicitly allow read-only here.
-  if (role === 'read_only') return true;
-  return canDecideOnCategory(role, category);
+  return canViewActionForRole(role, action.actionType, action.payload);
 }
 
 function canDecide(action: Action, role: OperatorRole): boolean {
-  return canDecideOnCategory(role, actionCategoryFor(action.actionType));
+  return canDecideOnAction(role, action.actionType, action.payload);
 }
 
 // Edit form is requested via HTMX; replaces the card body with an inline

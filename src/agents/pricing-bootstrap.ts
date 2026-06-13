@@ -114,6 +114,8 @@ const ACTION_CATALOG: readonly CatalogActionSpec[] = [
 
 registerRole({
   id: 'pricing',
+  privilegeClass: 'doer',
+  directability: 'subsystem',
   description:
     "Bootstraps a pricing model from the operator's website + recent invoice samples. Proposes a structured catalog (services, units, amounts, source citations); operator approves or edits in the review queue. Always sensitive — pricing affects every future quote and collections decision.",
   promptPath: 'src/agents/prompts/pricing-bootstrap.md',

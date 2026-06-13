@@ -11,9 +11,12 @@ import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
 import { runOperatorTurn } from '../../agents/operator.js';
 import type { AgentTransport } from '../../agents/runtime.js';
+import { AGENT_HATS, type AgentHat, canOperatorUseHat } from '../../domain/privilege-context.js';
+import type { OperatorRole } from '../../domain/types.js';
 import type { PricingBootstrapEnqueue } from '../../jobs/pricing-bootstrap-from-onboarding.js';
 import { logger } from '../../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../../persistence/operator-chat.js';
+import { listActiveOperatorContextCapsules } from '../../persistence/operator-context-capsules.js';
 import { getTenantById } from '../../persistence/tenants.js';
 import { normalizeForLlm } from '../../transmogrifier/normalize.js';
 import { requireAuth } from '../auth/middleware.js';
@@ -38,6 +41,7 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
       <ChatPage
         operatorName={auth.operator.displayName}
         operatorRole={auth.operator.role}
+        activeHat={activeHatFromTurns(turns)}
         turns={turns}
       />,
     );
@@ -60,6 +64,24 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
 
     const tenant = await getTenantById(auth.tenantId);
     const tenantName = tenant?.name ?? 'your business';
+    const existingTurns = await listChatTurns(auth.tenantId, auth.operator.id, {
+      direction: 'asc',
+      limit: 50,
+    });
+    const currentHat = activeHatFromTurns(existingTurns);
+    const requestedHat = inferRequestedHat(message);
+    const activeHat = requestedHat ?? currentHat;
+    const hatSwitchNotice =
+      requestedHat && requestedHat !== currentHat
+        ? renderHatSwitchNotice(currentHat, requestedHat, auth.operator.role)
+        : undefined;
+    const contextCapsules = await listActiveOperatorContextCapsules(
+      auth.tenantId,
+      auth.operator.id,
+      {
+        recipientHat: activeHat,
+      },
+    );
 
     // Register normalization (#91): when the operator types in casual
     // register ("yo can u check on bob?"), Claude Opus is empirically
@@ -91,6 +113,9 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
         operatorMessage: message,
         operatorMessageNormalized: normalized.output,
         registerSystemAddendum: normalized.systemPromptAddendum,
+        activeHat,
+        ...(hatSwitchNotice ? { hatSwitchNotice } : {}),
+        contextCapsules,
         ...(config.pricingBootstrapEnqueue
           ? { pricingBootstrapEnqueue: config.pricingBootstrapEnqueue }
           : {}),
@@ -120,8 +145,9 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
 const ChatPage: FC<{
   operatorName: string;
   operatorRole: string;
+  activeHat: AgentHat;
   turns: readonly ChatTurn[];
-}> = ({ operatorName, operatorRole, turns }) => (
+}> = ({ operatorName, operatorRole, activeHat, turns }) => (
   <html lang="en">
     <head>
       <meta charSet="utf-8" />
@@ -148,6 +174,9 @@ const ChatPage: FC<{
         <p class="mt-1 text-sm text-stone-600">
           Signed in as {operatorName}. Ask about a customer, look up recent activity, or have a
           quick conversation about how things are going.
+        </p>
+        <p class="mt-2 inline-flex w-fit rounded-full bg-stone-200 px-3 py-1 text-xs text-stone-700">
+          Active hat: {activeHat}
         </p>
 
         <section id="chat-thread" class="mt-6 flex-1">
@@ -224,3 +253,59 @@ const ChatBubble: FC<{ turn: ChatTurn }> = ({ turn }) => {
     </div>
   );
 };
+
+export function activeHatFromTurns(turns: readonly ChatTurn[]): AgentHat {
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const payload = turns[i]?.payload as { kind?: unknown; activeHat?: unknown } | undefined;
+    if (payload?.kind !== 'hat_switch') continue;
+    if (typeof payload.activeHat !== 'string') continue;
+    if ((AGENT_HATS as readonly string[]).includes(payload.activeHat)) {
+      return payload.activeHat as AgentHat;
+    }
+  }
+  return 'operations';
+}
+
+export function inferRequestedHat(message: string): AgentHat | null {
+  const normalized = message.toLowerCase();
+  if (
+    /\b(admin|controls?|control panel|policy|policies|rule|rules|gate|gates|limit|limits)\b/.test(
+      normalized,
+    ) ||
+    /\b(stop booking|don't book|do not book|refund cap|late fee|late fees)\b/.test(normalized)
+  ) {
+    return 'admin';
+  }
+  if (
+    /\b(finance|financial|invoice|invoices|balance|balances|past due|payment|payments|pricing|price|revenue|refund)\b/.test(
+      normalized,
+    )
+  ) {
+    return 'finance';
+  }
+  if (/\b(operations|ops|booking|schedule|customer|job|jobs|dispatch)\b/.test(normalized)) {
+    return 'operations';
+  }
+  return null;
+}
+
+function renderHatSwitchNotice(fromHat: AgentHat, toHat: AgentHat, role: OperatorRole): string {
+  if (!canOperatorUseHat(role, toHat)) {
+    return `Requested ${toHat} hat from ${fromHat}, but ${role} is not authorized for that hat.`;
+  }
+  if (privilegeRank(toHat) < privilegeRank(fromHat)) {
+    return `Switched from ${fromHat} to ${toHat}. Higher-privilege hidden context was scrubbed; only approved context capsules remain.`;
+  }
+  return `Switched from ${fromHat} to ${toHat}. I’ll use only tools and context available to that hat.`;
+}
+
+function privilegeRank(hat: AgentHat): number {
+  switch (hat) {
+    case 'operations':
+      return 1;
+    case 'finance':
+      return 2;
+    case 'admin':
+      return 3;
+  }
+}

@@ -19,6 +19,8 @@ import { listTenantPolicies } from '../persistence/tenant-policies.js';
 // "what roles does reeve have?" inventory is exhaustive.
 registerRole({
   id: 'summarizer',
+  privilegeClass: 'doer',
+  directability: 'subsystem',
   description:
     'Builds the morning summary an operator reads at the start of their day: pending action count, new messages since yesterday, active customers in the last week, active tenant policies. Pure data aggregation in v0; LLM polish layers on top once the design partner has enough signal to teach it what matters.',
   tools: [],

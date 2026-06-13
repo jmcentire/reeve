@@ -2,7 +2,7 @@
 
 A design for separating *the agents that act on customer data* from *the agents that change how reeve works*, with the principal as the only entity that can cross the boundary. Companion to [architecture.md](architecture.md), [role-and-scenarios.md](role-and-scenarios.md), [compliance-components.md](compliance-components.md), [marketplace-threat-model.md](marketplace-threat-model.md).
 
-This document is design, not yet build. It is referenced by the agent-isolation implementation slice.
+This document is the design record for the agent-isolation implementation slice. The initial build now includes privilege/context primitives, context capsules, access requests, hat-scoped tool filtering, and action-hook metadata; later slices deepen the administrative meta-agent and kindex dispatch bus.
 
 ---
 
@@ -20,6 +20,13 @@ This is fine when the threats are external (adversarial customer messages, vendo
 The threat is **lateral privilege escalation through agent dispatch**. If the agent that talks to customers can transitively cause the rules to change — directly or by asking the agent that writes rules to do something — then the rules are no stricter than the customer-facing surface. An attacker who finds *any* prompt-injection foothold has a path to lowering the gates that protect every other tenant action.
 
 The fix is a **privilege-separated agent plane**: agents are partitioned into classes by what they can affect, dispatch is gated by class, and the principal is the only entity that can move between classes.
+
+There are two independent axes:
+
+1. **Data privilege** — what the authenticated operator is allowed to see or inject into the current working context: customer PII, financials, policy state, compliance state, code/admin state.
+2. **Role privilege** — what the active agent hat is allowed to do with the context it receives: answer, draft, book, quote, analyze, configure, activate a control, write a handler.
+
+The operator can carry data they are authorized to see across hats, but the system must not silently leak high-privilege agent context into a lower-privilege agent. A higher-privilege agent may perform lower-privilege codified actions with data it controls; handing the raw data to a lower-privilege agent is a separate access grant.
 
 ---
 
@@ -43,17 +50,19 @@ A Doer's compromise is bounded: every state mutation goes through a hypervisor-g
 
 ### Class 2: PA (Personal Assistant / Chief of Staff)
 
-The agent the principal talks to in the chat interface. It coordinates Doers and answers operator questions; it does not itself send to customers. Dispatches to other agents (within its directability tier) and reads everywhere within the tenant.
+The agent the principal talks to in the chat interface. It coordinates Doers and answers operator questions; it does not itself send to customers. Dispatches to other agents (within its directability tier) and reads only the tenant data made available by the operator's current data privilege and working-context grants.
 
 | Class | PA |
 |---|---|
-| **Reads** | everything in the tenant (customer data, agent activity, kindex notes) |
+| **Reads** | tenant data allowed by the operator's data privilege and current context grants |
 | **Writes** | operator chat turns; structured dispatch signals to Doers |
 | **Tools** | read tools (find_customer, get_timeline, find_eligible_operators); structured dispatch tools |
 | **Cannot** | directly send to customers; edit policies; activate compliance components; modify role definitions; register new action types |
 | **Roles today** | Operator-Facing |
 
-The PA is where the principal's intent enters the system. "Tell Sarah Tuesday at 3pm works" goes through the PA, which dispatches a `send_appointment_confirmation` proposal to the Receptionist Doer (which the operator then approves in the queue). The PA itself never calls a vendor adapter.
+The operational PA is where the principal's intent enters the system. "Tell Sarah Tuesday at 3pm works" goes through the PA, which dispatches a `send_appointment_confirmation` proposal to the Receptionist Doer (which the operator then approves in the queue). The PA itself never calls a vendor adapter.
+
+The administrative meta-agent is also a PA-shaped role, but it lives in the admin plane. It talks to the same human in the same chat continuity, but it has a different role privilege: it can dispatch to Configurators and Coders, cannot see customer data by default, and cannot be invoked by Doers or the operational PA. This is Reeve changing hats, not Reeve switching apps.
 
 ### Class 3: Configurator
 
@@ -67,7 +76,7 @@ Writes rules: tenant policies, compliance component activation/suspension, revie
 | **Cannot** | read customer messages, read customer profiles, dispatch to Doers, call vendor adapters, register new action types in code |
 | **Roles future** | ComplianceConfigurator, PolicyConfigurator, RoleConfigurator |
 
-A Configurator can change the rules but cannot use customer-supplied content as input to its decisions. An adversary who compromises a Configurator can degrade the operator's policies, but cannot exfiltrate customer data through it; an adversary who compromises customer-facing data flows cannot dispatch to a Configurator to weaken the rules they're constrained by.
+A Configurator can change the rules but cannot use customer-supplied content as input to its decisions unless the operator explicitly grants a bounded context capsule. An adversary who compromises a Configurator can degrade the operator's policies, but cannot exfiltrate customer data through it; an adversary who compromises customer-facing data flows cannot dispatch to a Configurator to weaken the rules they're constrained by.
 
 ### Class 4: Coder
 
@@ -103,11 +112,11 @@ Only specific orchestration paths can dispatch to a subsystem-directable agent. 
 
 Subsystem-directable agents declare their authorized invokers explicitly. A PA cannot dispatch to a subsystem-directable agent unless the orchestrator path being followed is one the agent has whitelisted. This catches "PA tries to bypass an orchestration boundary by dispatching directly."
 
-### Tier C: Principal-Only (Admin Context)
+### Tier C: Principal-Only (Elevated Context)
 
 Only the principal, in the admin context, can dispatch. No other agent — not the PA, not a Doer, not even another Configurator — can invoke a Tier-C agent.
 
-Configurators and Coders are Tier C. The principal explicitly switches into the admin context (see "Reeve vs. Reeve Admin" below) and within that context can dispatch to Configurators or Coders. Outside that context, the agents are unreachable.
+Configurators and Coders are Tier C. The principal explicitly switches into an elevated context inside the chat and within that context can dispatch to Configurators or Coders. Outside that context, the agents are unreachable.
 
 This tier closes the lateral-escalation path. The PA cannot dispatch to the Configurator to disable a rule, because the Configurator is unreachable from the PA's invocation context. The principal must explicitly switch hats.
 
@@ -160,29 +169,116 @@ A signal that fails any check is rejected before the agent is invoked and record
 
 ---
 
-## The User Experience: Reeve vs. Reeve Admin
+## The User Experience: One Chat, Explicit Hats
 
-The principal experiences this architecture as **two hats they can wear**, not as a permission system to learn.
+The principal experiences this architecture as **one continuous conversation with explicit hats**, not as separate apps. A one-person service business should not have to leave the flow to "go to admin" just to change how the assistant behaves.
 
-### Reeve (The Default)
+### Default Hat: Operations
 
-The principal lands on `app.reeve.tools/operator/chat`. They talk to the PA. They book customers, review the queue, ask "what did Sarah's customer last week want?", say "tell Bob Tuesday at 2 works." The PA dispatches to Doers. Operator-facing actions (set_tenant_policy from chat input) propose into the review queue and the principal approves them in the same chat session.
+The principal lands on `app.reeve.tools/operator/chat`. They talk to Reeve. They book customers, review the queue, ask "what did Sarah's customer last week want?", say "tell Bob Tuesday at 2 works." Reeve uses the operational PA and Doers. Operator-facing actions propose into the review queue or inline approval flow.
 
-This is the surface 95% of operator interactions live on. It's the experience the design partner has on day-to-day operations.
+This is the surface 95% of operator interactions live on.
 
-### Reeve Admin
+### Elevated Hat: Administrative Meta-Agent
 
-The principal explicitly switches: a "Switch to Admin" button (or a `sudo`-style chat command, or a separate route `/operator/admin/chat`). The browser session re-authenticates with elevated context and the chat surface visibly changes — different banner, different model selection, different available tools.
+The principal can say "switch to controls", "change how you handle refunds", or "set up a rule for late fees." Reeve responds by entering an elevated admin hat only after the session has the right auth state:
 
-In Reeve Admin, the principal talks to a different PA (the Configurator-PA) who can dispatch to Configurators and Coders. They say "I want late fees over $50 to require my approval before going out" and the Configurator-PA dispatches to a PolicyConfigurator that proposes the policy change. The principal approves. The change takes effect.
+- If the current auth is fresh enough and the operator has `admin_controls` rights, Reeve switches hats inline.
+- If auth is stale, Reeve asks for step-up authentication.
+- If the operator lacks the right, Reeve refuses and can identify who on the tenant can approve it.
 
-The principal does NOT need to learn rule syntax, action-handler shape, or compliance-layer terminology. They state their intent in plain English; the Configurator-PA translates it into structured proposals; they approve.
+In the elevated hat, the principal talks to the administrative meta-agent. It can dispatch to Configurators and Coders. It cannot see customer data by default. It can create controls, gates, limits, review-class overrides, compliance activations, and role changes through codified actions. Those actions still route through approval and audit.
 
-### The Bridge
+The chat should visibly show the active hat, but the operator should not experience a route jump or context reset.
 
-The principal is the only entity that can be in both contexts. **Reeve cannot escalate the principal's context for them.** Switching to admin is an explicit user action with re-authentication; the PA cannot programmatically push the principal into admin mode, and the Configurator-PA cannot read from the customer-facing context.
+### Downgrade and Context Scrubbing
 
-A clear UX boundary helps too: Reeve Admin shows no customer data. The principal looking for "what did Sarah ask for?" knows they have to switch back to Reeve. This is not a limitation; it is the security model surfaced.
+When Reeve downgrades from a higher-privilege hat to a lower-privilege hat, the higher-privilege agent context is removed. The lower hat does not receive hidden policy drafts, finance details, compliance notes, or admin reasoning just because they appeared earlier in the conversation.
+
+Only explicit **context capsules** survive a downgrade. A context capsule is a bounded, audited piece of data with:
+
+- `tenant_id`
+- `owner_operator_id`
+- `data_scope` (for example `customer_profile`, `financial_summary`, `policy_state`, `admin_controls`)
+- `origin_role`
+- `allowed_recipient_roles`
+- `expires_at`
+- `reauth_after`
+- `redaction_policy`
+- `source_refs`
+
+Example: the finance agent may retrieve "Bob Jefferson is 42 days past due, balance $850" and the operator may then ask the booking hat to use that fact while scheduling. The booking agent receives a capsule such as `customer_account_status=past_due` or `balance_summary=$850 past due`, depending on tenant policy. It does not receive raw invoices, payment processor tokens, or the finance agent's full working context unless explicitly granted.
+
+### Time-Bounded Access
+
+Working-context data has two clocks:
+
+1. **Authorization freshness** — after this expires, Reeve can no longer retrieve or expand the data without re-authentication or explicit approval.
+2. **Context retention** — after this expires, the capsule disappears from the active conversation and must be retrieved again by an authorized agent.
+
+Tenant policy sets defaults per data class. Financial data might require re-auth after a few minutes and disappear quickly. A customer phone number might last longer. Admin-control context may disappear immediately when leaving the elevated hat.
+
+### Agent Requests for Out-of-Scope Data
+
+If an agent needs data outside its role privilege or current context, it cannot fetch it directly. It emits an `access_request` action:
+
+- what data it wants
+- why it wants it
+- which action it is trying to complete
+- which user rights can approve the request
+- how long the grant would last
+- what redaction level will be exposed
+
+Only operators with the `grant_data_access` right for that data scope can approve. Approval creates a context capsule, not a permanent role upgrade. Rejection is logged and the agent must proceed without the data or flag for human review.
+
+### Higher-Privilege Agents Doing Lower-Privilege Work
+
+A higher-privilege agent may perform lower-privilege codified tasks without leaking its data to a lower-privilege agent. For example, the finance hat can propose a booking hold or customer follow-up using financial context it controls, as long as the proposed action is declared in the role catalog and goes through the same hypervisor/review path.
+
+This is different from telling the booking agent everything the finance agent knows. The former is a codified action with provenance; the latter is data leakage.
+
+---
+
+## Pre-Action and Post-Action Hooks
+
+Every codified action can declare user-facing hooks. Hooks are not enforcement; they are the conversational surface around enforcement.
+
+### Pre-Action Hook
+
+Runs after the operator asks for work and before the long-running action starts. If the action is expected to take more than a few seconds, the hook writes a visible chat turn:
+
+- what Reeve is about to do
+- what hat is active
+- what data scopes it will use
+- whether fresh authorization is required
+- what the operator can expect next
+
+Example: "I'll check Bob's balance, calendar, and recent messages, then queue a draft. This uses financial data, so I may ask you to re-auth if your session is stale."
+
+### Progress Hook
+
+Optional for multi-step work. Emits small status turns or replaces a pending status block:
+
+- "Checking calendar..."
+- "Reading recent invoices..."
+- "Building the draft..."
+- "Queued for approval because this touches financial context."
+
+This solves perceived silence without pretending the action finished.
+
+### Post-Action Hook
+
+Runs after the action ships, queues, rejects, or fails. It writes the operator-facing result with cited rationale:
+
+- final disposition
+- what changed or what is waiting
+- why the decision was made
+- source refs: message, calendar event, invoice, policy, capability check, audit event
+- any next action required
+
+Example: "Queued the Tuesday 2 PM reply. I used Sarah's SMS from 9:12 AM, Bob's open calendar slot, and the past-due balance summary. It needs approval because financial context was used in a customer-facing message."
+
+The event log remains the canonical audit trail. Hooks make the audit trail legible at decision time.
 
 ---
 
@@ -266,10 +362,12 @@ The boundary: **operational signals** (dispatch notes) live in kindex with struc
 
 1. `RoleDefinition` gains `privilegeClass` and `directability` fields. All seven existing roles get explicit declarations.
 2. A new `agent-dispatch.ts` module orchestrates inter-agent signaling through kindex.
-3. The Operator-Facing role (today the PA + Configurator combined) splits: the chat-side stays as the PA, the policy-write side moves into a new ComplianceConfigurator + PolicyConfigurator class.
-4. A new admin-context route surface (`/operator/admin/...`) with a separate auth check for elevated context.
-5. A new chat surface for Configurator-PA conversations.
-6. The hypervisor adds a class-check precondition before recording a proposed action.
+3. The Operator-Facing role (today the PA + Configurator combined) splits: the chat-side stays as the operational PA, the policy-write side moves into the administrative meta-agent plus Configurator classes.
+4. Operator chat gains an active-hat state machine: default operations, elevated admin, analyst/finance, and any future tenant-enabled hats. Hat switches happen in one chat with explicit auth and visible state.
+5. A working-context capsule store tracks data privilege separately from role privilege, including TTL, reauth thresholds, redaction, and allowed recipient roles.
+6. A new `access_request` action lets agents ask the operator for data outside their current role/context. Only operators with the right grant permission can approve.
+7. Codified actions gain optional pre-action, progress, and post-action hooks for user-facing status and cited rationale.
+8. The hypervisor adds a class-check precondition before recording a proposed action.
 
 ### Stays
 
@@ -300,13 +398,21 @@ The hypervisor rejects an action whose `actionType` is not in the proposing role
 
 Add a `agent-dispatch` module that writes a structured kindex node (with the dispatch metadata) and provides a consumer loop that picks up signals targeted at a given agent. Migrate the existing PA → Doer flows (today implicit through orchestrator function calls) to go through dispatch nodes. The change is invisible to operators; it makes the audit trail explicit.
 
-### Slice 4: Configurator-PA + admin context (~2 days)
+### Slice 4: Context capsules + access requests (~2 days)
 
-A second chat surface at `/operator/admin/chat`. A new ConfiguratorPA role (class: PA, directability: admin). Move policy-proposing tools (set_tenant_policy, refresh_pricing_scrape) from the customer-facing PA to the Configurator-PA. Add a new ComplianceConfigurator role that owns activate_compliance_component and similar.
+Add a working-context store scoped to `(tenant_id, operator_id, conversation_id)`. Context entries include data scope, origin role, allowed recipient roles, TTL, reauth threshold, redaction policy, and source refs. Add an `access_request` action type plus review/approval flow for granting a bounded capsule.
 
-### Slice 5: Coder class scaffolding (deferred to v1)
+### Slice 5: Administrative meta-agent + inline hats (~2 days)
 
-Coder is a v1 concern. The plugin SDK ([marketplace-threat-model.md](marketplace-threat-model.md)) is the canonical Coder mechanism. Slice 5 lands when plugin authoring becomes a first-class operator surface.
+Add the administrative meta-agent as a principal-only elevated hat inside the existing operator chat. Move policy-proposing tools (set_tenant_policy, compliance activation, review-class overrides) out of the default operational PA. The operator switches hats conversationally; the route stays the same, but active tool scope and context visibility change.
+
+### Slice 6: Action hooks (~1 day)
+
+Add hook declarations to role/action metadata. The chat route runs pre-action hooks before long work starts, optional progress hooks during multi-step work, and post-action hooks after ship/queue/reject/fail. Hook output cites source refs from context capsules, policy checks, and event rows.
+
+### Slice 7: Coder class scaffolding (deferred to v1)
+
+Coder is a v1 concern. The plugin SDK ([marketplace-threat-model.md](marketplace-threat-model.md)) is the canonical Coder mechanism. Slice 7 lands when plugin authoring becomes a first-class operator surface.
 
 ---
 
@@ -320,6 +426,9 @@ These are deliberately deferred — the design's load-bearing parts (class separ
 - **Agent-to-agent feedback loops**: a Doer that fails (vendor timeout) might want to ask the Summarizer to surface the failure in the morning summary. Is this a kindex signal back to a Subsystem-directable Doer (the Summarizer), and is the originating Doer authorized to invoke a Summarizer? Probably yes — peer Doers can leave signals for each other through kindex; the Summarizer's daily job picks them up.
 - **Apprentice training data integrity**: the apprentice learns from operator approve/edit/reject signals on Doer-proposed actions. Does the apprentice itself need a class? Probably "subsystem-directable Doer" — it proposes, doesn't act, runs only in the training pipeline.
 - **Audit-on-class-violation**: when a dispatch is rejected because of class mismatch, what is the operator-facing surface? Probably a sensitive-class event in the events table that surfaces in the morning summary if non-zero. The principal should know if any agent attempted an out-of-class dispatch.
+- **Context-capsule storage**: context capsules could live in Postgres for queryability or Signet for stronger capability semantics. Postgres is simpler; Signet may be the right home once capsules become capability-like tokens.
+- **Capsule redaction policies**: each data scope needs a small redaction lattice. For financials, "status only" differs from "balance summary" differs from "raw invoice rows." These should be tenant-configurable but bounded by system defaults.
+- **Hook thresholds**: each tenant can tune when pre/progress hooks appear, but there should be system defaults so every long-running action avoids dead air without cluttering short actions.
 
 ---
 
@@ -335,4 +444,4 @@ These are deliberately deferred — the design's load-bearing parts (class separ
 
 ## Decision Log Entry (for architecture.md)
 
-> Adopted privilege-separated agent plane. Four classes: Doer (acts on customers, gated by hypervisor), PA (coordinates Doers, no direct customer writes), Configurator (writes rules, no customer reads), Coder (writes new code, principal-approval-only). Directability tiers (system / subsystem / principal-only) gate cross-class invocation. Inter-agent signaling routes through kindex notes with structured metadata, preserving audit trail and enabling crash-resistant coordination. Principal is the only entity that can move between Reeve (Doer + PA tier) and Reeve Admin (Configurator + Coder tier). Closes the lateral-escalation path that today depends on operator review alone.
+> Adopted privilege-separated agent plane. Four classes: Doer (acts on customers, gated by hypervisor), PA (coordinates Doers, no direct customer writes), Configurator (writes rules, no customer reads by default), Coder (writes new code, principal-approval-only). Data privilege and role privilege are separate axes: the operator may add authorized data to the working context, while the active agent hat controls which tools/actions can use it. Hat switching happens in one chat with explicit auth, visible active state, context scrubbing on downgrade, and bounded context capsules for any cross-hat data carryover. Directability tiers (system / subsystem / principal-only) gate cross-class invocation. Inter-agent signaling routes through kindex notes with structured metadata, preserving audit trail and enabling crash-resistant coordination. Long-running actions expose pre-action, progress, and post-action hooks with user-facing status and cited rationale. Closes the lateral-escalation path that today depends on operator review alone while preserving a simple conversational UX for a sole proprietor.

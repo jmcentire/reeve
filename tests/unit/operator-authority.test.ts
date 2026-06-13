@@ -3,9 +3,11 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  canDecideOnAction,
   canProposeFinancialActions,
   canProposePolicyChanges,
   canProposeWorkActions,
+  canRequestDataAccess,
   canSeeCustomerMessages,
   canSeeFinancials,
   reviewQueueScopeFor,
@@ -51,6 +53,51 @@ describe('canProposeFinancialActions', () => {
     expect(canProposeFinancialActions('journeyman')).toBe(false);
     expect(canProposeFinancialActions('apprentice')).toBe(false);
     expect(canProposeFinancialActions('read_only')).toBe(false);
+  });
+});
+
+describe('canRequestDataAccess', () => {
+  it('lets active operator roles request access but excludes read_only', () => {
+    expect(canRequestDataAccess('owner')).toBe(true);
+    expect(canRequestDataAccess('journeyman')).toBe(true);
+    expect(canRequestDataAccess('apprentice')).toBe(true);
+    expect(canRequestDataAccess('bookkeeper')).toBe(true);
+    expect(canRequestDataAccess('read_only')).toBe(false);
+  });
+});
+
+describe('canDecideOnAction for access_request', () => {
+  it('uses the requested data scope, not just the action type', () => {
+    expect(
+      canDecideOnAction('bookkeeper', 'access_request', {
+        requestedScope: 'financial_summary',
+      }),
+    ).toBe(true);
+    expect(
+      canDecideOnAction('bookkeeper', 'access_request', {
+        requestedScope: 'customer_messages',
+      }),
+    ).toBe(false);
+    expect(
+      canDecideOnAction('journeyman', 'access_request', {
+        requestedScope: 'customer_messages',
+      }),
+    ).toBe(true);
+    expect(
+      canDecideOnAction('journeyman', 'access_request', {
+        requestedScope: 'financial_records',
+      }),
+    ).toBe(false);
+    expect(
+      canDecideOnAction('apprentice', 'access_request', {
+        requestedScope: 'customer_messages',
+      }),
+    ).toBe(false);
+    expect(
+      canDecideOnAction('owner', 'access_request', {
+        requestedScope: 'admin_controls',
+      }),
+    ).toBe(true);
   });
 });
 

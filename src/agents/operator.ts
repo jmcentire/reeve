@@ -14,6 +14,17 @@ import { fileURLToPath } from 'node:url';
 import { type JobMatchInput, rankCandidates } from '../domain/job-routing.js';
 import { canProposePolicyChanges } from '../domain/operator-authority.js';
 import {
+  type AgentHat,
+  type ContextCapsule,
+  buildAccessRequestPayload,
+  canOperatorUseHat,
+  defaultDataScopesForHat,
+  parseAgentHat,
+  parseDataScope,
+  parseRedactionPolicy,
+  scrubContextForHat,
+} from '../domain/privilege-context.js';
+import {
   type CatalogActionSpec,
   type CatalogToolSpec,
   registerRole,
@@ -36,6 +47,7 @@ import { listCustomers } from '../persistence/customers.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../persistence/operator-chat.js';
 import { listActiveOperatorsByRole } from '../persistence/operators.js';
 import { getOnboardingState } from '../persistence/tenant-onboarding.js';
+import { renderPostActionHook, renderPreActionHook } from './action-hooks.js';
 import { type ToolGateMap, filterToolsForRole, isToolAllowedForRole } from './role-gating.js';
 import type { AgentTool, AgentTransport, AgentTurnResult } from './runtime.js';
 
@@ -123,6 +135,58 @@ const PROPOSE_POLICY_TOOL: AgentTool = {
   },
 };
 
+const REQUEST_DATA_ACCESS_TOOL: AgentTool = {
+  name: 'request_data_access',
+  description:
+    'Queue an access_request when the active hat needs data outside its current data scope. Approval creates a bounded context capsule, not a permanent role upgrade. Use this instead of guessing or asking another hat to leak raw data.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      requestedScope: {
+        type: 'string',
+        enum: [
+          'public_business_profile',
+          'customer_profile',
+          'customer_messages',
+          'team_operations',
+          'financial_summary',
+          'financial_records',
+          'policy_state',
+          'admin_controls',
+        ],
+        description: 'The data scope needed to complete the current task.',
+      },
+      requestedForHat: {
+        type: 'string',
+        enum: ['operations', 'finance', 'admin'],
+        description: 'The active hat that should receive the bounded capsule after approval.',
+      },
+      reason: {
+        type: 'string',
+        description: 'Why this data is required. Keep it specific and auditable.',
+      },
+      intendedAction: {
+        type: 'string',
+        description: 'The task this data would unblock, e.g. "draft payment-aware booking reply".',
+      },
+      ttlMinutes: {
+        type: 'number',
+        description: 'Optional requested retention window in minutes.',
+      },
+      reauthMinutes: {
+        type: 'number',
+        description: 'Optional requested re-auth window in minutes.',
+      },
+      redactionPolicy: {
+        type: 'string',
+        enum: ['none', 'summary', 'status_only', 'counts_only'],
+        description: 'How much detail the receiving hat should see.',
+      },
+    },
+    required: ['requestedScope', 'requestedForHat', 'reason', 'intendedAction'],
+  },
+};
+
 const REFRESH_PRICING_SCRAPE_TOOL: AgentTool = {
   name: 'refresh_pricing_scrape',
   description:
@@ -193,6 +257,7 @@ const OPERATOR_TOOLS: readonly AgentTool[] = [
   GET_TIMELINE_TOOL,
   RENDER_CUSTOMER_PROFILE_TOOL,
   PROPOSE_POLICY_TOOL,
+  REQUEST_DATA_ACCESS_TOOL,
   FIND_ELIGIBLE_OPERATORS_TOOL,
   REFRESH_PRICING_SCRAPE_TOOL,
 ];
@@ -219,8 +284,19 @@ const OPERATOR_TOOL_GATES: ToolGateMap = new Map([
   [GET_TIMELINE_TOOL.name, 'see_customer_messages'],
   [RENDER_CUSTOMER_PROFILE_TOOL.name, 'see_customer_messages'],
   [PROPOSE_POLICY_TOOL.name, 'propose_policy'],
+  [REQUEST_DATA_ACCESS_TOOL.name, 'request_data_access'],
   [FIND_ELIGIBLE_OPERATORS_TOOL.name, 'always_available'],
   [REFRESH_PRICING_SCRAPE_TOOL.name, 'propose_financial'],
+]);
+
+const TOOL_HATS: ReadonlyMap<string, readonly AgentHat[]> = new Map([
+  [FIND_CUSTOMER_TOOL.name, ['operations']],
+  [GET_TIMELINE_TOOL.name, ['operations']],
+  [RENDER_CUSTOMER_PROFILE_TOOL.name, ['operations']],
+  [PROPOSE_POLICY_TOOL.name, ['admin']],
+  [REQUEST_DATA_ACCESS_TOOL.name, ['operations', 'finance', 'admin']],
+  [FIND_ELIGIBLE_OPERATORS_TOOL.name, ['operations']],
+  [REFRESH_PRICING_SCRAPE_TOOL.name, ['finance']],
 ]);
 
 // Exposed for tests + future agent surfaces that want to introspect
@@ -228,6 +304,35 @@ const OPERATOR_TOOL_GATES: ToolGateMap = new Map([
 // "owner has 6 tools, journeyman has 4"). Not a hot path.
 export function operatorToolsForRole(role: OperatorRole): readonly AgentTool[] {
   return filterToolsForRole(OPERATOR_TOOLS, OPERATOR_TOOL_GATES, role);
+}
+
+export function operatorToolsForRoleAndHat(
+  role: OperatorRole,
+  hat: AgentHat,
+): readonly AgentTool[] {
+  if (!canOperatorUseHat(role, hat)) return [];
+  return operatorToolsForRole(role).filter((tool) => isToolAllowedForHat(tool.name, hat));
+}
+
+function isToolAllowedForHat(toolName: string, hat: AgentHat): boolean {
+  return (TOOL_HATS.get(toolName) ?? ['operations', 'finance', 'admin']).includes(hat);
+}
+
+function renderHatPromptAddendum(activeHat: AgentHat, capsules: readonly ContextCapsule[]): string {
+  const defaultScopes = defaultDataScopesForHat(activeHat).join(', ');
+  const capsuleLines =
+    capsules.length === 0
+      ? 'No additional context capsules are active.'
+      : capsules
+          .map((capsule) => {
+            const sourceRefs =
+              capsule.sourceRefs.length === 0
+                ? 'no cited source refs'
+                : capsule.sourceRefs.map((ref) => ref.label ?? `${ref.kind}:${ref.id}`).join(', ');
+            return `- ${capsule.dataScope} (${capsule.redactionPolicy}); expires ${capsule.expiresAt.toISOString()}; sources: ${sourceRefs}; content: ${JSON.stringify(capsule.content)}`;
+          })
+          .join('\n');
+  return `## Active Hat\nYou are currently in the ${activeHat} hat. Default data scopes: ${defaultScopes}. Use only the tools provided by the runtime. Do not rely on hidden context from another hat.\n\n## Active Context Capsules\n${capsuleLines}`;
 }
 
 const READ_TOOL_CATALOG: readonly CatalogToolSpec[] = [
@@ -255,10 +360,29 @@ const ACTION_CATALOG: readonly CatalogActionSpec[] = [
     description: PROPOSE_POLICY_TOOL.description,
     inputSchema: PROPOSE_POLICY_TOOL.inputSchema,
   },
+  {
+    kind: 'action',
+    type: 'access_request',
+    reviewClass: 'sensitive',
+    category: 'data_access',
+    dispatch: 'shipper',
+    hooks: [
+      {
+        phase: 'post',
+        description:
+          'On approval, the access request creates a bounded context capsule with expiry, re-auth, redaction, and source refs.',
+      },
+    ],
+    name: REQUEST_DATA_ACCESS_TOOL.name,
+    description: REQUEST_DATA_ACCESS_TOOL.description,
+    inputSchema: REQUEST_DATA_ACCESS_TOOL.inputSchema,
+  },
 ];
 
 registerRole({
   id: 'operator-facing',
+  privilegeClass: 'pa',
+  directability: 'subsystem',
   description:
     'Talks with the operator. Synchronous chat for lookups (customers, timeline, eligible technicians) and configuration proposals. Mutating actions go through the same hypervisor as customer-facing roles — the operator approves their own proposals, which is the audit trail. Tool list is filtered per operator role; only owners see the propose_tenant_policy tool.',
   promptPath: 'src/agents/prompts/operator.md',
@@ -288,7 +412,7 @@ const RENDERING_TOOLS = new Set(['render_customer_profile', 'find_eligible_opera
 // call terminates the loop; the chat turn carries an action_id pointing
 // at the queued proposal so the operator can approve it from the review
 // queue (or, in 6c+, inline in the chat).
-const PROPOSAL_TOOLS = new Set(['propose_tenant_policy']);
+const PROPOSAL_TOOLS = new Set(['propose_tenant_policy', 'request_data_access']);
 
 // Tools that fire-and-forget a side effect (no view payload, no queued
 // action). The agent's call terminates the loop with the summary; the
@@ -327,6 +451,12 @@ export interface RunOperatorTurnArgs {
   // Appended to the operator agent's system prompt for this turn so the
   // model knows the user input has been rewritten.
   readonly registerSystemAddendum?: string;
+  // Optional active hat supplied by the chat route. When present, the
+  // runtime filters tools by both operator role and hat privilege. When
+  // omitted, legacy direct test callers get role-only filtering.
+  readonly activeHat?: AgentHat;
+  readonly hatSwitchNotice?: string;
+  readonly contextCapsules?: readonly ContextCapsule[];
 }
 
 export interface RunOperatorTurnResult {
@@ -346,10 +476,47 @@ async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOpera
     content: args.operatorMessage,
   });
 
+  const activeHat = args.activeHat ?? null;
+  if (activeHat && !canOperatorUseHat(args.operatorRole, activeHat)) {
+    await appendChatTurn(args.tenantId, {
+      operatorId: args.operatorId,
+      role: 'system',
+      content: `The ${activeHat} hat is not available to your role (${args.operatorRole}).`,
+      payload: { kind: 'hat_switch_denied', requestedHat: activeHat },
+    });
+    const agentTurn = await appendChatTurn(args.tenantId, {
+      operatorId: args.operatorId,
+      role: 'agent',
+      content: `I can’t switch into the ${activeHat} hat for the ${args.operatorRole} role. Ask the account owner to do that or grant access.`,
+      payload: { toolCallsMade: 0, activeHat },
+    });
+    return { operatorTurn, agentTurn, toolCallsMade: 0 };
+  }
+
+  if (args.hatSwitchNotice && activeHat) {
+    await appendChatTurn(args.tenantId, {
+      operatorId: args.operatorId,
+      role: 'system',
+      content: args.hatSwitchNotice,
+      payload: { kind: 'hat_switch', activeHat },
+    });
+  }
+
   const basePrompt = (await loadOperatorPrompt()).replace('{{operator_name}}', args.tenantName);
-  const prompt = args.registerSystemAddendum
-    ? `${basePrompt}\n\n${args.registerSystemAddendum}`
-    : basePrompt;
+  const visibleCapsules = activeHat
+    ? scrubContextForHat({
+        capsules: args.contextCapsules ?? [],
+        targetHat: activeHat,
+        operatorRole: args.operatorRole,
+        now: new Date(),
+      })
+    : (args.contextCapsules ?? []);
+  const promptAddenda = [
+    args.registerSystemAddendum,
+    activeHat ? renderHatPromptAddendum(activeHat, visibleCapsules) : null,
+  ].filter((part): part is string => typeof part === 'string' && part.length > 0);
+  const prompt =
+    promptAddenda.length > 0 ? `${basePrompt}\n\n${promptAddenda.join('\n\n')}` : basePrompt;
 
   // Build the conversational context: the most recent N turns including
   // the operator's just-appended message. The agent sees the actual
@@ -379,13 +546,16 @@ async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOpera
   let lastAgentText: string | null = null;
   let viewPayload: Readonly<Record<string, unknown>> | null = null;
   let proposedActionId: ActionId | null = null;
+  let actionHookPayload: Readonly<Record<string, unknown>> | null = null;
   let userText = transcript;
 
   // Hard gate: filter the tool list to only those the operator's role
   // is permitted to call. The model never sees tools outside its scope,
   // so most jailbreaks are structurally impossible. The dispatcher
   // check inside the loop is defense in depth.
-  const allowedTools = filterToolsForRole(OPERATOR_TOOLS, OPERATOR_TOOL_GATES, args.operatorRole);
+  const allowedTools = activeHat
+    ? operatorToolsForRoleAndHat(args.operatorRole, activeHat)
+    : filterToolsForRole(OPERATOR_TOOLS, OPERATOR_TOOL_GATES, args.operatorRole);
 
   for (let turn = 0; turn < MAX_TURNS; turn += 1) {
     const result: AgentTurnResult = await args.transport.run({
@@ -411,12 +581,16 @@ async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOpera
     // with a system chat turn explaining the rejection; the operator
     // sees the message in chat, the security event lands in the warn
     // log for post-mortem.
-    if (!isToolAllowedForRole(toolUse.toolName, OPERATOR_TOOL_GATES, args.operatorRole)) {
+    if (
+      !isToolAllowedForRole(toolUse.toolName, OPERATOR_TOOL_GATES, args.operatorRole) ||
+      (activeHat && !isToolAllowedForHat(toolUse.toolName, activeHat))
+    ) {
       logger.warn(
         {
           tenantId: args.tenantId,
           operatorId: args.operatorId,
           operatorRole: args.operatorRole,
+          activeHat,
           attemptedTool: toolUse.toolName,
         },
         'operator agent: rejected tool call out of role scope',
@@ -424,9 +598,9 @@ async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOpera
       await appendChatTurn(args.tenantId, {
         operatorId: args.operatorId,
         role: 'system',
-        content: `Tool '${toolUse.toolName}' is not available to your role (${args.operatorRole}); the request was not executed.`,
+        content: `Tool '${toolUse.toolName}' is not available to your current role/hat (${args.operatorRole}${activeHat ? `/${activeHat}` : ''}); the request was not executed.`,
       });
-      lastAgentText = `That request needed a tool I'm not authorized to use for the ${args.operatorRole} role. Ask your account owner if this should change.`;
+      lastAgentText = `That request needed a tool I'm not authorized to use for the ${args.operatorRole}${activeHat ? `/${activeHat}` : ''} context. Ask your account owner if this should change.`;
       break;
     }
 
@@ -458,12 +632,27 @@ async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOpera
     // background side effect (e.g. enqueue a pricing-bootstrap job)
     // and the agent's summary is the operator-visible reply.
     if (ACTION_ONLY_TOOLS.has(toolUse.toolName)) {
+      const preHook = renderPreActionHook({ toolName: toolUse.toolName, activeHat });
+      if (preHook) {
+        await appendChatTurn(args.tenantId, {
+          operatorId: args.operatorId,
+          role: 'system',
+          content: preHook.content,
+          payload: preHook.payload,
+        });
+      }
       const result = await runActionOnlyTool(
         args.tenantId,
         toolUse.toolName,
         toolUse.input,
         args.pricingBootstrapEnqueue,
       );
+      const postHook = renderPostActionHook({
+        toolName: toolUse.toolName,
+        activeHat,
+        outcome: result.summary.toLowerCase().includes("couldn't") ? 'blocked' : 'queued',
+      });
+      if (postHook) actionHookPayload = postHook.payload;
       lastAgentText = result.summary;
       break;
     }
@@ -482,6 +671,18 @@ async function runOperatorTurnInner(args: RunOperatorTurnArgs): Promise<RunOpera
 
   const payload: Record<string, unknown> = { toolCallsMade };
   if (viewPayload) payload.view = viewPayload;
+  if (activeHat) payload.activeHat = activeHat;
+  if (visibleCapsules.length > 0) {
+    payload.contextCapsules = visibleCapsules.map((capsule) => ({
+      id: capsule.id ?? null,
+      dataScope: capsule.dataScope,
+      redactionPolicy: capsule.redactionPolicy,
+      sourceRefs: capsule.sourceRefs,
+      expiresAt: capsule.expiresAt.toISOString(),
+      reauthAfter: capsule.reauthAfter.toISOString(),
+    }));
+  }
+  if (actionHookPayload) payload.actionHook = actionHookPayload;
 
   const agentTurn = await appendChatTurn(args.tenantId, {
     operatorId: args.operatorId,
@@ -785,12 +986,90 @@ async function runProposalTool(
   switch (name) {
     case 'propose_tenant_policy':
       return proposeTenantPolicy(tenantId, input, proposerRole);
+    case 'request_data_access':
+      return proposeAccessRequest(tenantId, input, proposerRole);
     default:
       return {
         summary: `I tried to propose ${name} but I don't know how.`,
         actionId: null,
       };
   }
+}
+
+async function proposeAccessRequest(
+  tenantId: TenantId,
+  input: Readonly<Record<string, unknown>>,
+  proposerRole: OperatorRole,
+): Promise<ProposalResult> {
+  const requestedScope = parseDataScope(input.requestedScope);
+  const requestedForHat = parseAgentHat(input.requestedForHat);
+  const requestedByHat = parseAgentHat(input.requestedByHat) ?? requestedForHat;
+  const reason = readString(input.reason);
+  const intendedAction = readString(input.intendedAction);
+  const redactionPolicy = parseRedactionPolicy(input.redactionPolicy) ?? undefined;
+  if (!requestedScope || !requestedForHat || !requestedByHat || !reason || !intendedAction) {
+    return {
+      summary:
+        'I couldn’t queue that access request — I needed a valid data scope, target hat, reason, and intended action.',
+      actionId: null,
+    };
+  }
+  const ttlMinutes = readNumber(input.ttlMinutes);
+  const reauthMinutes = readNumber(input.reauthMinutes);
+  const payload: Record<string, unknown> = {
+    ...buildAccessRequestPayload({
+      requestedScope,
+      requestedByHat,
+      requestedForHat,
+      reason,
+      intendedAction,
+      ...(ttlMinutes !== null ? { ttlMs: ttlMinutes * 60_000 } : {}),
+      ...(reauthMinutes !== null ? { reauthMs: reauthMinutes * 60_000 } : {}),
+      ...(redactionPolicy ? { redactionPolicy } : {}),
+    }),
+  };
+
+  const actionType = 'access_request';
+  const reviewClass: ReviewClass = classifyAction({
+    actionType,
+    payload,
+    proposerRole,
+  });
+  const phase = await getCurrentPhase(tenantId, actionType);
+  const { decision } = await decideWithPolicies({
+    tenantId,
+    actionType,
+    reviewClass,
+    confidence: 1,
+    phase,
+    payload,
+    signetPreflight: { allowed: true },
+  });
+  const action = await createAction(tenantId, {
+    proposedBy: 'operator-facing',
+    actionType,
+    reviewClass,
+    confidence: 1,
+    payload,
+    rationale: {
+      hypervisor_decision: decision.kind,
+      hypervisor_reason: decision.reason,
+      origin: 'operator_chat',
+      requested_scope: requestedScope,
+      requested_for_hat: requestedForHat,
+    },
+    disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
+  });
+  if (decision.kind === 'reject') {
+    return {
+      summary: `I couldn’t queue that access request — ${decision.reason}.`,
+      actionId: action.id,
+    };
+  }
+  return {
+    summary: `Queued access request for ${requestedScope} in the ${requestedForHat} hat. Approval creates a bounded context capsule.`,
+    actionId: action.id,
+  };
 }
 
 async function proposeTenantPolicy(

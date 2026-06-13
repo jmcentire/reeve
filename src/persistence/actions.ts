@@ -3,7 +3,7 @@
 // The hypervisor decides ship/queue/reject; this module records the
 // decision and tracks the operator's eventual disposition.
 
-import { actionCategoriesVisibleToRole, actionCategoryFor } from '../domain/operator-authority.js';
+import { actionCategoryFor, canViewActionForRole } from '../domain/operator-authority.js';
 import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
 import type { ReviewClass } from '../hypervisor/index.js';
 import { mirrorPendingActionToWitness } from '../observability/witness/mirror.js';
@@ -251,12 +251,12 @@ export async function listPendingActionsForRole(
   viewerOperatorId: OperatorId,
   options: ListPendingActionsOptions = {},
 ): Promise<readonly Action[]> {
-  const visible = new Set(actionCategoriesVisibleToRole(role));
   const all = await listPendingActions(tenantId, options);
   return all.filter((a) => {
-    if (!visible.has(actionCategoryFor(a.actionType))) return false;
+    if (!canViewActionForRole(role, a.actionType, a.payload)) return false;
     if (role === 'apprentice') return a.assignedOperatorId === viewerOperatorId;
     if (role === 'journeyman') {
+      if (actionCategoryFor(a.actionType) !== 'work') return true;
       return a.assignedOperatorId === null || a.assignedOperatorId === viewerOperatorId;
     }
     return true;

@@ -44,6 +44,15 @@ describe('role-catalog inventory', () => {
     }
   });
 
+  it('every role declares privilege class and directability', () => {
+    const classes = new Set(['doer', 'pa', 'configurator', 'coder']);
+    const directability = new Set(['system', 'subsystem', 'principal_only']);
+    for (const role of listRoles()) {
+      expect(classes.has(role.privilegeClass), `${role.id} privilegeClass`).toBe(true);
+      expect(directability.has(role.directability), `${role.id} directability`).toBe(true);
+    }
+  });
+
   it('every role declares at least one tool, action, or constraint', () => {
     // Summarizer has zero tools and zero actions but at least one
     // constraint; the catalog should never have a fully empty role.
@@ -127,6 +136,9 @@ describe('findRoleForAction', () => {
 
     const operator = findRoleForAction('set_tenant_policy');
     expect(operator?.id).toBe('operator-facing');
+
+    const accessRequest = findRoleForAction('access_request');
+    expect(accessRequest?.id).toBe('operator-facing');
   });
 
   it('returns null for action types no role declares', () => {

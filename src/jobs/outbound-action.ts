@@ -17,6 +17,7 @@
 import type { TenantEmailSender } from '../adapters/email/tenant-sender-interface.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
 import { evaluateShipTimeGates } from '../compliance/ship-time-gates.js';
+import { canGrantDataAccess, parseDataScope } from '../domain/privilege-context.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { checkPolicies } from '../hypervisor/policies.js';
 import { logger } from '../observability/logger.js';
@@ -30,6 +31,8 @@ import {
 } from '../persistence/actions.js';
 import { cancelBooking, createBooking, rescheduleBooking } from '../persistence/bookings.js';
 import { getConversationById } from '../persistence/conversations.js';
+import { createCapsuleFromAccessRequestAction } from '../persistence/operator-context-capsules.js';
+import { getOperatorById } from '../persistence/operators.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 
 export interface ShipOutboundArgs {
@@ -328,6 +331,28 @@ async function shipTenantPolicy(action: Action): Promise<void> {
   await markActionShipped(action.tenantId as TenantId, action.id, action.id);
 }
 
+async function shipAccessRequest(action: Action): Promise<void> {
+  if (!action.operatorId) {
+    throw new Error(`access_request ${action.id} missing approving operator`);
+  }
+  const payload = (action.payloadFinal ?? action.payload) as Record<string, unknown>;
+  const requestedScope = parseDataScope(payload.requestedScope);
+  if (!requestedScope) {
+    throw new Error(`access_request ${action.id} missing valid requestedScope`);
+  }
+  const approver = await getOperatorById(action.tenantId as TenantId, action.operatorId);
+  if (!approver) {
+    throw new Error(`access_request ${action.id} approving operator not found`);
+  }
+  if (!canGrantDataAccess(approver.role, requestedScope)) {
+    throw new Error(
+      `access_request ${action.id} approver role ${approver.role} cannot grant ${requestedScope}`,
+    );
+  }
+  const capsule = await createCapsuleFromAccessRequestAction(action);
+  await markActionShipped(action.tenantId as TenantId, action.id, capsule.id);
+}
+
 async function shipEmailReply(action: Action, sender: TenantEmailSender): Promise<void> {
   // payload_final wins when present (operator edited the draft); else
   // we ship the original payload.
@@ -413,6 +438,11 @@ registerActionHandler('send_sms_reply', async (action, deps) => {
 
 registerActionHandler('set_tenant_policy', async (action) => {
   await shipTenantPolicy(action);
+  return { kind: 'shipped' };
+});
+
+registerActionHandler('access_request', async (action) => {
+  await shipAccessRequest(action);
   return { kind: 'shipped' };
 });
 

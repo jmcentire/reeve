@@ -77,6 +77,8 @@ const READ_TOOL_CATALOG: readonly CatalogToolSpec[] = [
 
 registerRole({
   id: 'logistics',
+  privilegeClass: 'doer',
+  directability: 'system',
   description:
     "Picks the technician for a job. Wraps the routing kernel's hard filters (certifications, categories, distance) with soft signals (customer continuity, operator load, apprentice growth). Recommends an assignment; the caller persists it on the action that triggered the routing.",
   promptPath: 'src/agents/prompts/logistics.md',

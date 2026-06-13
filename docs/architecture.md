@@ -229,6 +229,16 @@ Phase model integrates with capability scope:
 - **Phase 2**: write tokens issued; each write is also surfaced for after-the-fact review.
 - **Phase 3**: write tokens issued more freely, with spot-check sampling and review-class-specific gates.
 
+### Interactive Privilege and Working Context
+
+Reeve separates **data privilege** from **role privilege**. Data privilege is what the authenticated operator is allowed to see or place into the current working context. Role privilege is what the active agent hat can do: answer, draft, book, quote, analyze, configure controls, or write new behavior.
+
+The operator should experience this as one chat with explicit hats, not as separate apps. Reeve can switch from operations to finance, analyst, or administrative meta-agent modes inside the conversation after verifying that the operator has the right authority and that the auth freshness window still holds.
+
+Downgrading from a higher-privilege hat scrubs hidden higher-privilege context. Only explicit, audited context capsules can carry data across hats. Capsules are tenant-scoped, operator-owned, time-bounded, redacted by policy, and restricted to allowed recipient roles. Agents that need data outside their current scope emit an access-request action; only an operator with grant rights for that data scope can approve it.
+
+Every codified action may also declare pre-action, progress, and post-action hooks. Long-running work uses these hooks to avoid dead air in chat and to return cited, user-facing rationale after the action ships, queues, rejects, or fails.
+
 ## Channel Adapters
 
 Each external channel is implemented behind an adapter interface. The domain core never imports a vendor SDK directly.

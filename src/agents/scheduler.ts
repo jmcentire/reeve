@@ -275,6 +275,8 @@ const ACTION_CATALOG: readonly CatalogActionSpec[] = [
 
 registerRole({
   id: 'scheduler',
+  privilegeClass: 'doer',
+  directability: 'system',
   description:
     "Plans the operator's day. Slots new bookings, reschedules or cancels existing ones, and proposes supplier pickup runs when the worker needs to grab parts before an appointment. The DB enforces no-overlap; the agent layers route clustering, break honoring, and inventory awareness on top.",
   promptPath: 'src/agents/prompts/scheduler.md',

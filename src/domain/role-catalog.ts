@@ -31,6 +31,7 @@
 //     before activating the plugin (task #55)
 
 import type { ActionCategory } from './operator-authority.js';
+import type { AgentDirectability, AgentPrivilegeClass } from './privilege-context.js';
 
 // The four severity classes from architecture.md, redeclared here so
 // domain/ doesn't depend on hypervisor/. Stays in lockstep with
@@ -59,6 +60,12 @@ export interface CatalogToolSpec {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: Readonly<Record<string, unknown>>;
+}
+
+export interface CatalogActionHookSpec {
+  readonly phase: 'pre' | 'progress' | 'post';
+  readonly expectedDurationMs?: number;
+  readonly description: string;
 }
 
 // Dispatch mechanism: where this action's side effect actually
@@ -90,6 +97,10 @@ export interface CatalogActionSpec {
   // Where the side effect runs. Determines which registry the
   // catalog parity test consults to verify the action is wired up.
   readonly dispatch: ActionDispatch;
+  // Optional operator-facing hook declarations. Hooks are status and
+  // rationale surfaces around an action, not enforcement. Enforcement
+  // remains in role gates, Signet, tenant policy, hypervisor, and DB.
+  readonly hooks?: readonly CatalogActionHookSpec[];
   // The agent-facing tool spec the LLM sees. Same shape as
   // CatalogToolSpec; the difference between a read tool and an
   // action tool is whether the proposal goes through the hypervisor.
@@ -122,6 +133,8 @@ export type RoleId =
 
 export interface RoleDefinition {
   readonly id: RoleId;
+  readonly privilegeClass: AgentPrivilegeClass;
+  readonly directability: AgentDirectability;
   // Operator-readable. Surfaced in "what can this role do?" UI views.
   readonly description: string;
   // Path (URL form, NodeNext-style) to the role's prompt. Optional —
