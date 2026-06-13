@@ -77,9 +77,18 @@ describe('RLS meta-guard: every tenant_id table is force-RLS-protected', () => {
                 -- references the fail-closed tenant function. This rejects
                 -- the old fail-OPEN current_setting(...) shape that caused
                 -- GAP-F-004.
+                -- Match the fail-CLOSED function CALL app_current_tenant_id()
+                -- via POSIX regex. A plain LIKE '%app_current_tenant_id%' is
+                -- WRONG: in LIKE the underscore is a single-char wildcard, so
+                -- that pattern also matches the raw fail-OPEN setting name
+                -- 'app.current_tenant_id' (the '_' matching the '.'), which
+                -- would let a fail-open policy falsely satisfy this guard. The
+                -- regex treats '_' literally and requires the '()' call, so the
+                -- raw current_setting('app.current_tenant_id', true) form does
+                -- NOT match. Regression-tested below.
                 AND (
-                  pg_get_expr(p.polqual, p.polrelid) LIKE '%app_current_tenant_id%'
-                  OR pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%app_current_tenant_id%'
+                  pg_get_expr(p.polqual, p.polrelid) ~ 'app_current_tenant_id\(\)'
+                  OR pg_get_expr(p.polwithcheck, p.polrelid) ~ 'app_current_tenant_id\(\)'
                 )
            ) AS has_tenant_policy
          FROM pg_class c
@@ -224,6 +233,46 @@ describe('RLS meta-guard: every tenant_id table is force-RLS-protected', () => {
       const tenantTables = new Set(result.rows.map((r) => r.relname));
       const stale = [...RLS_EXEMPT_TENANT_TABLES].filter((t) => !tenantTables.has(t));
       expect(stale, `Stale RLS exemptions (table gone or lost tenant_id): ${stale}`).toEqual([]);
+    } finally {
+      client.release();
+    }
+  });
+
+  it('the tenant-policy predicate accepts the fail-CLOSED function but REJECTS the raw fail-OPEN setting (regression: LIKE-underscore wildcard)', async () => {
+    // The has_tenant_policy predicate must accept ONLY the fail-closed
+    // app_current_tenant_id() function call — never the raw fail-OPEN
+    // current_setting('app.current_tenant_id', true) form. The original guard
+    // used LIKE '%app_current_tenant_id%'; because '_' is a single-char
+    // wildcard in LIKE, that pattern ALSO matched 'app.current_tenant_id' (the
+    // '_' matching the '.'), so a fail-open policy would have FALSELY satisfied
+    // the guard. We feed both canonical rendered policy expressions through the
+    // OLD LIKE and the NEW regex and prove the regex closes the hole.
+    const pool = getPool();
+    const client = await pool.connect();
+    try {
+      const result = await client.query<{
+        shape: string;
+        old_like: boolean;
+        new_regex: boolean;
+      }>(
+        `SELECT
+           shape,
+           expr LIKE '%app_current_tenant_id%' AS old_like,
+           expr ~ 'app_current_tenant_id\\(\\)' AS new_regex
+         FROM (VALUES
+           ('fail_closed', '(tenant_id = app_current_tenant_id())'),
+           ('fail_open',   '(tenant_id = (current_setting(''app.current_tenant_id''::text, true))::uuid)')
+         ) AS t(shape, expr)`,
+      );
+      const byShape = new Map(result.rows.map((r) => [r.shape, r]));
+
+      // Fail-closed function call: satisfies the guard (it always did).
+      expect(byShape.get('fail_closed')?.new_regex).toBe(true);
+
+      // Fail-OPEN raw setting: the OLD LIKE FALSELY matched it (the bug)...
+      expect(byShape.get('fail_open')?.old_like).toBe(true);
+      // ...but the NEW regex correctly REJECTS it (the fix).
+      expect(byShape.get('fail_open')?.new_regex).toBe(false);
     } finally {
       client.release();
     }
