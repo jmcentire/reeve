@@ -11,6 +11,7 @@ export {
   foldObservations,
 } from './aggregator.js';
 export { runAggregatorOnce, type AggregatorRunResult } from './runner.js';
+export { runStackHealthProbe, type StackHealthProbeResult } from './probe.js';
 export type {
   ComponentState,
   DegradedMode,

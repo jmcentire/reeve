@@ -9,7 +9,7 @@
 // application code.
 
 import pg from 'pg';
-import { afterEach, beforeAll } from 'vitest';
+import { afterEach, beforeAll, beforeEach } from 'vitest';
 import type { Tenant, TenantId } from '../../../src/domain/types.js';
 import { tenantId as toTenantId } from '../../../src/domain/types.js';
 import { installStackAdapters } from '../../../src/observability/stack-adapters.js';
@@ -173,6 +173,29 @@ async function truncateAllOncePerProcess(): Promise<void> {
   }
 }
 
+// GAP-F-008: reset the global system_mode singleton to a fresh 'safe'
+// row before each test. system_mode is a single global row (NOT
+// tenant-scoped, so cleanupTestTenants doesn't touch it). Now that the
+// degraded-mode state machine is load-bearing in the ship + decision
+// paths and the readonly middleware, a test that deliberately drives the
+// singleton into emergency-readonly / manual-only / stale would poison
+// every subsequent test that ships or decides. Resetting it here (via the
+// privileged cleanup pool) gives each test a healthy default; tests that
+// want a specific mode set it in their own beforeEach/body, which runs
+// after this one. Backdates nothing — derived_at = now() so it's fresh.
+async function resetSystemModeSingleton(): Promise<void> {
+  const pool = getCleanupPool();
+  await pool.query(
+    `INSERT INTO system_mode (id, mode, stack_state, derived_at, derived_by)
+       VALUES ('current', 'safe', '{}'::jsonb, now(), 'test-hook-reset')
+     ON CONFLICT (id) DO UPDATE
+       SET mode = 'safe',
+           stack_state = '{}'::jsonb,
+           derived_at = now(),
+           derived_by = 'test-hook-reset'`,
+  );
+}
+
 // Each test file using these helpers should call this at top level.
 export function registerTestHooks(): void {
   beforeAll(async () => {
@@ -192,6 +215,9 @@ export function registerTestHooks(): void {
     } finally {
       client.release();
     }
+  });
+  beforeEach(async () => {
+    await resetSystemModeSingleton();
   });
   afterEach(async () => {
     await cleanupTestTenants();

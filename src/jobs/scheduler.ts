@@ -20,10 +20,11 @@ import {
   createNotificationPublisher,
 } from '../notifications/publisher.js';
 import { logger } from '../observability/logger.js';
+import { reconcileStaleOperations } from '../observability/operations/index.js';
 import { getSignet } from '../signet/stub.js';
 import { draftPendingMessages } from './draft-inbound.js';
 import { runMorningSummaryCycle } from './morning-summary.js';
-import { shipOutboundActions } from './outbound-action.js';
+import { registerOutboundShipReconciler, shipOutboundActions } from './outbound-action.js';
 import { pollAllTenantsForCalendar } from './poll-calendar.js';
 import { pollAllTenantsForEmail } from './poll-gmail.js';
 import {
@@ -33,6 +34,7 @@ import {
 } from './pricing-bootstrap-from-onboarding.js';
 import { shipEventsToChronicler } from './ship-to-chronicler.js';
 import { attestEventsToTessera } from './ship-to-tessera.js';
+import { verifyAllTenantChains } from './verify-event-chains.js';
 
 const GMAIL_CYCLE_NAME = 'reeve.poll-gmail-all-tenants';
 const CALENDAR_CYCLE_NAME = 'reeve.poll-calendar-all-tenants';
@@ -42,6 +44,17 @@ const MORNING_SUMMARY_CYCLE_NAME = 'reeve.morning-summary';
 const CHRONICLER_SHIP_CYCLE_NAME = 'reeve.ship-to-chronicler';
 const TESSERA_ATTEST_CYCLE_NAME = 'reeve.attest-to-tessera';
 const TESSERA_ATTEST_CRON = '*/5 * * * *'; // every 5 minutes
+// GAP-F-014: reconcile stranded intent/in_flight operation_manifest rows.
+const RECONCILE_CYCLE_NAME = 'reeve.reconcile-stale-operations';
+const RECONCILE_CRON = '*/2 * * * *'; // every 2 minutes
+// Reconcile rows whose updated_at is older than this. Must exceed the
+// longest legitimate in-flight window (a slow vendor call) so we never
+// reconcile a row that an owner is still actively working.
+const RECONCILE_OLDER_THAN_MS = 5 * 60_000; // 5 minutes
+// GAP-F-011: verify each tenant's audit hash chain on a cron and alarm
+// on tamper.
+const CHAIN_VERIFY_CYCLE_NAME = 'reeve.verify-event-chains';
+const CHAIN_VERIFY_CRON = '*/30 * * * *'; // every 30 minutes
 const DEFAULT_CRON = '* * * * *'; // every minute
 // Morning summary fires at the top of each quarter hour. Tenant-local
 // 6 AM lands in the 06:00–06:14 window for everyone, regardless of
@@ -68,6 +81,10 @@ export interface StartSchedulerOptions {
   readonly draftCron?: string;
   // Override the morning-summary cron (tests). Default: every 15 minutes.
   readonly morningSummaryCron?: string;
+  // GAP-F-014: override the reconcile cron (tests). Default: every 2 min.
+  readonly reconcileCron?: string;
+  // GAP-F-011: override the chain-verify cron (tests). Default: every 30 min.
+  readonly chainVerifyCron?: string;
 }
 
 export async function startScheduler(options: StartSchedulerOptions = {}): Promise<void> {
@@ -149,6 +166,14 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
         throw err;
       }
     });
+
+    // GAP-F-014: wire the reconciler's re-ship path with the SAME senders
+    // the OUTBOUND_CYCLE uses, so a reconciled (not_started) ship runs
+    // through the same gate chain + idempotency key — no double-send, no
+    // gate bypass. Only available when google oauth is configured (that's
+    // when gmailSender exists); without it the ship op's reconcile
+    // execute() refuses to re-ship, which is the safe default.
+    registerOutboundShipReconciler({ emailSender: gmailSender, signet });
   } else {
     logger.info('GCP OAuth not configured; google scheduler cycles disabled');
   }
@@ -211,6 +236,8 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await ensureQueue(MORNING_SUMMARY_CYCLE_NAME);
   await ensureQueue(CHRONICLER_SHIP_CYCLE_NAME);
   await ensureQueue(TESSERA_ATTEST_CYCLE_NAME);
+  await ensureQueue(RECONCILE_CYCLE_NAME);
+  await ensureQueue(CHAIN_VERIFY_CYCLE_NAME);
 
   await boss.work(MORNING_SUMMARY_CYCLE_NAME, async () => {
     const start = Date.now();
@@ -256,12 +283,62 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     }
   });
 
+  // GAP-F-014: reconcile stranded intent/in_flight operation_manifest rows.
+  // Drains rows whose owner died mid-operation (crash between the vendor
+  // call and the local commit) using each op kind's registered recovery
+  // strategy. The ship + provision kinds are check_then_retry: a probe
+  // decides done / not_started / quarantine, so a stranded row safely
+  // completes or retries WITHOUT a double side effect.
+  await boss.work(RECONCILE_CYCLE_NAME, async () => {
+    const start = Date.now();
+    try {
+      const reports = await reconcileStaleOperations({ olderThanMs: RECONCILE_OLDER_THAN_MS });
+      if (reports.length > 0) {
+        logger.info(
+          { reconciled: reports.length, duration_ms: Date.now() - start },
+          'reconcile cycle complete',
+        );
+      }
+    } catch (err) {
+      logger.error({ err }, 'reconcile cycle failed at the top level');
+      throw err;
+    }
+  });
+
+  // GAP-F-011: verify every tenant's audit hash chain. Emits an immutable
+  // audit event + structured error log on any tamper finding.
+  await boss.work(CHAIN_VERIFY_CYCLE_NAME, async () => {
+    const start = Date.now();
+    try {
+      const result = await verifyAllTenantChains();
+      if (result.tamperedCount > 0 || result.errored > 0) {
+        logger.warn(
+          { ...result, reports: undefined, duration_ms: Date.now() - start },
+          'chain-verify cycle found tampered or unverifiable chains',
+        );
+      } else {
+        logger.info(
+          {
+            tenantsChecked: result.tenantsChecked,
+            duration_ms: Date.now() - start,
+          },
+          'chain-verify cycle complete',
+        );
+      }
+    } catch (err) {
+      logger.error({ err }, 'chain-verify cycle failed at the top level');
+      throw err;
+    }
+  });
+
   const gmailCron = options.gmailCron ?? DEFAULT_CRON;
   const calendarCron = options.calendarCron ?? DEFAULT_CRON;
   const outboundCron = options.outboundCron ?? DEFAULT_CRON;
   const draftCron = options.draftCron ?? DEFAULT_CRON;
   const morningSummaryCron = options.morningSummaryCron ?? MORNING_SUMMARY_CRON;
   const chroniclerShipCron = options.chroniclerShipCron ?? DEFAULT_CRON;
+  const reconcileCron = options.reconcileCron ?? RECONCILE_CRON;
+  const chainVerifyCron = options.chainVerifyCron ?? CHAIN_VERIFY_CRON;
   if (hasGoogleOauth) {
     await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
     await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
@@ -273,6 +350,27 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await boss.schedule(MORNING_SUMMARY_CYCLE_NAME, morningSummaryCron);
   await boss.schedule(CHRONICLER_SHIP_CYCLE_NAME, chroniclerShipCron);
   await boss.schedule(TESSERA_ATTEST_CYCLE_NAME, TESSERA_ATTEST_CRON);
+  await boss.schedule(RECONCILE_CYCLE_NAME, reconcileCron);
+  await boss.schedule(CHAIN_VERIFY_CYCLE_NAME, chainVerifyCron);
+
+  // GAP-F-014: also reconcile ONCE on startup. A crash that left
+  // in_flight rows shouldn't wait a full cron interval for recovery; the
+  // first thing a freshly-booted poller does is drain whatever the dead
+  // process stranded. Best-effort — a failure here is logged but does not
+  // block scheduler startup (the cron will retry).
+  reconcileStaleOperations({ olderThanMs: RECONCILE_OLDER_THAN_MS })
+    .then((reports) => {
+      if (reports.length > 0) {
+        logger.info(
+          { reconciled: reports.length },
+          'startup reconcile drained stranded operations',
+        );
+      }
+    })
+    .catch((err) => {
+      logger.error({ err }, 'startup reconcile failed (non-fatal; cron will retry)');
+    });
+
   logger.info(
     {
       gmailCron,
@@ -282,6 +380,8 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
       morningSummaryCron,
       chroniclerShipCron,
       tesseraAttestCron: TESSERA_ATTEST_CRON,
+      reconcileCron,
+      chainVerifyCron,
       googleCyclesArmed: hasGoogleOauth,
       agentCyclesArmed: hasAnthropic,
     },

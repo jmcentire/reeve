@@ -27,13 +27,16 @@ import { checkPolicies } from '../hypervisor/policies.js';
 import { logger } from '../observability/logger.js';
 import {
   OperationOwnershipLost,
+  type RecoveryProbeOutcome,
   recordOperation,
   registerOperation,
 } from '../observability/operations/index.js';
 import { enrichErrorWithPact, withPactKey } from '../observability/sentinel.js';
+import { getSystemMode } from '../observability/stack-health/index.js';
 import {
   type Action,
   type ActionId,
+  getActionById,
   listShippableActions,
   markActionFailed,
   markActionShipped,
@@ -67,11 +70,18 @@ import {
 // reconciler (F-014) drains rather than the next OUTBOUND_CYCLE tick
 // re-shipping a duplicate.
 //
-// Recovery is `quarantine` for now: until F-014 wires a real
-// reconcile/check, a stranded in_flight ship goes to human review rather
-// than being blindly re-executed. The idempotency keys threaded to the
-// vendors (GAP-F-007) make a future idempotent_retry safe, but that is
-// F-014's call to make.
+// GAP-F-014: recovery is `check_then_retry`. A stranded in_flight ship is
+// reconciled by reading the LOCAL action row (the authoritative "did the
+// side effect commit" signal): markActionShipped sets shipped_at +
+// external_send_id atomically with the action_shipped event, so
+// shipped_at != null means the vendor call AND the local commit both
+// happened → 'done', no re-send. If the action is still approved/edited
+// and un-shipped, the crash was BEFORE the commit; re-running execute()
+// is safe because the vendor adapters dedupe on the deterministic
+// idempotency key (= shipOpId, threaded in GAP-F-007), so a second call
+// for an already-sent message is a vendor-side no-op (no double-send).
+// Terminal/foreign states (rejected/failed/missing) → quarantine for a
+// human rather than guessing.
 export const OUTBOUND_SHIP_OP_KIND = 'reeve.outbound.action.ship';
 
 // Stable op id for an action's ship. Doubles as the idempotency key
@@ -79,6 +89,103 @@ export const OUTBOUND_SHIP_OP_KIND = 'reeve.outbound.action.ship';
 // retry of the same action produces the same key.
 export function shipOpId(actionId: ActionId): string {
   return `ship:${actionId}`;
+}
+
+// GAP-F-014: parse the manifest payload back into the (tenantId, actionId)
+// the reconciler needs. The payload was written by shipOne as
+// { actionId, actionType }; the manifest row also carries tenantId.
+function readShipPayload(payload: Readonly<Record<string, unknown>>): {
+  tenantId: TenantId;
+  actionId: ActionId;
+} | null {
+  const actionId = payload.actionId;
+  const tenantId = payload.tenantId;
+  if (typeof actionId !== 'string') return null;
+  // tenantId is threaded onto the payload at reconcile time (see the
+  // recovery execute/check below); fall back to undefined → caller
+  // quarantines if absent.
+  if (typeof tenantId !== 'string') return null;
+  return { tenantId: tenantId as TenantId, actionId: actionId as ActionId };
+}
+
+// GAP-F-014: the check_then_retry probe for a stranded ship. Reads the
+// local action row and decides whether the side effect already landed.
+export async function probeShipRecovery(
+  payload: Readonly<Record<string, unknown>>,
+): Promise<RecoveryProbeOutcome> {
+  const parsed = readShipPayload(payload);
+  if (!parsed) return 'unknown';
+  const action = await getActionById(parsed.tenantId, parsed.actionId);
+  if (!action) return 'unknown';
+  // shipped_at set = vendor call + local commit both happened. Done; do
+  // NOT re-send.
+  if (action.shippedAt !== null) return 'done';
+  // Still awaiting ship (operator-approved/edited, un-shipped) = the
+  // crash was before any commit. Safe to retry (idempotency key dedupes
+  // vendor-side).
+  if (action.disposition === 'approved' || action.disposition === 'edited') {
+    return 'not_started';
+  }
+  // Auto-shipped path: the auto action lands disposition 'shipped_auto'
+  // pre-ship via markAutoShipped; an un-shipped one is also safe to retry.
+  if (action.disposition === 'shipped_auto' && action.shippedAt === null) {
+    return 'not_started';
+  }
+  // rejected / failed / pending = a human or a prior pass already moved
+  // it; don't re-ship from the reconciler.
+  return 'failed';
+}
+
+// GAP-F-014: the re-ship executed by the reconciler when the probe says
+// 'not_started'. Set by registerOutboundShipReconciler() (the shipper
+// depends on a TenantEmailSender the reconciler can't construct from a
+// payload alone, so the real re-ship path is injected). When unset (tests
+// that don't wire it, or a deploy without google oauth), a 'not_started'
+// outcome runs this throwing stub → markFailed, the safe no-double-send
+// default.
+const unwiredShipReconcile = (): Promise<unknown> =>
+  Promise.reject(
+    new Error(
+      'reeve.outbound.action.ship: reconciler execute() not wired; cannot re-ship without an injected sender (call registerOutboundShipReconciler)',
+    ),
+  );
+let shipReconcileExecute: (payload: Readonly<Record<string, unknown>>) => Promise<unknown> =
+  unwiredShipReconcile;
+
+// Wire the reconciler's re-ship path. The scheduler (poller process)
+// calls this at startup with the same senders the OUTBOUND_CYCLE uses, so
+// a reconciled 'not_started' ship goes through the SAME gate chain
+// (capability + policy + decision) and the SAME idempotency key as a
+// normal ship — no double-send, no gate bypass. The system-mode
+// short-circuit is skipped on the reconcile path (the reconciler IS the
+// recovery; if it reached pg the stack has recovered enough).
+export function registerOutboundShipReconciler(deps: {
+  emailSender: TenantEmailSender;
+  signet: SignetClient;
+  telephony?: Telephony;
+  fsmProvider?: FsmProvider;
+}): void {
+  shipReconcileExecute = async (payload) => {
+    const parsed = readShipPayload(payload);
+    if (!parsed) {
+      throw new Error('reeve.outbound.action.ship: reconcile payload missing tenantId/actionId');
+    }
+    const action = await getActionById(parsed.tenantId, parsed.actionId);
+    if (!action) {
+      throw new Error(
+        `reeve.outbound.action.ship: action ${parsed.actionId} not found at reconcile`,
+      );
+    }
+    // reshipUnderReconciler runs the gate chain + handler dispatch with NO
+    // manifest wrap — the reconciler already owns the in_flight row, so a
+    // nested recordOperation would lose its own claim.
+    await reshipUnderReconciler(action, {
+      emailSender: deps.emailSender,
+      signet: deps.signet,
+      ...(deps.telephony ? { telephony: deps.telephony } : {}),
+      ...(deps.fsmProvider ? { fsmProvider: deps.fsmProvider } : {}),
+    });
+  };
 }
 
 let shipOpRegistered = false;
@@ -90,24 +197,22 @@ export function registerOutboundShipOpKind(): void {
   if (shipOpRegistered) return;
   registerOperation({
     opKind: OUTBOUND_SHIP_OP_KIND,
-    // execute() is only reached by the reconciler under a non-quarantine
-    // recovery. Our recovery is quarantine, so execute() is never called
-    // in v0; we provide a loud refusal in case a future strategy change
-    // forgets to supply a real re-ship path.
-    execute: async () => {
-      throw new Error(
-        'reeve.outbound.action.ship: no reconciler execute() in v0 (recovery is quarantine until F-014)',
-      );
-    },
-    recovery: { kind: 'quarantine' },
+    // GAP-F-014: re-ship via the injected reconciler path. Only reached
+    // when probeShipRecovery returns 'not_started' (the crash was before
+    // any commit). The idempotency key makes a re-send a vendor-side
+    // no-op if the prior attempt actually reached the vendor.
+    execute: (payload) => shipReconcileExecute(payload),
+    recovery: { kind: 'check_then_retry', check: probeShipRecovery },
   });
   shipOpRegistered = true;
 }
 
 // Test-only: clear the registration so a test can re-register against a
-// freshly cleared operation registry.
+// freshly cleared operation registry. Also drops any wired reconciler so
+// the "not wired" recovery default is restored between tests.
 export function __test_resetOutboundShipOpRegistration(): void {
   shipOpRegistered = false;
+  shipReconcileExecute = unwiredShipReconcile;
 }
 
 export interface ShipOutboundArgs {
@@ -137,6 +242,11 @@ export interface ShipOutboundResult {
   // GAP-F-006: actions whose ship claim was lost to a concurrent or
   // prior attempt (manifest single-active-owner). Not failures.
   readonly skippedClaimLost: number;
+  // GAP-F-008: actions the degraded-mode state machine deferred
+  // (emergency-readonly / manual-only / stale). Not failures —
+  // auto-shipped ones are also counted in `requeued`; human-approved
+  // ones are held untouched for the next cycle.
+  readonly skippedSystemMode: number;
   // GAP-F-002: auto-shipped actions the ship-time decision gate sent
   // back to human review (phase demotion / re-classification since the
   // auto-decision). Not failures — they re-appear in the review queue.
@@ -167,6 +277,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
   let skippedUnsupported = 0;
   let skippedBackoff = 0;
   let skippedClaimLost = 0;
+  let skippedSystemMode = 0;
   let requeued = 0;
   const errors: Array<{ actionId: ActionId; error: string }> = [];
 
@@ -203,6 +314,44 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
           'outbound shipper: ship claim lost (concurrent or prior attempt owns it); skipping',
         );
         skippedClaimLost += 1;
+        continue;
+      }
+      // GAP-F-008: the degraded-mode state machine deferred this ship.
+      // NOT a failure (the action is fine; the stack is unhealthy). An
+      // auto-shipped action goes back to human review; a human-approved
+      // action is left untouched (approved/unshipped) to retry once the
+      // mode recovers. Either way the vendor was never called and no
+      // manifest row was burned (the gate runs before both).
+      if (err instanceof ShipDeferredBySystemModeError) {
+        skippedSystemMode += 1;
+        if (err.disposition === 'requeue') {
+          logger.warn(
+            { actionId: action.id, tenantId: action.tenantId, mode: err.mode },
+            'outbound shipper: system mode deferred an auto-shipped action back to human review',
+          );
+          try {
+            await requeueAutoShippedAction(
+              action.tenantId,
+              action.id,
+              `system mode ${err.mode}: auto-ship deferred to human review`,
+            );
+            requeued += 1;
+          } catch (requeueErr) {
+            logger.error(
+              {
+                actionId: action.id,
+                err: requeueErr instanceof Error ? requeueErr.message : requeueErr,
+              },
+              'outbound shipper: failed to requeue system-mode-deferred action; backing off',
+            );
+            retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+          }
+        } else {
+          logger.warn(
+            { actionId: action.id, tenantId: action.tenantId, mode: err.mode },
+            'outbound shipper: system mode held a human-approved action; will retry when mode recovers',
+          );
+        }
         continue;
       }
       // GAP-F-002: a ship-time decision-gate REQUEUE is not a failure.
@@ -291,6 +440,12 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
       'outbound shipper: auto-shipped actions requeued for human review by the ship-time decision gate',
     );
   }
+  if (skippedSystemMode > 0) {
+    logger.warn(
+      { skippedSystemMode },
+      'outbound shipper: actions deferred because the degraded-mode state machine forbids shipping',
+    );
+  }
 
   return {
     considered: actions.length,
@@ -298,6 +453,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
     failed,
     skippedUnsupported,
     skippedClaimLost,
+    skippedSystemMode,
     requeued,
     errors,
   };
@@ -573,13 +729,68 @@ async function enforceShipTimeDecision(action: Action, signet: SignetClient): Pr
   }
 }
 
-async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcome> {
-  // Order matters: the capability hard-gate, policy gate, and decision
-  // gate all run BEFORE the handler dispatch (and before the manifest
-  // claim), so a denial here means no vendor call ever happens and no
-  // manifest row is burned. Any gate throwing bubbles to
-  // shipOutboundActions, which marks the action failed with the reason.
-  //
+// GAP-F-008: a ship deferred because the degraded-mode state machine
+// forbids external mutation right now (emergency-readonly / manual-only).
+// Distinct from ShipTimeDecisionRejectedError because the action did
+// nothing wrong — the STACK is unhealthy — so the disposition is never
+// 'failed'. An auto-shipped action goes back to human review (requeue);
+// a human-approved action is left untouched and retried once the mode
+// recovers (a human already approved it; we just won't ship into a
+// readonly / multi-component-down stack).
+export class ShipDeferredBySystemModeError extends Error {
+  constructor(
+    readonly mode: string,
+    // 'requeue' (auto-shipped: return to human review) | 'hold'
+    // (human-approved: leave approved/unshipped, retry next cycle).
+    readonly disposition: 'requeue' | 'hold',
+  ) {
+    super(`ship deferred by system mode ${mode} (${disposition})`);
+    this.name = 'ShipDeferredBySystemModeError';
+  }
+}
+
+// GAP-F-008: the degraded-mode short-circuit. Read the system mode BEFORE
+// any gate, vendor dispatch, or manifest claim. Under emergency-readonly
+// (pg gone / global readonly) or manual-only (2+ critical components
+// down) — or a stale aggregator singleton (the safety machine itself may
+// be blind) — no action auto-ships. This is defense-in-depth: the
+// decision gate (enforceShipTimeDecision → decideWithPolicies) already
+// consults the same mode, but the shipper also refuses here so a future
+// caller that bypasses the decision gate still cannot ship into an
+// unhealthy stack. classification-fail-closed and audit-degraded are NOT
+// blocked at the shipper: the decision gate already routes auto-shipped
+// actions through human review under classification-fail-closed, and a
+// human-approved action with a valid capability should still ship when
+// only the audit pipeline is lagging.
+async function enforceSystemModeShipGate(action: Action): Promise<void> {
+  const systemMode = await getSystemMode();
+  const blocked =
+    systemMode.stale ||
+    systemMode.mode === 'emergency-readonly' ||
+    systemMode.mode === 'manual-only';
+  if (!blocked) return;
+  const modeLabel = systemMode.stale ? `${systemMode.mode}(stale)` : systemMode.mode;
+  throw new ShipDeferredBySystemModeError(modeLabel, action.autoShipped ? 'requeue' : 'hold');
+}
+
+// Run the ship-time gate chain (capability + policy + decision), plus the
+// GAP-F-008 system-mode short-circuit unless `skipSystemModeGate`. Throws
+// the specific gate error on denial. Returns the resolved handler, or null
+// for an unsupported action type. NO manifest wrap and NO vendor dispatch —
+// callers run the gates BEFORE claiming the manifest so a denial burns no
+// manifest row (GAP-F-006), then dispatch the returned handler inside the
+// bracket they own.
+async function runShipGates(
+  action: Action,
+  deps: ShipOneDeps,
+  opts: { skipSystemModeGate?: boolean } = {},
+): Promise<ActionHandler | null> {
+  // GAP-F-008: the degraded-mode gate runs FIRST — under
+  // emergency-readonly / manual-only / stale we don't even re-check the
+  // capability, because the cheapest safe thing is to defer the ship.
+  if (!opts.skipSystemModeGate) {
+    await enforceSystemModeShipGate(action);
+  }
   // GAP-F-002: the decision gate is the authoritative containment point.
   // The capability + policy gates are subsumed by decideWithPolicies in
   // the decision gate, but we keep them as explicit standalone checks so
@@ -600,6 +811,35 @@ async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcom
       { actionId: action.id, actionType: action.actionType },
       'outbound shipper: no handler for action type',
     );
+    return null;
+  }
+  return handler;
+}
+
+// GAP-F-014: the reconciler's re-ship. Runs the SAME gate chain and the
+// SAME idempotency key as a normal ship, minus the manifest wrap (the
+// reconciler already owns the in_flight row) and minus the system-mode
+// short-circuit. probeShipRecovery has already confirmed the action is
+// un-shipped, so a re-send either delivers the message for the first time
+// or is deduped vendor-side by the idempotency key — never a double-send.
+async function reshipUnderReconciler(action: Action, deps: ShipOneDeps): Promise<void> {
+  const handler = await runShipGates(action, deps, { skipSystemModeGate: true });
+  if (!handler) {
+    // No handler for this action type — nothing to re-ship. Treat as a
+    // no-op success so the reconciler marks the row done rather than
+    // failing it forever.
+    return;
+  }
+  await handler(action, { ...deps, idempotencyKey: shipOpId(action.id) });
+}
+
+async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcome> {
+  // The gate chain runs BEFORE the manifest claim, so a denial means no
+  // vendor call ever happens and no manifest row is burned. Any gate
+  // throwing bubbles to shipOutboundActions, which marks the action
+  // failed (or, for the system-mode / decision-gate cases, requeues).
+  const handler = await runShipGates(action, deps);
+  if (!handler) {
     return { kind: 'unsupported' };
   }
 
@@ -608,14 +848,17 @@ async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcom
   // the action id, so a concurrent or repeat attempt for the same action
   // LOSES the claim (claimAndStart's INSERT ... ON CONFLICT DO NOTHING
   // returns null → OperationOwnershipLost) and never re-calls the vendor.
-  // A crash after the vendor call leaves an in_flight row, recognized as
-  // already-attempted, so the next tick will not re-ship.
+  // A crash after the vendor call leaves an in_flight row, drained by the
+  // reconciler (GAP-F-014, check_then_retry) rather than the next tick.
+  //
+  // GAP-F-014: tenantId is on the manifest payload so probeShipRecovery
+  // can read the local action row at reconcile time.
   const opId = shipOpId(action.id);
   return recordOperation({
     opId,
     opKind: OUTBOUND_SHIP_OP_KIND,
     tenantId: action.tenantId,
-    payload: { actionId: action.id, actionType: action.actionType },
+    payload: { actionId: action.id, actionType: action.actionType, tenantId: action.tenantId },
     fn: async () => handler(action, { ...deps, idempotencyKey: opId }),
   });
 }
