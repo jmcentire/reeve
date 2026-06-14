@@ -115,3 +115,11 @@ export class OperationOwnershipLost extends Error {
 export class RecoverableDispatchError extends Error {
   override readonly name = 'RecoverableDispatchError';
 }
+
+// Thrown by an operation executor when the work has not crossed an
+// irreversible boundary, but a current safety gate says it must wait.
+// Unlike a failure, this is safe to keep in_flight and retry after the
+// reconciler's stale threshold expires.
+export class DeferredOperationError extends Error {
+  override readonly name = 'DeferredOperationError';
+}

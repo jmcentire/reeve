@@ -37,6 +37,7 @@ import { checkPolicies } from '../hypervisor/policies.js';
 import { validatePolicyValue } from '../hypervisor/policy-schema.js';
 import { logger } from '../observability/logger.js';
 import {
+  DeferredOperationError,
   type OperationExecutionContext,
   OperationOwnershipLost,
   type RecoveryProbeOutcome,
@@ -184,9 +185,9 @@ let shipReconcileExecute: ShipReconcileExecute = unwiredShipReconcile;
 // calls this at startup with the same senders the OUTBOUND_CYCLE uses, so
 // a reconciled 'not_started' ship goes through the SAME gate chain
 // (capability + policy + decision) and the SAME idempotency key as a
-// normal ship — no gate bypass. The system-mode
-// short-circuit is skipped on the reconcile path (the reconciler IS the
-// recovery; if it reached pg the stack has recovered enough).
+// normal ship — no gate bypass. Current system-mode safety still applies
+// on the reconcile path: a stranded pre-dispatch action must obey the
+// state that exists now, not the state that existed before the crash.
 export function registerOutboundShipReconciler(deps: {
   emailSender: TenantEmailSender;
   signet: SignetClient;
@@ -1272,24 +1273,18 @@ async function enforceTenantAuthorityShipGate(action: Action): Promise<void> {
 }
 
 // Run the ship-time gate chain (capability + policy + decision), plus the
-// GAP-F-008 system-mode short-circuit unless `skipSystemModeGate`. Throws
-// the specific gate error on denial. Returns the resolved handler. An action
+// GAP-F-008 system-mode short-circuit. Throws the specific gate error on
+// denial. Returns the resolved handler. An action
 // type with no registered handler is a configuration fault, not a no-op:
 // fail it explicitly before manifest claim or vendor dispatch so it cannot
 // loop forever as approved-but-unshipped work.
-async function runShipGates(
-  action: Action,
-  deps: ShipOneDeps,
-  opts: { skipSystemModeGate?: boolean } = {},
-): Promise<ActionHandler> {
+async function runShipGates(action: Action, deps: ShipOneDeps): Promise<ActionHandler> {
   // GAP-F-008: the degraded-mode gate runs FIRST — under
   // emergency-readonly / manual-only / stale we don't even re-check the
   // capability, because the cheapest safe thing is to defer the ship.
-  if (!opts.skipSystemModeGate) {
-    await enforceSystemModeShipGate(action);
-  }
-  // SaaS provisioning core: the per-TENANT authority gate. Runs even on the
-  // reconcile path (skipSystemModeGate=true): a tenant suspended / archived /
+  await enforceSystemModeShipGate(action);
+  // SaaS provisioning core: the per-TENANT authority gate. Runs on the
+  // reconcile path too: a tenant suspended / archived /
   // de-provisioned between the original ship attempt and recovery must NOT
   // have a stranded ship re-sent. effective_external_authority composes the
   // tenant lifecycle dimensions with the F-008 system_mode gate, so this is
@@ -1316,13 +1311,33 @@ async function runShipGates(
 
 // GAP-F-014: the reconciler's re-ship. Runs the SAME gate chain and the
 // SAME idempotency key as a normal ship, minus the manifest wrap (the
-// reconciler already owns the in_flight row) and minus the system-mode
-// short-circuit. probeShipRecovery has already confirmed the action is
-// un-shipped and dispatch_attempted_at is absent, so this is a first
-// dispatch rather than a blind resend.
+// reconciler already owns the in_flight row). probeShipRecovery has already
+// confirmed the action is un-shipped and dispatch_attempted_at is absent, so
+// this is a first dispatch rather than a blind resend. Current safety gates
+// still apply: a deferred human-approved action stays retryable; an auto
+// action is requeued back to human review.
 async function reshipUnderReconciler(action: Action, deps: ShipOneDeps): Promise<void> {
-  const handler = await runShipGates(action, deps, { skipSystemModeGate: true });
-  await handler(action, { ...deps, idempotencyKey: shipOpId(action.id) });
+  try {
+    const handler = await runShipGates(action, deps);
+    await handler(action, { ...deps, idempotencyKey: shipOpId(action.id) });
+  } catch (err) {
+    if (
+      err instanceof ShipDeferredBySystemModeError ||
+      err instanceof ShipDeferredByTenantAuthorityError ||
+      err instanceof PolicyUnavailableError
+    ) {
+      if (action.autoShipped) {
+        await requeueAutoShippedAction(
+          action.tenantId,
+          action.id,
+          `reconciler deferred ship: ${err.message}`,
+        );
+        return;
+      }
+      throw new DeferredOperationError(`reconciler deferred ship: ${err.message}`);
+    }
+    throw err;
+  }
 }
 
 async function shipOne(action: Action, deps: ShipOneDeps): Promise<ShipOneOutcome> {

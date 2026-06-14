@@ -22,7 +22,11 @@ import {
 import { logger } from '../logger.js';
 import { lookupOperation } from './registry.js';
 import type { ManifestRow, OperationExecutionContext, RecoveryProbeOutcome } from './types.js';
-import { OperationOwnershipLost, RecoverableDispatchError } from './types.js';
+import {
+  DeferredOperationError,
+  OperationOwnershipLost,
+  RecoverableDispatchError,
+} from './types.js';
 
 export type ReconcileVerdict =
   | 'recovered'
@@ -185,6 +189,16 @@ async function reconcileOne(row: ManifestRow, owner: string): Promise<ReconcileR
           };
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          if (err instanceof DeferredOperationError) {
+            const won = await markRetryable(row.opId, owner, message);
+            return {
+              opId: row.opId,
+              opKind: row.opKind,
+              verdict: won ? 'retryable' : 'ownership_lost',
+              probeOutcome: outcome,
+              error: message,
+            };
+          }
           if (err instanceof RecoverableDispatchError && def.recovery.kind === 'reconcile') {
             const won = await markRetryable(row.opId, owner, message);
             return {
