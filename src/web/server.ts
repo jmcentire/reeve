@@ -190,10 +190,12 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // appears in the LOG line only; the public 503 body is identical
   // either way so an external scanner can't fingerprint a rehearsal.
   app.get('/health/ready', readinessHandler);
+  app.on('HEAD', '/health/ready', readinessHandler);
 
   // Backwards-compatible alias for /health/ready. KEEP IN SYNC — the
   // alias is the same handler, not a copy.
   app.get('/health', readinessHandler);
+  app.on('HEAD', '/health', readinessHandler);
 
   // Admin inject routes — only registered when ADMIN_INJECT_TOKEN is
   // set AND NODE_ENV !== 'production'. Rehearsal happens against

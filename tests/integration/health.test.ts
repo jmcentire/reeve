@@ -59,6 +59,18 @@ describe('GET /health/ready', () => {
   }, 5000);
 });
 
+describe('HEAD /health/ready', () => {
+  it('returns 503 when the DB query throws', async () => {
+    const fakePool = {
+      query: () => Promise.reject(new Error('simulated db outage')),
+    } as unknown as ReturnType<typeof authPoolModule.getAuthPool>;
+    vi.spyOn(authPoolModule, 'getAuthPool').mockReturnValue(fakePool);
+
+    const res = await app.request('/health/ready', { method: 'HEAD' });
+    expect(res.status).toBe(503);
+  });
+});
+
 describe('GET /health (alias)', () => {
   it('mirrors /health/ready when DB is healthy', async () => {
     const res = await app.request('/health');
