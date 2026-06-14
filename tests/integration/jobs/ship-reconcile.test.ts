@@ -12,6 +12,8 @@
 //      re-sending (zero vendor calls — no double-send).
 //   3. Without the reconciler wired, a 'not_started' ship cannot re-ship
 //      (no injected sender) → marked failed, never double-sends.
+//   4. Current system-mode gates still apply during reconcile; a deferred
+//      human-approved ship remains retryable instead of being failed.
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type {
@@ -151,6 +153,13 @@ async function strandShip(
     await markDispatchAttempted(shipOpId(action.id), 'crashed-instance');
   }
   // Backdate so olderThanMs=0 isn't even needed, but make it deterministic.
+  await getPool().query(
+    "UPDATE operation_manifest SET updated_at = now() - interval '600 seconds' WHERE op_id = $1",
+    [shipOpId(action.id)],
+  );
+}
+
+async function backdateShipManifest(action: Action): Promise<void> {
   await getPool().query(
     "UPDATE operation_manifest SET updated_at = now() - interval '600 seconds' WHERE op_id = $1",
     [shipOpId(action.id)],
@@ -316,5 +325,43 @@ describe('GAP-F-014 — reconciler drains a stranded in_flight ship', () => {
     expect(stored.disposition).toBe('unknown_outcome');
     expect(stored.shippedAt).toBeNull();
     expect(await countByStatus('quarantined')).toBeGreaterThanOrEqual(1);
+  });
+
+  it('defers a stranded human-approved ship under the current system mode instead of failing it', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedEmailAction(tenant.id);
+    await strandShip(action);
+    await writeSystemMode({
+      mode: 'emergency-readonly',
+      stackState: { pg: 'unreachable' },
+      derivedBy: 'test-emergency',
+    });
+    __test_clearSystemModeCache();
+
+    const sender = new CountingSender();
+    registerOutboundShipReconciler({ emailSender: sender, signet: allowAll });
+
+    const firstReports = await reconcileStaleOperations({ olderThanMs: 0, limit: 10 });
+    const first = firstReports.find((r) => r.opId === shipOpId(action.id));
+    expect(first?.verdict).toBe('retryable');
+    expect(first?.probeOutcome).toBe('not_started');
+    expect(sender.callsFor(tenant.id)).toBe(0);
+
+    const held = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(held.disposition).toBe('approved');
+    expect(held.shippedAt).toBeNull();
+    expect(await countByStatus('failed')).toBe(0);
+
+    await writeSystemMode({ mode: 'safe', stackState: {}, derivedBy: 'test-recovered' });
+    __test_clearSystemModeCache();
+    await backdateShipManifest(action);
+
+    const secondReports = await reconcileStaleOperations({ olderThanMs: 0, limit: 10 });
+    const second = secondReports.find((r) => r.opId === shipOpId(action.id));
+    expect(second?.verdict).toBe('recovered');
+    expect(sender.callsFor(tenant.id)).toBe(1);
+
+    const shipped = mustBeDefined(await getActionById(tenant.id, action.id));
+    expect(shipped.shippedAt).not.toBeNull();
   });
 });
