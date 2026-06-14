@@ -21,11 +21,17 @@ For every completed step, record:
 
 Receipt block:
 
-- Date/time: 2026-06-14T02:19Z through 02:46Z.
-- Environment: Fly `reeve-staging`, release v31,
-  `deployment-01KV208C1G51J14YWQNYASE7GV`.
-- Runtime-affecting app commit: `c8ffceb`; release v31 was rebuilt after
-  subsequent docs-only receipt commits, which do not change the runtime image.
+- Date/time: initial rehearsal 2026-06-14T02:19Z through 02:48Z; current-main
+  redeploy 2026-06-14T03:08Z through 03:10Z.
+- Environment: Fly `reeve-staging`, release v34,
+  `deployment-01KV21NMREY6W71P3PDF03MEBJ`.
+- Runtime-affecting app commit: `e96d12f` (merged PR #62 F-008 matrix +
+  reconciler-deferral fix).
+- External health/smoke receipt after v34: `/health/live` 200,
+  `/health/ready` 200, `/smoke/audit-chain-intact` 200,
+  `/smoke/stack-mode-nominal` 200, `/smoke/registries-populated` 200,
+  `/smoke/manifest-quarantine-bounded` 200, and
+  `/smoke/contract-violations-bounded` 200.
 - BetterStack monitor: `4341814`; incident `977854500` started
   `2026-06-14T02:35:00Z`, recovered `2026-06-14T02:40:01Z`.
 - Paging receipt: BetterStack timeline item `4220113050` says it sent an email

@@ -7,12 +7,13 @@ be pointed at.
 
 **Snapshot:** 2026-06-14
 **Current branch:** `main` (verify with `git rev-parse --short HEAD`)
-**Open PRs:** #62 (`saas/f-008-risk-class-matrix`) is awaiting re-review after
-      a blocking reconciler-gate comment.
+**Open PRs:** none; #62 (`saas/f-008-risk-class-matrix`) merged as `e96d12f`
+      at 2026-06-14T03:08:19Z.
 **Current local evidence:** `make verify` passed; `make test-integration`
-passed 124 files / 935 tests; `make test-e2e` passed 20 files / 123 tests;
-`make preflight` reported `safe-to-deploy`; staging Fly release v31 is healthy
-with the latest runtime-affecting app image from `c8ffceb`.
+passed 124 files / 938 tests; `make test-e2e` passed 20 files / 123 tests;
+`make deploy-staging` ran the pre-deploy gate and reported `safe-to-deploy`;
+staging Fly release v34 is healthy with current runtime-affecting app commit
+`e96d12f`.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve-owned
 Fly staging (`reeve-staging`) is the approved manual-validation target.
@@ -63,8 +64,12 @@ Production remains unchecked until founder approval.
 - [x] Distinct denial receipts exist for policy unavailable, capability denied,
       security denied, and tenant authority denied.
 - [x] Dependency boundaries are enforced by dependency-cruiser.
-- [ ] F-008 risk-class matrix follow-up is still open: degraded-mode behavior is
-      currently broad and needs action-class-specific proof.
+- [x] F-008 risk-class matrix is merged: degraded-mode behavior now uses
+      action risk-class x required-governance dependencies, SCRAM remains the
+      only total write override, and reconciler recovery re-runs current gates
+      without converting a pre-dispatch safety deferral into failure. Evidence:
+      merged PR #62, `degraded-mode-gate.test.ts`,
+      `system-mode-load-bearing.test.ts`, and `ship-reconcile.test.ts`.
 - [x] F-006/F-007 outbound post-dispatch unknown-outcome recovery is now
       fail-closed for the shipper: a durable `dispatch_attempted_at` marker
       distinguishes pre-dispatch failures from ambiguous post-dispatch outcomes;
@@ -155,10 +160,10 @@ Production remains unchecked until founder approval.
 - [x] Configured paging-channel receipt is recorded: BetterStack incident
       timeline item `4220113050` says it sent an email to Jeremy McEntire at
       `admin@reeve.tools` at `2026-06-14T02:35:01Z`.
-- [x] Staging deploy receipt is recorded: Fly release v31
-      (`deployment-01KV208C1G51J14YWQNYASE7GV`) is healthy with the latest
-      runtime-affecting app image from `c8ffceb`; subsequent docs-only commits
-      do not change the runtime image.
+- [x] Staging deploy receipt is recorded: Fly release v34
+      (`deployment-01KV21NMREY6W71P3PDF03MEBJ`) deployed current main
+      `e96d12f`; external `GET /health/live`, `GET /health/ready`, and all five
+      documented `/smoke/*` endpoints returned 200 after promotion.
 - [x] Deploy path schema-parity gate is automated: `make deploy-staging` and
       `make deploy-prod` now run an exact `schema_migrations` manifest check
       before Fly promotion. Staging proof: `make check-staging-schema` returned
@@ -236,8 +241,9 @@ These are active Kindex tasks, not silently dropped caveats. They are not all
 equally blocking for a supervised first design partner; the pilot/blocker
 classification is an explicit next decision.
 
-- [ ] F-008 risk-class degraded-mode matrix:
-      `83c2f89aff5d`.
+- [x] F-008 risk-class degraded-mode matrix:
+      `83c2f89aff5d` (merged PR #62; current-mode reconciler deferral
+      regression included).
 - [x] F-007d provisioning retry order-number-to-assignment crash window:
       `52d9f60cfb8d` (merged PR #60).
 - [x] F-006/F-007 post-dispatch unknown-outcome recovery:
