@@ -22,12 +22,13 @@ For every completed step, record:
 Receipt block:
 
 - Date/time: initial rehearsal 2026-06-14T02:19Z through 02:48Z; current-main
-  redeploy 2026-06-14T03:08Z through 03:10Z.
-- Environment: Fly `reeve-staging`, release v34,
-  `deployment-01KV21NMREY6W71P3PDF03MEBJ`.
-- Runtime-affecting app commit: `e96d12f` (merged PR #62 F-008 matrix +
-  reconciler-deferral fix).
-- External health/smoke receipt after v34: `/health/live` 200,
+  redeploy 2026-06-14T03:20Z through 03:24Z; manual DSAR/R2/secret drill
+  2026-06-14T03:21Z through 03:25Z.
+- Environment: Fly `reeve-staging`, release v37,
+  `deployment-01KV22AFEQHD9EFSA4DTXS5NH9`.
+- Runtime-affecting app commit: `256a680` (OAuth refresh serialization +
+  rotated-token atomicity).
+- External health/smoke receipt after v37: `/health/live` 200,
   `/health/ready` 200, `/smoke/audit-chain-intact` 200,
   `/smoke/stack-mode-nominal` 200, `/smoke/registries-populated` 200,
   `/smoke/manifest-quarantine-bounded` 200, and
@@ -58,6 +59,19 @@ Receipt block:
   before promotion unless the target DB exactly matches the local migration
   manifest.
 - Operator/founder initials: pending.
+- DSAR/export receipt: tenant `c57f8e7d-4087-42f4-8617-9c6010fc5d20`,
+  customer `90172fe0-4099-4d6f-bdb6-8daf2ce1ceee`; profile 200, export 200
+  with attachment `customer-90172fe0-4099-4d6f-bdb6-8daf2ce1ceee.json`
+  containing 1 customer / 1 conversation / 1 message / 0 recordings, delete
+  200, then profile 404.
+- R2 direct storage receipt: tenant `c57f8e7d-4087-42f4-8617-9c6010fc5d20`,
+  customer `1590e579-ae35-459d-b7c8-376d32456fd9`, key
+  `recordings/c57f8e7d-4087-42f4-8617-9c6010fc5d20/1590e579-ae35-459d-b7c8-376d32456fd9/manual-r2-proof.txt`;
+  wrote bytes `manual r2 proof`, retrieved them, listed the key, deleted it,
+  and verified the list was empty.
+- Secret rotation receipt: staging `ADMIN_INJECT_TOKEN` set to a new random
+  value, `/admin/inject/status` returned 401 without the token and 200 with
+  it, then the secret was unset and the route returned 404 after rollout.
 
 - [x] Deploy current main to staging:
       `make pre-deploy && make deploy-staging`.
@@ -76,6 +90,8 @@ Receipt block:
       issues returned from Sentry project `reeve-1i/node` for the last 24h.
 - [x] Run a rollback drill using `ops/runbooks/deploy-rollback.md`.
 - [x] Run a Neon restore drill using `ops/runbooks/backup-restore.md`.
+- [x] Run a staging secret rotation drill using `ops/runbooks/secret-rotation.md`:
+      `ADMIN_INJECT_TOKEN` set/verified/unset and route disappearance confirmed.
 
 ## Real Integration Walkthroughs
 
@@ -92,7 +108,8 @@ Receipt block:
       duplication.
 - [ ] Stripe import sandbox: import payment/customer, re-run without duplication.
 - [ ] Public booking: customer booking -> booking row -> calendar event.
-- [ ] Customer deletion/export: run DSAR path and verify redacted output.
+- [x] Customer deletion/export: run DSAR path and verify redacted output.
+- [x] R2 recording retrieval/cleanup via the real staging R2 bucket.
 
 ## Production
 

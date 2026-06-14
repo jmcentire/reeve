@@ -12,8 +12,8 @@ be pointed at.
 **Current local evidence:** `make verify` passed; `make test-integration`
 passed 124 files / 941 tests; `make test-e2e` passed 20 files / 123 tests;
 `make deploy-staging` ran the pre-deploy gate and reported `safe-to-deploy`;
-staging Fly release v34 is healthy with current runtime-affecting app commit
-`e96d12f`.
+staging Fly release v37 is healthy with current runtime-affecting app commit
+`256a680`.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve-owned
 Fly staging (`reeve-staging`) is the approved manual-validation target.
@@ -160,9 +160,9 @@ Production remains unchecked until founder approval.
 - [x] Configured paging-channel receipt is recorded: BetterStack incident
       timeline item `4220113050` says it sent an email to Jeremy McEntire at
       `admin@reeve.tools` at `2026-06-14T02:35:01Z`.
-- [x] Staging deploy receipt is recorded: Fly release v34
-      (`deployment-01KV21NMREY6W71P3PDF03MEBJ`) deployed current main
-      `e96d12f`; external `GET /health/live`, `GET /health/ready`, and all five
+- [x] Staging deploy receipt is recorded: Fly release v37
+      (`deployment-01KV22AFEQHD9EFSA4DTXS5NH9`) is the current healthy release
+      after deploying current main `256a680`; external `GET /health/live`, `GET /health/ready`, and all five
       documented `/smoke/*` endpoints returned 200 after promotion.
 - [x] Deploy path schema-parity gate is automated: `make deploy-staging` and
       `make deploy-prod` now run an exact `schema_migrations` manifest check
@@ -178,7 +178,11 @@ Production remains unchecked until founder approval.
       `br-empty-cloud-akkq29hr` restored from staging at
       `2026-06-14T02:48:30Z`, verified 72/72 migrations plus representative
       rows, then deleted; RPO target 76 seconds, RTO under 60 seconds.
-- [ ] Secret rotation rehearsal is not recorded.
+- [x] Staging secret rotation rehearsal is recorded: `ADMIN_INJECT_TOKEN` was
+      set to a new random value on staging, `/admin/inject/status` returned
+      401 without the token and 200 with it, then the secret was unset and the
+      route returned 404 after rollout. Current release v37 is healthy and
+      `fly secrets list -a reeve-staging` no longer shows the token.
 - [x] Staging rollback drill is recorded: release v32 deployed the prior
       known-good image, health/smokes stayed green, and release v33 restored
       the current image.
@@ -217,10 +221,18 @@ The manual proof sequence is tracked in
 - [ ] Stripe platform billing webhook receipt.
 - [ ] Review queue real message -> approved outbound.
 - [ ] QBO/Stripe import walkthrough.
-- [ ] R2 recording retrieval.
-- [ ] DSAR/export walkthrough.
+- [x] R2 recording retrieval/cleanup: staging direct R2 proof wrote
+      `recordings/c57f8e7d-4087-42f4-8617-9c6010fc5d20/1590e579-ae35-459d-b7c8-376d32456fd9/manual-r2-proof.txt`,
+      retrieved bytes `manual r2 proof`, listed the key, then deleted it and
+      verified the list was empty. Telnyx voice ingestion remains unchecked.
+- [x] DSAR/export walkthrough: staging tenant
+      `c57f8e7d-4087-42f4-8617-9c6010fc5d20`, customer
+      `90172fe0-4099-4d6f-bdb6-8daf2ce1ceee`; profile 200, export 200 with
+      JSON attachment containing 1 customer / 1 conversation / 1 message /
+      0 recordings, delete 200, then profile 404.
 - [x] Backup restore drill.
-- [ ] Secret rotation drill.
+- [x] Secret rotation drill: staging `ADMIN_INJECT_TOKEN` set/verified/unset
+      with route disappearance confirmed; current v37 health/smokes green.
 - [ ] Production deploy and founder sign-off.
 - [ ] 30 consecutive design-partner days with zero data-loss incidents.
 
