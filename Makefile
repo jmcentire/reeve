@@ -11,7 +11,8 @@ export DATABASE_URL
         preflight containment-probe pre-deploy \
         ledger-publish ledger-publish-dry-run \
         migrate migrate-create migrate-status migrate-rollback psql \
-        deploy-staging clean docker-up docker-down
+        check-staging-schema check-prod-schema confirm-prod deploy-staging deploy-prod \
+        clean docker-up docker-down
 
 help:
 	@echo "Reeve Makefile targets:"
@@ -36,7 +37,10 @@ help:
 	@echo "  migrate-status     Show migration status"
 	@echo "  migrate-rollback   Roll back most recent migration"
 	@echo "  psql               Open psql against the dev DB"
+	@echo "  check-staging-schema  Compare staging DB migrations to local manifest"
+	@echo "  check-prod-schema  Compare prod DB migrations to local manifest"
 	@echo "  deploy-staging     Deploy to fly.io staging app"
+	@echo "  deploy-prod        Deploy to fly.io prod app (requires CONFIRM=yes)"
 	@echo "  clean              Remove build artifacts and caches"
 
 install:
@@ -147,18 +151,26 @@ psql: docker-up
 check-prod-env:
 	@npx tsx ops/scripts/check-prod-env.ts
 
-deploy-staging:
+check-staging-schema:
+	@npx tsx ops/scripts/check-fly-schema-parity.ts --app reeve-staging
+
+check-prod-schema:
+	@npx tsx ops/scripts/check-fly-schema-parity.ts --app reeve
+
+deploy-staging: pre-deploy check-staging-schema
 	flyctl deploy --config fly.staging.toml --remote-only
 
-# Production deploy. Refuses to run unless `make check-prod-env` has
-# already verified the live secrets (which #37 delivers). Confirm
-# explicitly with CONFIRM=yes to guard against fat-finger deploys.
-deploy-prod:
+confirm-prod:
 	@if [ "$(CONFIRM)" != "yes" ]; then \
 		echo "refusing prod deploy without CONFIRM=yes"; \
 		echo "usage: make deploy-prod CONFIRM=yes"; \
 		exit 1; \
 	fi
+
+# Production deploy. Refuses to run unless `make check-prod-env` has
+# already verified the live secrets (which #37 delivers). Confirm
+# explicitly with CONFIRM=yes to guard against fat-finger deploys.
+deploy-prod: confirm-prod pre-deploy check-prod-schema
 	flyctl deploy --config fly.production.toml --remote-only
 
 clean:

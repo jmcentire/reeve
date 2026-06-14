@@ -30,9 +30,27 @@ Receipt block:
   `2026-06-14T02:35:00Z`, recovered `2026-06-14T02:40:01Z`.
 - Paging receipt: BetterStack timeline item `4220113050` says it sent an email
   to Jeremy McEntire at `admin@reeve.tools` at `2026-06-14T02:35:01Z`.
+- Rollback receipt: release v32 (`k4QVvkG11LgQOHX1pPYNRJL3`) deployed prior
+  known-good image `deployment-01KV1Z6WB9VQ2JQ1E6G8J4EV1E`; health/smokes
+  stayed green; release v33 (`vOjyazkKK28j5u31YJVlAOVDk`) restored
+  `deployment-01KV208C1G51J14YWQNYASE7GV`.
+- Neon restore receipt: disposable branch `br-empty-cloud-akkq29hr`
+  (`restore-drill-20260614T024950Z`) restored from staging branch
+  `br-fancy-waterfall-ak4xau4u` at `2026-06-14T02:48:30Z`; 72/72 migrations,
+  1 tenant, 2 events, and event-chain max seq 2 verified; branch deleted after
+  proof. RPO target was 76 seconds; RTO was under 60 seconds.
+- Schema parity receipt: `make check-staging-schema` returned 72 migrations,
+  latest `20260613150000`, and hash
+  `6bccd94d89d8ba0661231bae0c5197b84d6961eeb8fe3db8ad1821e1edd756d3`.
+- Schema parity negative rehearsal: a temporary 71-migration local manifest
+  (missing `20260613150000`) returned exit 1 against staging before any deploy,
+  with expected hash `e1ece5700280ffc58d36b0cfaaeb7411bc3b76b6613e2f3c6e5a9a5f1152ad9c`
+  versus actual hash `6bccd94d89d8ba0661231bae0c5197b84d6961eeb8fe3db8ad1821e1edd756d3`.
 - Deviation: staging DB was at 63/72 migrations; poller logged missing
   `provisioning_state` until the Neon staging branch was manually migrated to
-  72/72. Follow-up: Kindex task `4920917ee6f7`.
+  72/72. Follow-up closed by Kindex task `4920917ee6f7`: deploy now fails
+  before promotion unless the target DB exactly matches the local migration
+  manifest.
 - Operator/founder initials: pending.
 
 - [x] Deploy current main to staging:
@@ -50,8 +68,8 @@ Receipt block:
 - [x] Record BetterStack alert receipt and recovery.
 - [x] Record Sentry issue/noise behavior during the rehearsal: zero staging
       issues returned from Sentry project `reeve-1i/node` for the last 24h.
-- [ ] Run a rollback drill using `ops/runbooks/deploy-rollback.md`.
-- [ ] Run a Neon restore drill using `ops/runbooks/backup-restore.md`.
+- [x] Run a rollback drill using `ops/runbooks/deploy-rollback.md`.
+- [x] Run a Neon restore drill using `ops/runbooks/backup-restore.md`.
 
 ## Real Integration Walkthroughs
 

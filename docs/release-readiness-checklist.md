@@ -7,7 +7,8 @@ be pointed at.
 
 **Snapshot:** 2026-06-14
 **Current branch:** `main` (verify with `git rev-parse --short HEAD`)
-**Open PRs:** none (`gh pr list --state open` returned `[]`)
+**Open PRs:** #62 (`saas/f-008-risk-class-matrix`) is awaiting re-review after
+      a blocking reconciler-gate comment.
 **Current local evidence:** `make verify` passed; `make test-integration`
 passed 124 files / 934 tests; `make test-e2e` passed 20 files / 123 tests;
 `make preflight` reported `safe-to-deploy`; staging Fly release v31 is healthy
@@ -155,13 +156,24 @@ Production remains unchecked until founder approval.
       (`deployment-01KV208C1G51J14YWQNYASE7GV`) is healthy with the latest
       runtime-affecting app image from `c8ffceb`; subsequent docs-only commits
       do not change the runtime image.
-- [ ] Deploy path schema-parity gate is not yet automated: staging was at
-      63/72 migrations and the poller failed on missing `provisioning_state`
-      until the Neon staging branch was manually migrated to 72/72. Tracked as
-      Kindex task `4920917ee6f7`.
+- [x] Deploy path schema-parity gate is automated: `make deploy-staging` and
+      `make deploy-prod` now run an exact `schema_migrations` manifest check
+      before Fly promotion. Staging proof: `make check-staging-schema` returned
+      72 migrations, latest `20260613150000`, and hash
+      `6bccd94d89d8ba0661231bae0c5197b84d6961eeb8fe3db8ad1821e1edd756d3`.
+      Negative rehearsal: a temporary 71-migration local manifest exited 1
+      against staging before deploy.
+      The gate intentionally does not auto-migrate; owner-role migrations remain
+      a deliberate runbook step.
 - [ ] Production deploy of the current merged commit is not recorded.
-- [ ] Backup restore drill, RPO/RTO evidence, secret rotation rehearsal, and
-      rollback drill are not recorded.
+- [x] Staging Neon restore drill and RPO/RTO evidence are recorded:
+      `br-empty-cloud-akkq29hr` restored from staging at
+      `2026-06-14T02:48:30Z`, verified 72/72 migrations plus representative
+      rows, then deleted; RPO target 76 seconds, RTO under 60 seconds.
+- [ ] Secret rotation rehearsal is not recorded.
+- [x] Staging rollback drill is recorded: release v32 deployed the prior
+      known-good image, health/smokes stayed green, and release v33 restored
+      the current image.
 - [ ] Remote CI / branch protection is intentionally absent for one developer,
       but this must be revisited before a larger team or external audit.
 
@@ -199,7 +211,7 @@ The manual proof sequence is tracked in
 - [ ] QBO/Stripe import walkthrough.
 - [ ] R2 recording retrieval.
 - [ ] DSAR/export walkthrough.
-- [ ] Backup restore drill.
+- [x] Backup restore drill.
 - [ ] Secret rotation drill.
 - [ ] Production deploy and founder sign-off.
 - [ ] 30 consecutive design-partner days with zero data-loss incidents.
@@ -250,5 +262,5 @@ classification is an explicit next decision.
       `70c06f0afe4c`.
 - [ ] Dev-toolchain security upgrade for the remaining five dev-only audit
       advisories: `5a06c35806e8`.
-- [ ] Deploy schema-parity gate before staging/prod promotion:
-      `4920917ee6f7`.
+- [x] Deploy schema-parity gate before staging/prod promotion:
+      `4920917ee6f7` (exact manifest parity gate in `ops/scripts/check-fly-schema-parity.ts`).

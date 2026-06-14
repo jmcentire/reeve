@@ -9,6 +9,10 @@
    `make pre-deploy`
 3. Staging first:
    `make deploy-staging`
+   - This now includes `make check-staging-schema`, which compares the target
+     DB's exact `schema_migrations` manifest to the local migration manifest.
+     It fails before Fly promotion on any missing, extra, or divergent
+     migration. It does not apply migrations.
 4. Verify:
    `curl -fsS https://staging.reeve.tools/health/live`
    `curl -fsS https://staging.reeve.tools/health/ready`
