@@ -6,7 +6,7 @@ deployment receipt, a vendor-console artifact, or a written sign-off that can
 be pointed at.
 
 **Snapshot:** 2026-06-14
-**Current branch:** `main` at `1f76f0d` (verify with `git rev-parse --short HEAD`)
+**Current branch:** `main` (verify with `git rev-parse --short HEAD`)
 **Open PRs:** none (`gh pr list --state open` returned `[]`)
 **Current local evidence:** `make verify` passed; `make test-integration`
 passed 124 files / 934 tests; `make test-e2e` passed 20 files / 123 tests;
