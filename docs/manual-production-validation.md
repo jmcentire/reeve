@@ -24,16 +24,18 @@ Receipt block:
 - Date/time: initial rehearsal 2026-06-14T02:19Z through 02:48Z; current-main
   redeploy 2026-06-14T03:20Z through 03:24Z; policy-remediation redeploy
   2026-06-14T03:36Z through 03:38Z; manual DSAR/R2/secret drill
-  2026-06-14T03:21Z through 03:25Z.
-- Environment: Fly `reeve-staging`, release v38,
-  `deployment-01KV238W1HE6Z474SD48Q8GG2H`.
-- Runtime-affecting app commit: `b74fdf6` (policy-unavailable remediation,
-  malformed-policy fail-closed handling, durable held-action backoff).
-- External health/smoke receipt after v38: `/health/live` 200,
+  2026-06-14T03:21Z through 03:25Z; HCP/auth-role deploy and remediation
+  2026-06-14T04:04Z through 04:06Z.
+- Environment: Fly `reeve-staging`, release v40,
+  `deployment-01KV24TK5FSWZBKZXHZNZC9KE9`.
+- Runtime-affecting app commit: `4d90e3a` (HCP booking-sync durable reconciler,
+  per-booking projection dedupe, auth-role grant catalog).
+- External health/smoke receipt after v40: `/health/live` 200,
   `/health/ready` 200, `/smoke/audit-chain-intact` 200,
   `/smoke/stack-mode-nominal` 200, `/smoke/registries-populated` 200,
   `/smoke/manifest-quarantine-bounded` 200, and
-  `/smoke/contract-violations-bounded` 200.
+  `/smoke/contract-violations-bounded` 200,
+  `/smoke/auth-role-grants` 200.
 - BetterStack monitor: `4341814`; incident `977854500` started
   `2026-06-14T02:35:00Z`, recovered `2026-06-14T02:40:01Z`.
 - Paging receipt: BetterStack timeline item `4220113050` says it sent an email
@@ -47,9 +49,9 @@ Receipt block:
   `br-fancy-waterfall-ak4xau4u` at `2026-06-14T02:48:30Z`; 72/72 migrations,
   1 tenant, 2 events, and event-chain max seq 2 verified; branch deleted after
   proof. RPO target was 76 seconds; RTO was under 60 seconds.
-- Schema parity receipt: `make check-staging-schema` returned 72 migrations,
-  latest `20260613150000`, and hash
-  `6bccd94d89d8ba0661231bae0c5197b84d6961eeb8fe3db8ad1821e1edd756d3`.
+- Schema parity receipt: `make check-staging-schema` returned 73 migrations,
+  latest `20260614040000`, and hash
+  `8fb2b7c4c66b1298157dcf38cda325bbdeee4e52a101cc3f7eddec38d703f8e0`.
 - Schema parity negative rehearsal: a temporary 71-migration local manifest
   (missing `20260613150000`) returned exit 1 against staging before any deploy,
   with expected hash `e1ece5700280ffc58d36b0cfaaeb7411bc3b76b6613e2f3c6e5a9a5f1152ad9c`
@@ -73,6 +75,12 @@ Receipt block:
 - Secret rotation receipt: staging `ADMIN_INJECT_TOKEN` set to a new random
   value, `/admin/inject/status` returned 401 without the token and 200 with
   it, then the secret was unset and the route returned 404 after rollout.
+- Auth-role grant remediation receipt: v39 initially returned
+  `/smoke/auth-role-grants` 503 because staging `reeve_auth` still had blanket
+  DML and schema CREATE from the old bootstrap. Re-ran
+  `ops/scripts/setup-neon-roles.ts` against the Neon staging owner role,
+  rotated Fly `DATABASE_URL` and `AUTH_DATABASE_URL`, and verified v40
+  `/smoke/auth-role-grants` 200 with the exact catalogued grants.
 
 - [x] Deploy current main to staging:
       `make pre-deploy && make deploy-staging`.
@@ -83,7 +91,8 @@ Receipt block:
       `/smoke/stack-mode-nominal`,
       `/smoke/registries-populated`,
       `/smoke/manifest-quarantine-bounded`,
-      `/smoke/contract-violations-bounded`.
+      `/smoke/contract-violations-bounded`,
+      `/smoke/auth-role-grants`.
 - [x] Run the staging pager rehearsal from
       `docs/operations-runbook-skeleton.md`.
 - [x] Record BetterStack alert receipt and recovery.

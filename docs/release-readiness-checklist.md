@@ -7,13 +7,13 @@ be pointed at.
 
 **Snapshot:** 2026-06-14
 **Current branch:** `main` (verify with `git rev-parse --short HEAD`)
-**Open PRs:** none; #62 (`saas/f-008-risk-class-matrix`) merged as `e96d12f`
-      at 2026-06-14T03:08:19Z.
+**Open PRs:** none; #64 (`codex/hcp-sync-durability-fix`) merged as `4d90e3a`
+      at 2026-06-14T04:01:53Z.
 **Current local evidence:** `make verify` passed; `make test-integration`
-passed 124 files / 944 tests; `make test-e2e` passed 20 files / 123 tests;
+passed 126 files / 953 tests; `make test-e2e` passed 20 files / 124 tests;
 `make deploy-staging` ran the pre-deploy gate and reported `safe-to-deploy`;
-staging Fly release v38 is healthy with current runtime-affecting app commit
-`b74fdf6`.
+staging Fly release v40 is healthy with current runtime-affecting app commit
+`4d90e3a`.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve-owned
 Fly staging (`reeve-staging`) is the approved manual-validation target.
@@ -166,15 +166,16 @@ Production remains unchecked until founder approval.
 - [x] Configured paging-channel receipt is recorded: BetterStack incident
       timeline item `4220113050` says it sent an email to Jeremy McEntire at
       `admin@reeve.tools` at `2026-06-14T02:35:01Z`.
-- [x] Staging deploy receipt is recorded: Fly release v38
-      (`deployment-01KV238W1HE6Z474SD48Q8GG2H`) is the current healthy release
-      after deploying current main `b74fdf6`; external `GET /health/live`, `GET /health/ready`, and all five
-      documented `/smoke/*` endpoints returned 200 after promotion.
+- [x] Staging deploy receipt is recorded: Fly release v40
+      (`deployment-01KV24TK5FSWZBKZXHZNZC9KE9`) is the current healthy release
+      after deploying current main `4d90e3a`; external `GET /health/live`,
+      `GET /health/ready`, and all eight documented `/smoke/*` endpoints
+      returned 200 after promotion and auth-role grant remediation.
 - [x] Deploy path schema-parity gate is automated: `make deploy-staging` and
       `make deploy-prod` now run an exact `schema_migrations` manifest check
       before Fly promotion. Staging proof: `make check-staging-schema` returned
-      72 migrations, latest `20260613150000`, and hash
-      `6bccd94d89d8ba0661231bae0c5197b84d6961eeb8fe3db8ad1821e1edd756d3`.
+      73 migrations, latest `20260614040000`, and hash
+      `8fb2b7c4c66b1298157dcf38cda325bbdeee4e52a101cc3f7eddec38d703f8e0`.
       Negative rehearsal: a temporary 71-migration local manifest exited 1
       against staging before deploy.
       The gate intentionally does not auto-migrate; owner-role migrations remain
@@ -288,13 +289,17 @@ classification is an explicit next decision.
       success: `f52038c51438` (security.unsupported_action_type receipt +
       terminal action failure; reconciler no longer marks missing-handler
       manifests done).
-- [ ] Booking-to-Housecall Pro durable sync intent and vendor unknown-outcome
-      recovery: `40a3718ecc1e`, `513edf4bc0ff`.
-- [ ] Auth-role least-privilege grant audit:
-      `70c06f0afe4c` (finding: `reeve_auth` currently has BYPASSRLS full DML
-      grants; no revoke shipped because the test suite does not provision a
-      real `reeve_auth` role in `reeve_test`. Requires a grant-catalog /
-      test-role harness before tightening safely).
+- [x] Booking-to-Housecall Pro durable sync intent:
+      `40a3718ecc1e` (merged PR #64; all still-scheduled HCP bookings missing a
+      sync action are reconciled without a 24h expiry window; one projection
+      intent per tenant/booking is enforced by DB unique index; 48h and
+      concurrent-dedupe regressions included).
+- [ ] HCP createCustomer/createJob vendor unknown-outcome recovery:
+      `513edf4bc0ff`.
+- [x] Auth-role least-privilege grant audit:
+      `70c06f0afe4c` (merged `07d3f3d`; real `reeve_auth` test-role harness,
+      exact grant catalog, `/smoke/auth-role-grants` runtime drift check, and
+      staging role remediation/secret rotation recorded under v40).
 - [x] Dev-toolchain security upgrade for the remaining five dev-only audit
       advisories: `5a06c35806e8` (`vitest@4.1.8`; audit clean).
 - [x] Deploy schema-parity gate before staging/prod promotion:
