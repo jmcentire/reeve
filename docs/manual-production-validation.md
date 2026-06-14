@@ -28,6 +28,8 @@ Receipt block:
   subsequent docs-only receipt commits, which do not change the runtime image.
 - BetterStack monitor: `4341814`; incident `977854500` started
   `2026-06-14T02:35:00Z`, recovered `2026-06-14T02:40:01Z`.
+- Paging receipt: BetterStack timeline item `4220113050` says it sent an email
+  to Jeremy McEntire at `admin@reeve.tools` at `2026-06-14T02:35:01Z`.
 - Deviation: staging DB was at 63/72 migrations; poller logged missing
   `provisioning_state` until the Neon staging branch was manually migrated to
   72/72. Follow-up: Kindex task `4920917ee6f7`.
@@ -46,7 +48,8 @@ Receipt block:
 - [x] Run the staging pager rehearsal from
       `docs/operations-runbook-skeleton.md`.
 - [x] Record BetterStack alert receipt and recovery.
-- [ ] Record Sentry issue/noise behavior during the rehearsal.
+- [x] Record Sentry issue/noise behavior during the rehearsal: zero staging
+      issues returned from Sentry project `reeve-1i/node` for the last 24h.
 - [ ] Run a rollback drill using `ops/runbooks/deploy-rollback.md`.
 - [ ] Run a Neon restore drill using `ops/runbooks/backup-restore.md`.
 

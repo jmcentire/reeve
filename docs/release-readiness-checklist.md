@@ -148,9 +148,9 @@ Production remains unchecked until founder approval.
       `GET https://staging.reeve.tools/health/ready` every 180s. Incident
       `977854500` started on injected 503s at `2026-06-14T02:35:00Z` and
       recovered at `2026-06-14T02:40:01Z`.
-- [ ] Configured paging-channel receipt is not recorded. BetterStack incident
-      creation/recovery is evidenced, but no phone/push/email receipt was
-      captured from the operator's actual pager route.
+- [x] Configured paging-channel receipt is recorded: BetterStack incident
+      timeline item `4220113050` says it sent an email to Jeremy McEntire at
+      `admin@reeve.tools` at `2026-06-14T02:35:01Z`.
 - [x] Staging deploy receipt is recorded: Fly release v31
       (`deployment-01KV208C1G51J14YWQNYASE7GV`) is healthy with the latest
       runtime-affecting app image from `c8ffceb`; subsequent docs-only commits
@@ -188,9 +188,9 @@ The manual proof sequence is tracked in
       approved deployment target; it must not use MEA's GCP account.
 
 - [x] Staging deploy current commit.
-- [-] Health, smoke, and pager rehearsal: health and smoke are green; BetterStack
-      down/recovery is evidenced; pager-route receipt and Sentry-noise receipt
-      remain open.
+- [x] Health, smoke, and pager rehearsal: health/smoke are green; BetterStack
+      down/recovery, paging email, and zero Sentry false-positive issues are
+      recorded.
 - [ ] Telnyx real SMS and voice.
 - [ ] Gmail inbound/outbound and Calendar round-trip.
 - [ ] Stripe Connect real sandbox/live onboarding.

@@ -277,11 +277,16 @@ The webhook should return 401s (invalid signature). The 5xx-rate alert won't fir
 
 ### Verification checklist
 
-- [ ] BetterStack received the failure event for each injected condition.
-- [ ] Configured paging channel actually rang within the SLA (P1: 5 min).
-- [ ] Sentry captured no false-positive errors (the inject is not an exception).
-- [ ] After clearing inject, BetterStack reports recovered within 1 polling cycle.
-- [ ] `ADMIN_INJECT_TOKEN` removed from staging secrets.
+- [x] BetterStack received the injected readiness failure event for
+      `health.db_unreachable` (incident `977854500`, 2026-06-14T02:35:00Z).
+- [x] Configured paging channel sent an email within the SLA (P1: 5 min):
+      timeline item `4220113050` sent email to `admin@reeve.tools` at
+      2026-06-14T02:35:01Z.
+- [x] Sentry captured no false-positive errors: zero staging issues returned
+      from Sentry project `reeve-1i/node` for the last 24h.
+- [x] After clearing inject, BetterStack reported recovered at
+      2026-06-14T02:40:01Z.
+- [x] `ADMIN_INJECT_TOKEN` removed from staging secrets.
 
 ## Platform Subscription Billing (Direct Stripe webhook)
 
