@@ -17,9 +17,6 @@ import { getFsmConnection } from '../persistence/fsm.js';
 import { listAllActiveTenants } from '../persistence/tenants.js';
 import { proposeFsmSyncAction } from './sync-booking-to-fsm.js';
 
-// Look back far enough to catch a booking whose sync proposal failed, but not so
-// far that long-settled bookings are reconsidered indefinitely.
-const LOOKBACK_MS = 24 * 60 * 60 * 1000; // 24h
 // A booking unsynced past this is a STUCK intent → alert. The re-propose still
 // runs; the alert tells a human the automatic path has not converged.
 const STUCK_THRESHOLD_MS = 60 * 60 * 1000; // 1h
@@ -31,13 +28,15 @@ export interface BookingSyncReconcileResult {
   readonly failed: number; // per-booking re-propose errors (will retry)
 }
 
-// Re-propose the FSM sync for any HCP-connected tenant's recent booking that is
-// missing its sync action. `now` is injectable for tests.
+// Re-propose the FSM sync for any HCP-connected tenant's still-scheduled booking
+// that is missing its sync action. There is intentionally no lookback cutoff:
+// a missing projection intent must remain recoverable until the booking is no
+// longer scheduled, not silently fall out of a retry window. `now` is injectable
+// for tests.
 export async function reconcileBookingFsmSync(args?: {
   readonly now?: number;
 }): Promise<BookingSyncReconcileResult> {
   const now = args?.now ?? Date.now();
-  const since = new Date(now - LOOKBACK_MS);
   const tenants = await listAllActiveTenants();
   let tenantsChecked = 0;
   let reproposed = 0;
@@ -54,7 +53,7 @@ export async function reconcileBookingFsmSync(args?: {
 
     let missing: Awaited<ReturnType<typeof listScheduledBookingsMissingFsmSync>>;
     try {
-      missing = await listScheduledBookingsMissingFsmSync(tenant.id, since);
+      missing = await listScheduledBookingsMissingFsmSync(tenant.id);
     } catch (err) {
       failed += 1;
       logger.error(

@@ -98,4 +98,16 @@ describe('booking-FSM-sync reconciler (GAP-F-003 durability)', () => {
     expect(result.reproposed).toBeGreaterThanOrEqual(1);
     expect(await syncActionExists(tenant.id, bookingId)).toBe(true);
   });
+
+  it('re-proposes a missing sync even after the booking is older than 24h', async () => {
+    const tenant = await createTestTenant();
+    await connectHcp(tenant.id);
+    const bookingId = await bookingWithoutSync(tenant.id);
+
+    // A durable intent must not silently age out of a bounded retry window.
+    const result = await reconcileBookingFsmSync({ now: Date.now() + 48 * 60 * 60 * 1000 });
+    expect(result.stuck).toBeGreaterThanOrEqual(1);
+    expect(result.reproposed).toBeGreaterThanOrEqual(1);
+    expect(await syncActionExists(tenant.id, bookingId)).toBe(true);
+  });
 });
