@@ -1781,12 +1781,12 @@ async function shipSyncBookingToFsm(action: Action, deps: ShipOneDeps): Promise<
   if (!booking) {
     throw new Error(`sync_booking_to_fsm: booking ${bookingId} not found for action ${action.id}`);
   }
-  await deps.markDispatchAttempted?.();
   const result = await performFsmSync({
     tenantId,
     booking,
     signet: deps.signet,
     ...(deps.fsmProvider ? { fsmProvider: deps.fsmProvider } : {}),
+    ...(deps.markDispatchAttempted ? { markDispatchAttempted: deps.markDispatchAttempted } : {}),
   });
   await markActionShipped(tenantId, action.id, result.fsmJobId);
 }

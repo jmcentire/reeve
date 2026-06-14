@@ -158,13 +158,16 @@ function isSyncBookingUniqueViolation(err: unknown): boolean {
 // already linked) and the FSM job for a booking. Invoked by the shipper's
 // sync_booking_to_fsm handler, INSIDE the operation_manifest wrap and
 // AFTER the Signet capability gate. Unlike the old hook this does NOT
-// swallow errors: a vendor failure propagates so the shipper marks the
-// action failed (a future reconciler retries). Returns the FSM job id.
+// swallow errors: pre-dispatch failures stay failed, while any error after
+// a createCustomer/createJob dispatch marker becomes unknown_outcome +
+// quarantined so the shipper never duplicates a vendor record. Returns the
+// FSM job id.
 export async function performFsmSync(args: {
   readonly tenantId: TenantId;
   readonly booking: Booking;
   readonly signet?: SignetClient;
   readonly fsmProvider?: FsmProvider;
+  readonly markDispatchAttempted?: () => Promise<void>;
 }): Promise<{ readonly fsmJobId: string }> {
   const { tenantId, booking } = args;
   const signet = args.signet ?? getSignet();
@@ -200,16 +203,26 @@ export async function performFsmSync(args: {
         `sync_booking_to_fsm: Reeve customer ${booking.customerId} not found for booking ${booking.id}`,
       );
     }
+    await args.markDispatchAttempted?.();
     const newFsmCustomer = await hcp.createCustomer(auth, customer);
     fsmCustomerId = newFsmCustomer.id;
-    await linkCustomerToFsm(tenantId, {
-      reeveCustomerId: booking.customerId,
-      fsmProvider: 'housecallpro',
-      fsmCustomerId,
-    });
+    try {
+      await linkCustomerToFsm(tenantId, {
+        reeveCustomerId: booking.customerId,
+        fsmProvider: 'housecallpro',
+        fsmCustomerId,
+      });
+    } catch (err) {
+      throw new Error(
+        `sync_booking_to_fsm: HCP customer ${fsmCustomerId} created but local customer link failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   const summary = booking.notes ?? `Booking ${booking.id.slice(0, 8)}`;
+  await args.markDispatchAttempted?.();
   const job = await hcp.createJob(auth, {
     customerId: fsmCustomerId,
     summary,
@@ -217,13 +230,21 @@ export async function performFsmSync(args: {
     scheduledEnd: booking.scheduledUntil,
     ...(booking.notes ? { notes: booking.notes } : {}),
   });
-  await linkJobToFsm(tenantId, {
-    reeveBookingId: booking.id,
-    fsmProvider: 'housecallpro',
-    fsmJobId: job.id,
-    syncStatus: 'synced',
-    lastStatus: job.status,
-  });
+  try {
+    await linkJobToFsm(tenantId, {
+      reeveBookingId: booking.id,
+      fsmProvider: 'housecallpro',
+      fsmJobId: job.id,
+      syncStatus: 'synced',
+      lastStatus: job.status,
+    });
+  } catch (err) {
+    throw new Error(
+      `sync_booking_to_fsm: HCP job ${job.id} created but local job link failed: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+  }
   logger.info({ tenantId, booking_id: booking.id, fsm_job_id: job.id }, 'fsm.booking_synced');
   return { fsmJobId: job.id };
 }

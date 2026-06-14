@@ -44,6 +44,24 @@ export type FsmJobLink = {
   readonly updatedAt: Date;
 };
 
+let failNextLinkCustomerToFsm: Error | undefined;
+let failNextLinkJobToFsm: Error | undefined;
+
+// Test-only fault injection for post-dispatch correlation writes. These
+// simulate HCP returning success followed by a local database failure.
+export function __test_failNextLinkCustomerToFsm(error: Error): void {
+  failNextLinkCustomerToFsm = error;
+}
+
+export function __test_failNextLinkJobToFsm(error: Error): void {
+  failNextLinkJobToFsm = error;
+}
+
+export function __test_resetFsmLinkFaults(): void {
+  failNextLinkCustomerToFsm = undefined;
+  failNextLinkJobToFsm = undefined;
+}
+
 export async function upsertFsmConnection(
   tenantId: TenantId,
   args: {
@@ -153,6 +171,11 @@ export async function linkCustomerToFsm(
     readonly fsmCustomerId: string;
   },
 ): Promise<void> {
+  if (failNextLinkCustomerToFsm) {
+    const error = failNextLinkCustomerToFsm;
+    failNextLinkCustomerToFsm = undefined;
+    throw error;
+  }
   await withTenant(tenantId, async (client) => {
     await client.query(
       `INSERT INTO fsm_customers
@@ -211,6 +234,11 @@ export async function linkJobToFsm(
     readonly lastSyncError?: string;
   },
 ): Promise<void> {
+  if (failNextLinkJobToFsm) {
+    const error = failNextLinkJobToFsm;
+    failNextLinkJobToFsm = undefined;
+    throw error;
+  }
   await withTenant(tenantId, async (client) => {
     await client.query(
       `INSERT INTO fsm_jobs

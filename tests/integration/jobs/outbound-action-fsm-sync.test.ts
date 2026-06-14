@@ -11,7 +11,7 @@
 // records calls so the test exercises the governed path without hitting
 // Housecall Pro. A stub email sender absorbs any unrelated email actions.
 
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type {
   TenantEmailSender,
   TenantOutboundEmail,
@@ -26,7 +26,7 @@ import type {
   FsmJob,
   FsmJobId,
 } from '../../../src/adapters/fsm/types.js';
-import { shipOutboundActions } from '../../../src/jobs/outbound-action.js';
+import { shipOpId, shipOutboundActions } from '../../../src/jobs/outbound-action.js';
 import { proposeFsmSyncAction } from '../../../src/jobs/sync-booking-to-fsm.js';
 import {
   type Action,
@@ -38,8 +38,15 @@ import {
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
 import { listEvents } from '../../../src/persistence/events.js';
-import { findFsmJobByVendorId, upsertFsmConnection } from '../../../src/persistence/fsm.js';
+import {
+  __test_failNextLinkCustomerToFsm,
+  __test_failNextLinkJobToFsm,
+  __test_resetFsmLinkFaults,
+  findFsmJobByVendorId,
+  upsertFsmConnection,
+} from '../../../src/persistence/fsm.js';
 import { createOperator } from '../../../src/persistence/operators.js';
+import { getPool } from '../../../src/persistence/pool.js';
 import { createResource } from '../../../src/persistence/resources.js';
 import { getSignet } from '../../../src/signet/stub.js';
 import { mustBeDefined } from '../../_helpers/assertions.js';
@@ -54,6 +61,10 @@ registerTestHooks();
 afterAll(async () => {
   await closeAllPools();
   await closeAuthPool();
+});
+
+afterEach(() => {
+  __test_resetFsmLinkFaults();
 });
 
 class StubSender implements TenantEmailSender {
@@ -174,6 +185,33 @@ async function shipBooking(
   });
   await decideAction(tenantId, action.id, { disposition: 'approved', operatorId: operator.id });
   return mustBeDefined(await getActionById(tenantId, action.id));
+}
+
+async function approvePendingSyncAction(tenantId: Action['tenantId']): Promise<Action> {
+  const pending = await listPendingActions(tenantId);
+  const syncAction = mustBeDefined(pending.find((a) => a.actionType === 'sync_booking_to_fsm'));
+  const operator = await createOperator(tenantId, {
+    email: `op-sync-${Math.random().toString(36).slice(2, 8)}@example.com`,
+    displayName: 'Op',
+    role: 'journeyman',
+  });
+  await decideAction(tenantId, syncAction.id, {
+    disposition: 'approved',
+    operatorId: operator.id,
+  });
+  return mustBeDefined(await getActionById(tenantId, syncAction.id));
+}
+
+async function manifestStatus(action: Action): Promise<string | null> {
+  const result = await getPool().query<{ status: string }>(
+    `SELECT status
+       FROM operation_manifest
+      WHERE op_id = $1
+      ORDER BY started_at DESC
+      LIMIT 1`,
+    [shipOpId(action.id)],
+  );
+  return result.rows[0]?.status ?? null;
 }
 
 describe('shipOutboundActions — FSM booking sync is governed (GAP-F-003)', () => {
@@ -305,6 +343,64 @@ describe('shipOutboundActions — FSM booking sync is governed (GAP-F-003)', () 
     expect(shipped.some((e) => e.payload.action_id === syncAction.id)).toBe(true);
 
     // Idempotency (GAP-F-006): a second cycle does NOT re-call HCP.
+    await shipOutboundActions({ emailSender: new StubSender(), fsmProvider: fsm });
+    expect(fsm.createCustomerCalls).toHaveLength(1);
+    expect(fsm.createJobCalls).toHaveLength(1);
+  });
+
+  it('quarantines after HCP customer creation when the local customer link fails', async () => {
+    const tenant = await createTestTenant();
+    await connectHcp(tenant.id as never);
+    const customer = await findOrCreateCustomerByEmail(tenant.id, 'fsm-link-customer@cust.example');
+    const resource = await createResource(tenant.id, 'Truck 1', 'vehicle');
+    const fsm = new StubFsm();
+
+    await shipBooking(tenant.id as never, customer.customerId, resource.id);
+    await shipOutboundActions({ emailSender: new StubSender(), fsmProvider: fsm });
+    const syncAction = await approvePendingSyncAction(tenant.id);
+
+    __test_failNextLinkCustomerToFsm(new Error('simulated customer-link write failure'));
+    const first = await shipOutboundActions({ emailSender: new StubSender(), fsmProvider: fsm });
+
+    expect(fsm.createCustomerCalls).toHaveLength(1);
+    expect(fsm.createJobCalls).toHaveLength(0);
+    expect(first.quarantined).toBe(1);
+    const stored = mustBeDefined(await getActionById(tenant.id, syncAction.id));
+    expect(stored.disposition).toBe('unknown_outcome');
+    expect(manifestStatus(syncAction)).resolves.toBe('quarantined');
+    expect(stored.rationale).toMatchObject({
+      unknown_outcome_reason: expect.stringContaining('HCP customer fsm-cust-1 created'),
+    });
+
+    await shipOutboundActions({ emailSender: new StubSender(), fsmProvider: fsm });
+    expect(fsm.createCustomerCalls).toHaveLength(1);
+    expect(fsm.createJobCalls).toHaveLength(0);
+  });
+
+  it('quarantines after HCP job creation when the local job link fails', async () => {
+    const tenant = await createTestTenant();
+    await connectHcp(tenant.id as never);
+    const customer = await findOrCreateCustomerByEmail(tenant.id, 'fsm-link-job@cust.example');
+    const resource = await createResource(tenant.id, 'Truck 1', 'vehicle');
+    const fsm = new StubFsm();
+
+    await shipBooking(tenant.id as never, customer.customerId, resource.id);
+    await shipOutboundActions({ emailSender: new StubSender(), fsmProvider: fsm });
+    const syncAction = await approvePendingSyncAction(tenant.id);
+
+    __test_failNextLinkJobToFsm(new Error('simulated job-link write failure'));
+    const first = await shipOutboundActions({ emailSender: new StubSender(), fsmProvider: fsm });
+
+    expect(fsm.createCustomerCalls).toHaveLength(1);
+    expect(fsm.createJobCalls).toHaveLength(1);
+    expect(first.quarantined).toBe(1);
+    const stored = mustBeDefined(await getActionById(tenant.id, syncAction.id));
+    expect(stored.disposition).toBe('unknown_outcome');
+    expect(manifestStatus(syncAction)).resolves.toBe('quarantined');
+    expect(stored.rationale).toMatchObject({
+      unknown_outcome_reason: expect.stringContaining('HCP job fsm-job-1 created'),
+    });
+
     await shipOutboundActions({ emailSender: new StubSender(), fsmProvider: fsm });
     expect(fsm.createCustomerCalls).toHaveLength(1);
     expect(fsm.createJobCalls).toHaveLength(1);
