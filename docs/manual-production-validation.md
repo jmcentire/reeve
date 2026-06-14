@@ -29,7 +29,8 @@ Receipt block:
 - Environment: Fly `reeve-staging`, release v40,
   `deployment-01KV24TK5FSWZBKZXHZNZC9KE9`.
 - Runtime-affecting app commit: `4d90e3a` (HCP booking-sync durable reconciler,
-  per-booking projection dedupe, auth-role grant catalog).
+  per-booking projection dedupe, auth-role grant catalog; docs-only receipt
+  commit `15baed7` follows on main).
 - External health/smoke receipt after v40: `/health/live` 200,
   `/health/ready` 200, `/smoke/audit-chain-intact` 200,
   `/smoke/stack-mode-nominal` 200, `/smoke/registries-populated` 200,
