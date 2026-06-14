@@ -33,6 +33,7 @@ import {
   type PricingBootstrapJobData,
   runPricingBootstrapJob,
 } from './pricing-bootstrap-from-onboarding.js';
+import { reconcileBookingFsmSync } from './reconcile-booking-sync.js';
 import { shipEventsToChronicler } from './ship-to-chronicler.js';
 import { attestEventsToTessera } from './ship-to-tessera.js';
 import { verifyAllTenantChains } from './verify-event-chains.js';
@@ -62,6 +63,10 @@ const CHAIN_VERIFY_CRON = '*/30 * * * *'; // every 30 minutes
 // send (which F-001 blocks anyway).
 const CREDENTIAL_HEALTH_CYCLE_NAME = 'reeve.reconcile-credential-health';
 const CREDENTIAL_HEALTH_CRON = '*/30 * * * *'; // every 30 minutes
+// GAP-F-003 durability (kindex 40a3718ecc1e): re-propose booking->HCP syncs the
+// shipper's best-effort proposeFsmSyncAction failed to create.
+const BOOKING_SYNC_CYCLE_NAME = 'reeve.reconcile-booking-fsm-sync';
+const BOOKING_SYNC_CRON = '*/5 * * * *'; // every 5 minutes
 const DEFAULT_CRON = '* * * * *'; // every minute
 // Morning summary fires at the top of each quarter hour. Tenant-local
 // 6 AM lands in the 06:00–06:14 window for everyone, regardless of
@@ -95,6 +100,8 @@ export interface StartSchedulerOptions {
   // Honest security_state: override the credential-health reconcile cron
   // (tests). Default: every 30 min.
   readonly credentialHealthCron?: string;
+  // GAP-F-003: override the booking-FSM-sync reconcile cron (tests).
+  readonly bookingSyncCron?: string;
 }
 
 export async function startScheduler(options: StartSchedulerOptions = {}): Promise<void> {
@@ -249,6 +256,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await ensureQueue(RECONCILE_CYCLE_NAME);
   await ensureQueue(CHAIN_VERIFY_CYCLE_NAME);
   await ensureQueue(CREDENTIAL_HEALTH_CYCLE_NAME);
+  await ensureQueue(BOOKING_SYNC_CYCLE_NAME);
 
   await boss.work(MORNING_SUMMARY_CYCLE_NAME, async () => {
     const start = Date.now();
@@ -362,6 +370,24 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     }
   });
 
+  // GAP-F-003 durability: re-propose booking->HCP syncs the shipper's
+  // best-effort path failed to create; alert on bookings stuck unsynced.
+  await boss.work(BOOKING_SYNC_CYCLE_NAME, async () => {
+    const start = Date.now();
+    try {
+      const result = await reconcileBookingFsmSync();
+      if (result.reproposed > 0 || result.stuck > 0 || result.failed > 0) {
+        logger.info(
+          { ...result, duration_ms: Date.now() - start },
+          'booking-fsm-sync reconcile cycle complete',
+        );
+      }
+    } catch (err) {
+      logger.error({ err }, 'booking-fsm-sync reconcile cycle failed at the top level');
+      throw err;
+    }
+  });
+
   const gmailCron = options.gmailCron ?? DEFAULT_CRON;
   const calendarCron = options.calendarCron ?? DEFAULT_CRON;
   const outboundCron = options.outboundCron ?? DEFAULT_CRON;
@@ -371,6 +397,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const reconcileCron = options.reconcileCron ?? RECONCILE_CRON;
   const chainVerifyCron = options.chainVerifyCron ?? CHAIN_VERIFY_CRON;
   const credentialHealthCron = options.credentialHealthCron ?? CREDENTIAL_HEALTH_CRON;
+  const bookingSyncCron = options.bookingSyncCron ?? BOOKING_SYNC_CRON;
   if (hasGoogleOauth) {
     await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
     await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
@@ -385,6 +412,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await boss.schedule(RECONCILE_CYCLE_NAME, reconcileCron);
   await boss.schedule(CHAIN_VERIFY_CYCLE_NAME, chainVerifyCron);
   await boss.schedule(CREDENTIAL_HEALTH_CYCLE_NAME, credentialHealthCron);
+  await boss.schedule(BOOKING_SYNC_CYCLE_NAME, bookingSyncCron);
 
   // GAP-F-014: also reconcile ONCE on startup. A crash that left
   // in_flight rows shouldn't wait a full cron interval for recovery; the

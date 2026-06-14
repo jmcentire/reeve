@@ -27,6 +27,7 @@ import type {
   FsmJobId,
 } from '../../../src/adapters/fsm/types.js';
 import { shipOutboundActions } from '../../../src/jobs/outbound-action.js';
+import { proposeFsmSyncAction } from '../../../src/jobs/sync-booking-to-fsm.js';
 import {
   type Action,
   createAction,
@@ -212,6 +213,40 @@ describe('shipOutboundActions — FSM booking sync is governed (GAP-F-003)', () 
 
     const pending = await listPendingActions(tenant.id);
     expect(pending.find((a) => a.actionType === 'sync_booking_to_fsm')).toBeUndefined();
+  });
+
+  it('dedupes concurrent sync proposals for the same booking', async () => {
+    const tenant = await createTestTenant();
+    await connectHcp(tenant.id as never);
+    const customer = await findOrCreateCustomerByEmail(tenant.id, 'fsm-dedupe@cust.example');
+    const resource = await createResource(tenant.id, 'Truck 1', 'vehicle');
+    await shipBooking(tenant.id as never, customer.customerId, resource.id);
+    await shipOutboundActions({ emailSender: new StubSender() });
+
+    const pending = await listPendingActions(tenant.id);
+    const initial = mustBeDefined(pending.find((a) => a.actionType === 'sync_booking_to_fsm'));
+    const bookingId = String((initial.payload as { bookingId: string }).bookingId);
+    const booking = {
+      id: bookingId,
+      tenantId: tenant.id,
+      customerId: customer.customerId,
+      resourceId: resource.id,
+      scheduledFrom: new Date('2026-07-04T15:00:00Z'),
+      scheduledUntil: new Date('2026-07-04T16:00:00Z'),
+      status: 'scheduled' as const,
+      supplies: [],
+      notes: 'Drain unclog',
+    };
+
+    const [first, second] = await Promise.all([
+      proposeFsmSyncAction({ tenantId: tenant.id, booking, correlationId: booking.id }),
+      proposeFsmSyncAction({ tenantId: tenant.id, booking, correlationId: booking.id }),
+    ]);
+
+    expect(first?.id).toBe(initial.id);
+    expect(second?.id).toBe(initial.id);
+    const after = await listPendingActions(tenant.id);
+    expect(after.filter((a) => a.actionType === 'sync_booking_to_fsm')).toHaveLength(1);
   });
 
   it('runs HCP createCustomer + createJob ONLY through the shipper, with preflight + manifest + audit', async () => {

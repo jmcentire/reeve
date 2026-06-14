@@ -246,6 +246,28 @@ export async function createAutoShippedAction(
   });
 }
 
+// Specific lookup for the HCP booking projection intent. The action payload
+// carries bookingId because the action is the governed representation of the
+// Reeve booking -> FSM job projection.
+export async function findFsmSyncActionByBookingId(
+  tenantId: TenantId,
+  bookingId: string,
+): Promise<Action | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<Row>(
+      `SELECT ${ACTION_COLUMNS}
+         FROM actions
+        WHERE action_type = 'sync_booking_to_fsm'
+          AND payload->>'bookingId' = $1
+        ORDER BY created_at ASC
+        LIMIT 1`,
+      [bookingId],
+    );
+    const row = result.rows[0];
+    return row ? rowToAction(row) : null;
+  });
+}
+
 export async function getActionById(tenantId: TenantId, id: ActionId): Promise<Action | null> {
   return withTenant(tenantId, async (client) => {
     const result = await client.query<Row>(

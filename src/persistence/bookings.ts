@@ -104,6 +104,34 @@ export async function createBooking(tenantId: TenantId, args: CreateBookingArgs)
   });
 }
 
+// GAP-F-003 durability (kindex 40a3718ecc1e): still-scheduled bookings that
+// have NO sync_booking_to_fsm action — i.e., their HCP sync was never proposed
+// because the shipper's best-effort proposeFsmSyncAction failed. The
+// booking-sync reconciler re-proposes these for HCP-connected tenants. There is
+// intentionally no created_at cutoff: a missing projection intent must remain
+// visible until the booking is no longer scheduled.
+// Tenant-scoped (RLS): the NOT EXISTS subquery only sees this tenant's actions,
+// and the sync action carries the booking id at payload->>'bookingId'.
+export async function listScheduledBookingsMissingFsmSync(
+  tenantId: TenantId,
+): Promise<readonly { readonly booking: Booking; readonly createdAt: Date }[]> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<BookingRow & { created_at: Date }>(
+      `SELECT ${BOOKING_COLUMNS}, created_at
+         FROM bookings
+        WHERE status = 'scheduled'
+          AND NOT EXISTS (
+            SELECT 1 FROM actions a
+             WHERE a.action_type = 'sync_booking_to_fsm'
+               AND a.payload->>'bookingId' = bookings.id::text
+          )
+        ORDER BY created_at`,
+      [],
+    );
+    return result.rows.map((row) => ({ booking: rowToBooking(row), createdAt: row.created_at }));
+  });
+}
+
 export async function getBookingById(
   tenantId: TenantId,
   bookingId: string,
