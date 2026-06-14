@@ -6,12 +6,12 @@ deployment receipt, a vendor-console artifact, or a written sign-off that can
 be pointed at.
 
 **Snapshot:** 2026-06-14
-**Current branch:** `main` at `424a3a8` (verify with `git rev-parse --short HEAD`)
+**Current branch:** `main` at `1f76f0d` (verify with `git rev-parse --short HEAD`)
 **Open PRs:** none (`gh pr list --state open` returned `[]`)
 **Current local evidence:** `make verify` passed; `make test-integration`
 passed 124 files / 934 tests; `make test-e2e` passed 20 files / 123 tests;
-`make preflight` reported `safe-to-deploy`; staging Fly release v31 deployed
-`424a3a8`.
+`make preflight` reported `safe-to-deploy`; staging Fly release v31 is healthy
+with the latest runtime-affecting app image from `c8ffceb`.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve-owned
 Fly staging (`reeve-staging`) is the approved manual-validation target.
@@ -151,8 +151,10 @@ Production remains unchecked until founder approval.
 - [ ] Configured paging-channel receipt is not recorded. BetterStack incident
       creation/recovery is evidenced, but no phone/push/email receipt was
       captured from the operator's actual pager route.
-- [x] Staging deploy of the current merged commit is recorded: Fly release v31
-      (`deployment-01KV208C1G51J14YWQNYASE7GV`) deployed `424a3a8`.
+- [x] Staging deploy receipt is recorded: Fly release v31
+      (`deployment-01KV208C1G51J14YWQNYASE7GV`) is healthy with the latest
+      runtime-affecting app image from `c8ffceb`; subsequent docs-only commits
+      do not change the runtime image.
 - [ ] Deploy path schema-parity gate is not yet automated: staging was at
       63/72 migrations and the poller failed on missing `provisioning_state`
       until the Neon staging branch was manually migrated to 72/72. Tracked as

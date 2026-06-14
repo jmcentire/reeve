@@ -24,7 +24,9 @@ Receipt block:
 - Date/time: 2026-06-14T02:19Z through 02:46Z.
 - Environment: Fly `reeve-staging`, release v31,
   `deployment-01KV208C1G51J14YWQNYASE7GV`.
-- Commit: `424a3a8`.
+- Runtime-affecting app commit: `c8ffceb`; release v31 was rebuilt after
+  docs-only commits `424a3a8` and `1f76f0d`, which do not change the runtime
+  image.
 - BetterStack monitor: `4341814`; incident `977854500` started
   `2026-06-14T02:35:00Z`, recovered `2026-06-14T02:40:01Z`.
 - Deviation: staging DB was at 63/72 migrations; poller logged missing
