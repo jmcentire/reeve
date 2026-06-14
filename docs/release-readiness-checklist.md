@@ -5,16 +5,17 @@ This is the current source of truth for whether Reeve is ready to claim
 deployment receipt, a vendor-console artifact, or a written sign-off that can
 be pointed at.
 
-**Snapshot:** 2026-06-13
-**Current branch:** `main` (verify with `git rev-parse --short HEAD`)
+**Snapshot:** 2026-06-14
+**Current branch:** `main` at `c8ffceb` (verify with `git rev-parse --short HEAD`)
 **Open PRs:** none (`gh pr list --state open` returned `[]`)
 **Current local evidence:** `make verify` passed; `make test-integration`
 passed 124 files / 934 tests; `make test-e2e` passed 20 files / 123 tests;
-`make preflight` reported `safe-to-deploy`.
+`make preflight` reported `safe-to-deploy`; staging Fly release v29 deployed
+`c8ffceb`.
 
-**Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve does
-not yet have an approved Reeve-owned staging or production target, so live
-manual validation remains intentionally unchecked.
+**Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve-owned
+Fly staging (`reeve-staging`) is the approved manual-validation target.
+Production remains unchecked until founder approval.
 
 ## Status Legend
 
@@ -143,8 +144,19 @@ manual validation remains intentionally unchecked.
 - [x] `npm audit --omit=dev` reports zero production dependency vulnerabilities.
 - [ ] Dev-toolchain audit still reports five high `esbuild`/Vitest/Vite
       advisories; tracked as Kindex task `5a06c35806e8`.
-- [ ] BetterStack monitor creation and pager receipt are not recorded.
-- [ ] Staging deploy of the current merged commit is not recorded.
+- [x] BetterStack staging monitor exists: monitor `4341814` checks
+      `GET https://staging.reeve.tools/health/ready` every 180s. Incident
+      `977854500` started on injected 503s at `2026-06-14T02:35:00Z` and
+      recovered at `2026-06-14T02:40:01Z`.
+- [ ] Configured paging-channel receipt is not recorded. BetterStack incident
+      creation/recovery is evidenced, but no phone/push/email receipt was
+      captured from the operator's actual pager route.
+- [x] Staging deploy of the current merged commit is recorded: Fly release v29
+      (`deployment-01KV1Z6WB9VQ2JQ1E6G8J4EV1E`) deployed `c8ffceb`.
+- [ ] Deploy path schema-parity gate is not yet automated: staging was at
+      63/72 migrations and the poller failed on missing `provisioning_state`
+      until the Neon staging branch was manually migrated to 72/72. Tracked as
+      Kindex task `4920917ee6f7`.
 - [ ] Production deploy of the current merged commit is not recorded.
 - [ ] Backup restore drill, RPO/RTO evidence, secret rotation rehearsal, and
       rollback drill are not recorded.
@@ -173,8 +185,10 @@ The manual proof sequence is tracked in
 - [x] Manual proof is explicitly blocked on a Reeve-owned or separately
       approved deployment target; it must not use MEA's GCP account.
 
-- [ ] Staging deploy current commit.
-- [ ] Health, smoke, and pager rehearsal.
+- [x] Staging deploy current commit.
+- [-] Health, smoke, and pager rehearsal: health and smoke are green; BetterStack
+      down/recovery is evidenced; pager-route receipt and Sentry-noise receipt
+      remain open.
 - [ ] Telnyx real SMS and voice.
 - [ ] Gmail inbound/outbound and Calendar round-trip.
 - [ ] Stripe Connect real sandbox/live onboarding.
@@ -195,7 +209,7 @@ in the sense of production certification. The remaining work is mostly
 evidence, live integration proof, operational rehearsal, and a few explicitly
 tracked hardening gaps. The next honest milestone is:
 
-1. run the staging manual checklist and attach receipts;
+1. finish the remaining staging manual checklist receipts;
 2. decide whether the remaining hardening follow-ups are pilot blockers;
 3. only then decide whether production design-partner traffic is allowed.
 
@@ -234,3 +248,5 @@ classification is an explicit next decision.
       `70c06f0afe4c`.
 - [ ] Dev-toolchain security upgrade for the remaining five dev-only audit
       advisories: `5a06c35806e8`.
+- [ ] Deploy schema-parity gate before staging/prod promotion:
+      `4920917ee6f7`.

@@ -4,9 +4,9 @@ This is the human-executed proof layer. Automated tests prove local behavior;
 this file proves deployed behavior with real topology, real credentials, and
 real operator workflows.
 
-Deployment constraint: do not deploy Reeve to MEA's GCP account. Reeve needs a
-Reeve-owned or separately approved staging/production target before any box in
-this file can be checked. No deployment has been performed from this checklist.
+Deployment constraint: do not deploy Reeve to MEA's GCP account. Reeve-owned
+Fly staging (`reeve-staging`) is approved for manual validation. Production is
+still unchecked until founder approval.
 
 For every completed step, record:
 
@@ -19,19 +19,32 @@ For every completed step, record:
 
 ## Staging
 
-- [ ] Deploy current main to staging:
+Receipt block:
+
+- Date/time: 2026-06-14T02:19Z through 02:42Z.
+- Environment: Fly `reeve-staging`, release v29,
+  `deployment-01KV1Z6WB9VQ2JQ1E6G8J4EV1E`.
+- Commit: `c8ffceb`.
+- BetterStack monitor: `4341814`; incident `977854500` started
+  `2026-06-14T02:35:00Z`, recovered `2026-06-14T02:40:01Z`.
+- Deviation: staging DB was at 63/72 migrations; poller logged missing
+  `provisioning_state` until the Neon staging branch was manually migrated to
+  72/72. Follow-up: Kindex task `4920917ee6f7`.
+- Operator/founder initials: pending.
+
+- [x] Deploy current main to staging:
       `make pre-deploy && make deploy-staging`.
-- [ ] Confirm `GET /health/live` returns 200.
-- [ ] Confirm `GET /health/ready` returns 200.
-- [ ] Confirm smoke endpoints return 200:
+- [x] Confirm `GET /health/live` returns 200.
+- [x] Confirm `GET /health/ready` returns 200.
+- [x] Confirm smoke endpoints return 200:
       `/smoke/audit-chain-intact`,
       `/smoke/stack-mode-nominal`,
       `/smoke/registries-populated`,
       `/smoke/manifest-quarantine-bounded`,
       `/smoke/contract-violations-bounded`.
-- [ ] Run the staging pager rehearsal from
+- [x] Run the staging pager rehearsal from
       `docs/operations-runbook-skeleton.md`.
-- [ ] Record BetterStack alert receipt and recovery.
+- [x] Record BetterStack alert receipt and recovery.
 - [ ] Record Sentry issue/noise behavior during the rehearsal.
 - [ ] Run a rollback drill using `ops/runbooks/deploy-rollback.md`.
 - [ ] Run a Neon restore drill using `ops/runbooks/backup-restore.md`.
