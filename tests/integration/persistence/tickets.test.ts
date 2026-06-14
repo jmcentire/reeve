@@ -3,6 +3,7 @@
 // assignment / event emission / RLS isolation.
 
 import { afterAll, describe, expect, it } from 'vitest';
+import { createAction } from '../../../src/persistence/actions.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { listEvents } from '../../../src/persistence/events.js';
 import { createOperator } from '../../../src/persistence/operators.js';
@@ -11,6 +12,8 @@ import {
   type TicketId,
   assignTicket,
   createTicket,
+  ensureOpenTicketByActionId,
+  findOpenTicketByActionId,
   getTicketById,
   listTickets,
   updateTicketStatus,
@@ -75,6 +78,34 @@ describe('tickets persistence', () => {
       });
       expect(t.priority).toBe('urgent');
       expect(t.dueDate).not.toBeNull();
+    });
+
+    it('coalesces concurrent remediation-ticket creation for one action', async () => {
+      const { tenantId } = await setupTenantWithOperator();
+      const action = await createAction(tenantId, {
+        proposedBy: 'receptionist',
+        actionType: 'send_email_reply',
+        reviewClass: 'standard',
+        confidence: 0.9,
+        payload: { to: 'a@example.com', subject: 'Hi', body: 'Hello' },
+      });
+
+      const [first, second] = await Promise.all([
+        ensureOpenTicketByActionId(tenantId, action.id, {
+          title: 'Policy check blocked send_email_reply',
+          priority: 'high',
+        }),
+        ensureOpenTicketByActionId(tenantId, action.id, {
+          title: 'Policy check blocked send_email_reply',
+          priority: 'high',
+        }),
+      ]);
+
+      expect(first.ticket.id).toBe(second.ticket.id);
+      expect([first.created, second.created].sort()).toEqual([false, true]);
+      const found = await findOpenTicketByActionId(tenantId, action.id);
+      expect(found?.id).toBe(first.ticket.id);
+      expect((await listTickets(tenantId)).filter((t) => t.actionId === action.id)).toHaveLength(1);
     });
   });
 

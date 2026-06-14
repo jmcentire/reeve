@@ -109,42 +109,7 @@ export interface CreateTicketArgs {
 
 export async function createTicket(tenantId: TenantId, args: CreateTicketArgs): Promise<Ticket> {
   return withTenant(tenantId, async (client) => {
-    const result = await client.query<TicketRow>(
-      `INSERT INTO tickets (
-          tenant_id, customer_id, action_id, parent_ticket_id,
-          title, description, priority, due_date, owner_id,
-          created_by_operator_id, proposed_by_action_id
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-       RETURNING ${SELECT_COLUMNS}`,
-      [
-        tenantId,
-        args.customerId ?? null,
-        args.actionId ?? null,
-        args.parentTicketId ?? null,
-        args.title,
-        args.description ?? null,
-        args.priority ?? 'medium',
-        args.dueDate ?? null,
-        args.ownerId ?? null,
-        args.createdByOperatorId ?? null,
-        args.proposedByActionId ?? null,
-      ],
-    );
-    const row = result.rows[0];
-    if (!row) throw new Error('createTicket: insert returned no row');
-    const ticket = rowToTicket(row);
-    await appendEvent(tenantId, {
-      eventType: 'ticket_created',
-      actor: args.createdByOperatorId ?? 'system',
-      payload: {
-        ticketId: ticket.id,
-        title: ticket.title,
-        priority: ticket.priority,
-        ownerId: ticket.ownerId,
-        customerId: ticket.customerId,
-      },
-    });
-    return ticket;
+    return createTicketIn(client, tenantId, args);
   });
 }
 
@@ -157,6 +122,101 @@ export async function getTicketById(tenantId: TenantId, id: TicketId): Promise<T
     const row = result.rows[0];
     return row ? rowToTicket(row) : null;
   });
+}
+
+export async function findOpenTicketByActionId(
+  tenantId: TenantId,
+  actionId: ActionId,
+): Promise<Ticket | null> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<TicketRow>(
+      `SELECT ${SELECT_COLUMNS}
+         FROM tickets
+        WHERE action_id = $1
+          AND status IN ('open', 'in_progress')
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [actionId],
+    );
+    const row = result.rows[0];
+    return row ? rowToTicket(row) : null;
+  });
+}
+
+export async function ensureOpenTicketByActionId(
+  tenantId: TenantId,
+  actionId: ActionId,
+  args: CreateTicketArgs,
+): Promise<{ readonly ticket: Ticket; readonly created: boolean }> {
+  return withTenant(tenantId, async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      `tickets.action:${tenantId}:${actionId}`,
+    ]);
+    const existing = await findOpenTicketByActionIdIn(client, actionId);
+    if (existing) return { ticket: existing, created: false };
+    const ticket = await createTicketIn(client, tenantId, { ...args, actionId });
+    return { ticket, created: true };
+  });
+}
+
+async function createTicketIn(
+  client: import('pg').PoolClient,
+  tenantId: TenantId,
+  args: CreateTicketArgs,
+): Promise<Ticket> {
+  const result = await client.query<TicketRow>(
+    `INSERT INTO tickets (
+        tenant_id, customer_id, action_id, parent_ticket_id,
+        title, description, priority, due_date, owner_id,
+        created_by_operator_id, proposed_by_action_id
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     RETURNING ${SELECT_COLUMNS}`,
+    [
+      tenantId,
+      args.customerId ?? null,
+      args.actionId ?? null,
+      args.parentTicketId ?? null,
+      args.title,
+      args.description ?? null,
+      args.priority ?? 'medium',
+      args.dueDate ?? null,
+      args.ownerId ?? null,
+      args.createdByOperatorId ?? null,
+      args.proposedByActionId ?? null,
+    ],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error('createTicket: insert returned no row');
+  const ticket = rowToTicket(row);
+  await appendEvent(tenantId, {
+    eventType: 'ticket_created',
+    actor: args.createdByOperatorId ?? 'system',
+    payload: {
+      ticketId: ticket.id,
+      title: ticket.title,
+      priority: ticket.priority,
+      ownerId: ticket.ownerId,
+      customerId: ticket.customerId,
+    },
+  });
+  return ticket;
+}
+
+async function findOpenTicketByActionIdIn(
+  client: import('pg').PoolClient,
+  actionId: ActionId,
+): Promise<Ticket | null> {
+  const result = await client.query<TicketRow>(
+    `SELECT ${SELECT_COLUMNS}
+       FROM tickets
+      WHERE action_id = $1
+        AND status IN ('open', 'in_progress')
+      ORDER BY created_at DESC
+      LIMIT 1`,
+    [actionId],
+  );
+  const row = result.rows[0];
+  return row ? rowToTicket(row) : null;
 }
 
 export interface ListTicketsOptions {

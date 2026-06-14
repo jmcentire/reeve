@@ -10,7 +10,7 @@ be pointed at.
 **Open PRs:** none; #62 (`saas/f-008-risk-class-matrix`) merged as `e96d12f`
       at 2026-06-14T03:08:19Z.
 **Current local evidence:** `make verify` passed; `make test-integration`
-passed 124 files / 941 tests; `make test-e2e` passed 20 files / 123 tests;
+passed 124 files / 944 tests; `make test-e2e` passed 20 files / 123 tests;
 `make deploy-staging` ran the pre-deploy gate and reported `safe-to-deploy`;
 staging Fly release v37 is healthy with current runtime-affecting app commit
 `256a680`.
@@ -63,6 +63,12 @@ Production remains unchecked until founder approval.
 - [x] Operation manifest, ship lease, reconciler, and crash-boundary tests exist.
 - [x] Distinct denial receipts exist for policy unavailable, capability denied,
       security denied, and tenant authority denied.
+- [x] Policy-unavailable handling is fail-closed for unreadable policy values
+      (`null`, scalars, missing/non-boolean `enabled`) and active unknown keys;
+      one high-priority remediation ticket is coalesced per blocked action,
+      human-approved actions get a durable 60-second ship-lease backoff, and
+      auto-shipped actions return to human review. Evidence:
+      `fail-closed.test.ts`, `tickets.test.ts`, and `outbound-action-tenant-authority.test.ts`.
 - [x] Dependency boundaries are enforced by dependency-cruiser.
 - [x] F-008 risk-class matrix is merged: degraded-mode behavior now uses
       action risk-class x required-governance dependencies, SCRAM remains the
@@ -273,8 +279,11 @@ classification is an explicit next decision.
       `bcee77cdbd03` (merged PR #57).
 - [ ] Signet production hardening before tenant two:
       `be7e3f69519a`.
-- [ ] Policy-unavailable operator remediation and malformed-policy handling:
-      `bf570588efb8`, `4f7db29e0d82`.
+- [x] Policy-unavailable operator remediation and malformed-policy handling:
+      `bf570588efb8`, `4f7db29e0d82` (unreadable JSONB values fail closed,
+      remediation tickets dedupe by action, and held actions use a durable
+      60-second ship-lease backoff instead of waiting for the 5-minute crash
+      lease).
 - [x] Unsupported action types fail explicitly instead of becoming no-op
       success: `f52038c51438` (security.unsupported_action_type receipt +
       terminal action failure; reconciler no longer marks missing-handler

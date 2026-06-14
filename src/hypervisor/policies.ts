@@ -106,12 +106,20 @@ export async function checkPolicies(input: PolicyCheckInput): Promise<PolicyChec
 
   const violations: PolicyViolation[] = [];
   for (const policy of policies) {
+    const enabledState = readEnabledState(policy.value);
+    if (enabledState.kind === 'unreadable') {
+      return {
+        kind: 'unavailable',
+        reason: `policy '${policy.key}' has no readable enabled flag; cannot determine whether it applies — failing closed`,
+        reasonCode: 'malformed_policy_value',
+        snapshotHash,
+      };
+    }
     // F-013 enforcement: an ENABLED policy we can't recognize or whose
     // value is malformed makes the verdict untrustworthy → unavailable
     // (queue). A DISABLED unknown/malformed policy is inert by the
     // operator's own choice, so it does not block (it can't apply anyway).
-    const enabled = policy.value.enabled === true;
-    if (enabled && !isKnownPolicyKey(policy.key)) {
+    if (enabledState.enabled && !isKnownPolicyKey(policy.key)) {
       return {
         kind: 'unavailable',
         reason: `active policy '${policy.key}' is unknown to this build; cannot evaluate — failing closed`,
@@ -119,7 +127,7 @@ export async function checkPolicies(input: PolicyCheckInput): Promise<PolicyChec
         snapshotHash,
       };
     }
-    if (enabled) {
+    if (enabledState.enabled) {
       const validation = validatePolicyValue(policy.key, policy.value);
       if (!validation.ok) {
         return {
@@ -134,6 +142,19 @@ export async function checkPolicies(input: PolicyCheckInput): Promise<PolicyChec
     if (violation) violations.push(violation);
   }
   return { kind: 'clean', violations, snapshotHash };
+}
+
+function readEnabledState(
+  value: unknown,
+): { readonly kind: 'readable'; readonly enabled: boolean } | { readonly kind: 'unreadable' } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { kind: 'unreadable' };
+  }
+  const enabled = (value as Readonly<Record<string, unknown>>).enabled;
+  if (enabled === true || enabled === false) {
+    return { kind: 'readable', enabled };
+  }
+  return { kind: 'unreadable' };
 }
 
 // Pure rule dispatch via a registry. Each known policy key maps to a

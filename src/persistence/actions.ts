@@ -597,6 +597,36 @@ export async function requeueAutoShippedAction(
   });
 }
 
+// Shorten an already-claimed ship lease after a pre-dispatch deferral.
+// The action remains approved/edited and unshipped, but the next shipper
+// tick should not wait for the full crash-recovery lease window before
+// re-checking a transient dependency/system/policy condition.
+//
+// This is intentionally not an event: the lease is an internal scheduler
+// coordination detail, not an operator decision or external side effect.
+export async function backoffShippableAction(
+  tenantId: TenantId,
+  id: ActionId,
+  delayMs: number,
+): Promise<void> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<{ readonly id: string }>(
+      `UPDATE actions
+          SET ship_lease_until = now() + ($2::int || ' milliseconds')::interval
+        WHERE id = $1
+          AND disposition IN ('approved', 'edited')
+          AND shipped_at IS NULL
+        RETURNING id`,
+      [id, delayMs],
+    );
+    if (!result.rows[0]) {
+      throw new Error(
+        `backoffShippableAction: action ${id} not approved/edited or already shipped`,
+      );
+    }
+  });
+}
+
 // Default ship lease window. Long enough that a single shipper pass
 // (capability + policy gate + one vendor call) finishes well inside it,
 // short enough that a crashed pass's actions are re-leased on the next

@@ -66,6 +66,7 @@ import { createOperator } from '../../src/persistence/operators.js';
 import { withTenant } from '../../src/persistence/tenant-context.js';
 import * as tenantPolicies from '../../src/persistence/tenant-policies.js';
 import { applyTenantPolicy } from '../../src/persistence/tenant-policies.js';
+import { listTickets } from '../../src/persistence/tickets.js';
 import type {
   PreflightArgs,
   PutCredentialArgs,
@@ -215,6 +216,7 @@ describe('GAP-F-015 (b): policy store unavailable / malformed policy fails close
   it('policy STORE UNREACHABLE → action does NOT ship and gets a distinguishable disposition + receipt', async () => {
     const tenant = await createTestTenant();
     const action = await approvedEmailAction(tenant.id as never);
+    const beforeShip = Date.now();
 
     // Simulate the policy store being unreadable at ship time. The shipper
     // calls checkPolicies → listTenantPolicies; make that throw.
@@ -236,6 +238,10 @@ describe('GAP-F-015 (b): policy store unavailable / malformed policy fails close
       const events = await listEvents(tenant.id, { eventType: POLICY_UNAVAILABLE_EVENT });
       expect(events.length).toBeGreaterThanOrEqual(1);
       expect(events[0]?.payload.reason_code).toBe('policy_store_read_failed');
+      const leaseUntil = await readShipLeaseUntil(tenant.id, action.id);
+      expect(leaseUntil).toBeInstanceOf(Date);
+      expect(leaseUntil?.getTime()).toBeGreaterThan(beforeShip + 45_000);
+      expect(leaseUntil?.getTime()).toBeLessThan(beforeShip + 90_000);
     } finally {
       spy.mockRestore();
     }
@@ -265,7 +271,55 @@ describe('GAP-F-015 (b): policy store unavailable / malformed policy fails close
     expect(after.shippedAt).toBeNull();
     const events = await listEvents(tenant.id, { eventType: POLICY_UNAVAILABLE_EVENT });
     expect(events.some((e) => e.payload.reason_code === 'unknown_policy_key')).toBe(true);
+    const tickets = await listTickets(tenant.id);
+    expect(
+      tickets.some((t) => t.actionId === action.id && t.title.includes('Policy check blocked')),
+    ).toBe(true);
   });
+
+  it.each([
+    ['null', `'null'::jsonb`],
+    ['scalar', `'42'::jsonb`],
+  ])(
+    'a %s policy value → action holds with malformed_policy_value receipt and remediation ticket',
+    async (_label, valueSql) => {
+      const tenant = await createTestTenant();
+      const action = await approvedEmailAction(tenant.id as never);
+      const beforeShip = Date.now();
+
+      await withPrivilegedClient(async (client) => {
+        await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
+        await client.query(
+          `INSERT INTO tenant_policies (tenant_id, key, value, set_at)
+           VALUES ($1, 'no_sundays', ${valueSql}, now())`,
+          [tenant.id],
+        );
+      });
+
+      const sender = new RecordingSender();
+      const result = await shipOutboundActions({ emailSender: sender, limit: 500 });
+      expect(sender.sends).toHaveLength(0);
+      expect(result.shipped).toBe(0);
+      expect(result.skippedPolicyUnavailable).toBeGreaterThanOrEqual(1);
+
+      const after = mustBeDefined(await getActionById(tenant.id as never, action.id));
+      expect(after.disposition).toBe('approved');
+      expect(after.shippedAt).toBeNull();
+
+      const events = await listEvents(tenant.id, { eventType: POLICY_UNAVAILABLE_EVENT });
+      expect(events.some((e) => e.payload.reason_code === 'malformed_policy_value')).toBe(true);
+
+      const tickets = await listTickets(tenant.id);
+      const ticket = tickets.find((t) => t.actionId === action.id);
+      expect(ticket?.priority).toBe('high');
+      expect(ticket?.description).toContain('held fail-closed');
+      expect(ticket?.description).toContain('no vendor call was made');
+      const leaseUntil = await readShipLeaseUntil(tenant.id, action.id);
+      expect(leaseUntil).toBeInstanceOf(Date);
+      expect(leaseUntil?.getTime()).toBeGreaterThan(beforeShip + 45_000);
+      expect(leaseUntil?.getTime()).toBeLessThan(beforeShip + 90_000);
+    },
+  );
 
   it('a DISABLED unknown-key policy is inert — does not block a clean ship', async () => {
     const tenant = await createTestTenant();
@@ -324,6 +378,17 @@ describe('GAP-F-015 (b): policy store unavailable / malformed policy fails close
     expect(Array.isArray(denied.payload.policy_violations)).toBe(true);
   });
 });
+
+async function readShipLeaseUntil(tenantId: string, actionId: string): Promise<Date | null> {
+  return withPrivilegedClient(async (client) => {
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+    const result = await client.query<{ readonly ship_lease_until: Date | null }>(
+      'SELECT ship_lease_until FROM actions WHERE id = $1',
+      [actionId],
+    );
+    return result.rows[0]?.ship_lease_until ?? null;
+  });
+}
 
 // ── (c) Restore-drill: events survive a dump + restore, chain intact ──────
 describe('GAP-F-015 (c): restore-drill — verifyEventChain intact after dump + restore', () => {

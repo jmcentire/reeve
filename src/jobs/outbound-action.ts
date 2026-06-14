@@ -49,6 +49,7 @@ import { getSystemMode } from '../observability/stack-health/index.js';
 import {
   type Action,
   type ActionId,
+  backoffShippableAction,
   getActionById,
   listShippableActions,
   markActionFailed,
@@ -67,6 +68,7 @@ import { appendEvent } from '../persistence/events.js';
 import { createCapsuleFromAccessRequestAction } from '../persistence/operator-context-capsules.js';
 import { getOperatorById } from '../persistence/operators.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
+import { ensureOpenTicketByActionId } from '../persistence/tickets.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
 import { effectiveExternalAuthorityForTenant } from './provisioning-service.js';
@@ -299,16 +301,28 @@ export interface ShipOutboundResult {
   readonly errors: ReadonlyArray<{ actionId: ActionId; error: string }>;
 }
 
-// Per-action backoff for the case where markActionFailed itself throws
-// (DB partial failure: reads work, writes don't). Without this, the
-// shipper picks the same action up every cycle, runs the full policy
-// check + vendor dispatch, throws, fails to mark, and retries. Each
-// retry burns DB reads and (if it gets that far) vendor calls. The
-// backoff entry has the retry-after timestamp; checked at the top of
-// each cycle. In-memory only — process restart clears, which matches
-// the recovery model.
+// Per-action backoff fallback for the case where a DB write fails while
+// recording a deferral/failure. Normal pre-dispatch deferrals persist their
+// retry window in actions.ship_lease_until; this map only protects the
+// process from hammering the same row when even that DB update fails.
 const RETRY_BACKOFF_MS = 60_000;
 const retryAfter = new Map<ActionId, number>();
+
+async function backoffHeldAction(action: Action, context: string): Promise<void> {
+  try {
+    await backoffShippableAction(action.tenantId, action.id, RETRY_BACKOFF_MS);
+  } catch (err) {
+    logger.error(
+      {
+        actionId: action.id,
+        tenantId: action.tenantId,
+        err: err instanceof Error ? err.message : String(err),
+      },
+      `outbound shipper: failed to persist ${context} backoff; using in-memory fallback`,
+    );
+    retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+  }
+}
 
 export async function shipOutboundActions(args: ShipOutboundArgs): Promise<ShipOutboundResult> {
   return withPactKey('src_jobs_outbound-action', () => shipOutboundActionsInner(args));
@@ -384,7 +398,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
           },
           'outbound shipper: dependency unavailable; holding action without dispatch',
         );
-        retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+        await backoffHeldAction(action, 'dependency-unavailable');
         continue;
       }
       if (err instanceof UnsupportedActionTypeError) {
@@ -425,13 +439,14 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
               },
               'outbound shipper: failed to requeue system-mode-deferred action; backing off',
             );
-            retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+            await backoffHeldAction(action, 'system-mode-requeue-failure');
           }
         } else {
           logger.warn(
             { actionId: action.id, tenantId: action.tenantId, mode: err.mode },
             'outbound shipper: system mode held a human-approved action; will retry when mode recovers',
           );
+          await backoffHeldAction(action, 'system-mode-hold');
         }
         continue;
       }
@@ -468,7 +483,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
               },
               'outbound shipper: failed to requeue tenant-authority-deferred action; backing off',
             );
-            retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+            await backoffHeldAction(action, 'tenant-authority-requeue-failure');
           }
         } else {
           logger.warn(
@@ -479,6 +494,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
             },
             'outbound shipper: tenant authority held a human-approved action; will retry when the tenant regains authority',
           );
+          await backoffHeldAction(action, 'tenant-authority-hold');
         }
         continue;
       }
@@ -506,7 +522,7 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
             },
             'outbound shipper: failed to requeue action; backing off',
           );
-          retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+          await backoffHeldAction(action, 'ship-time-requeue-failure');
         }
         continue;
       }
@@ -515,11 +531,21 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
       // action did nothing wrong; the policy machine is blind. Fail closed
       // by deferring the ship: an auto-shipped action goes back to human
       // review (requeue); a human-approved action is held (retried next
-      // cycle, when the store may have recovered). Distinct disposition
+      // bounded retry window, when the store may have recovered). Distinct disposition
       // from a genuine policy VIOLATION (which marks failed). The vendor
       // was never called (this gate runs before dispatch).
       if (err instanceof PolicyUnavailableError) {
         skippedPolicyUnavailable += 1; // fail-closed deferral; distinct from a degraded-mode skip, not a failure
+        await ensurePolicyUnavailableTicket(action, err).catch((ticketErr) => {
+          logger.error(
+            {
+              actionId: action.id,
+              tenantId: action.tenantId,
+              err: ticketErr instanceof Error ? ticketErr.message : String(ticketErr),
+            },
+            'outbound shipper: failed to create policy-unavailable remediation ticket',
+          );
+        });
         if (action.autoShipped) {
           logger.warn(
             { actionId: action.id, tenantId: action.tenantId, reasonCode: err.reasonCode },
@@ -536,15 +562,15 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
               },
               'outbound shipper: failed to requeue policy-unavailable action; backing off',
             );
-            retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+            await backoffHeldAction(action, 'policy-unavailable-requeue-failure');
           }
         } else {
           logger.warn(
             { actionId: action.id, tenantId: action.tenantId, reasonCode: err.reasonCode },
             'outbound shipper: policy unavailable — holding human-approved action; will retry when the policy store recovers (fail-closed)',
           );
-          // Back off so we don't hammer a down policy store every tick.
-          retryAfter.set(action.id, Date.now() + RETRY_BACKOFF_MS);
+          // Back off durably so we don't hammer a down policy store every tick.
+          await backoffHeldAction(action, 'policy-unavailable-hold');
         }
         continue;
       }
@@ -1020,6 +1046,49 @@ async function emitPolicyUnavailableReceipt(
       { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
       'outbound shipper: failed to emit policy-unavailable receipt',
     );
+  }
+}
+
+async function ensurePolicyUnavailableTicket(
+  action: Action,
+  err: PolicyUnavailableError,
+): Promise<void> {
+  await ensureOpenTicketByActionId(action.tenantId as TenantId, action.id, {
+    priority: 'high',
+    title: `Policy check blocked ${action.actionType}`,
+    description: policyUnavailableRemediationText(action, err),
+  });
+}
+
+function policyUnavailableRemediationText(action: Action, err: PolicyUnavailableError): string {
+  const common = [
+    `Action ${action.id} is held fail-closed; no vendor call was made.`,
+    'Auto-shipped actions are returned to the review queue instead of retrying autonomously.',
+  ];
+  switch (err.reasonCode) {
+    case 'policy_store_read_failed':
+      return [
+        ...common,
+        'Reeve retries held human-approved actions after a durable 60-second backoff and does not expire them automatically.',
+        'The policy store could not be read. Check database/stack health; once reads recover, the action will retry automatically.',
+        `Observed error: ${err.message}`,
+      ].join('\n');
+    case 'unknown_policy_key':
+      return [
+        ...common,
+        'The held action remains blocked until the unknown active policy is disabled or replaced; the shipper re-evaluates after a durable 60-second backoff.',
+        'A persisted active policy key is unknown to this build. Disable or replace that policy through operator chat/review before allowing this action to proceed.',
+        `Observed error: ${err.message}`,
+      ].join('\n');
+    case 'malformed_policy_value':
+      return [
+        ...common,
+        'The held action remains blocked until the malformed policy is repaired or disabled; the shipper re-evaluates after a durable 60-second backoff.',
+        'A persisted active policy value is malformed. Re-propose and approve a valid policy value, or disable the malformed policy, before this action can ship.',
+        `Observed error: ${err.message}`,
+      ].join('\n');
+    default:
+      return [...common, `Observed error: ${err.message}`].join('\n');
   }
 }
 
