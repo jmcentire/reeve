@@ -1,4 +1,3 @@
-#!/usr/bin/env -S node --import tsx
 // Compare the target Fly app's schema_migrations manifest to the local
 // migration manifest before a deploy. This is intentionally a gate, not a
 // migration runner: applying migrations requires an owner-role connection and

@@ -10,7 +10,7 @@ be pointed at.
 **Open PRs:** #62 (`saas/f-008-risk-class-matrix`) is awaiting re-review after
       a blocking reconciler-gate comment.
 **Current local evidence:** `make verify` passed; `make test-integration`
-passed 124 files / 934 tests; `make test-e2e` passed 20 files / 123 tests;
+passed 124 files / 935 tests; `make test-e2e` passed 20 files / 123 tests;
 `make preflight` reported `safe-to-deploy`; staging Fly release v31 is healthy
 with the latest runtime-affecting app image from `c8ffceb`.
 
@@ -143,8 +143,11 @@ Production remains unchecked until founder approval.
 - [x] `make pre-deploy`, `check-prod-env`, smoke docs, containment matrix,
       cascade map, SLOs, failure-mode map, and runbooks exist in this repo.
 - [x] `npm audit --omit=dev` reports zero production dependency vulnerabilities.
-- [ ] Dev-toolchain audit still reports five high `esbuild`/Vitest/Vite
-      advisories; tracked as Kindex task `5a06c35806e8`.
+- [x] Dev-toolchain audit is clean: `vitest@4.1.8` pulls fixed
+      `vite@8.0.16` / `esbuild@0.28.1`; `npm audit` and
+      `npm audit --omit=dev` both report zero vulnerabilities. Vitest 4 config
+      migration is recorded in `vitest.config.ts`, and unit/integration/e2e
+      passed after the upgrade.
 - [x] BetterStack staging monitor exists: monitor `4341814` checks
       `GET https://staging.reeve.tools/health/ready` every 180s. Incident
       `977854500` started on injected 503s at `2026-06-14T02:35:00Z` and
@@ -260,7 +263,7 @@ classification is an explicit next decision.
       recovery: `40a3718ecc1e`, `513edf4bc0ff`.
 - [ ] Auth-role least-privilege grant audit:
       `70c06f0afe4c`.
-- [ ] Dev-toolchain security upgrade for the remaining five dev-only audit
-      advisories: `5a06c35806e8`.
+- [x] Dev-toolchain security upgrade for the remaining five dev-only audit
+      advisories: `5a06c35806e8` (`vitest@4.1.8`; audit clean).
 - [x] Deploy schema-parity gate before staging/prod promotion:
       `4920917ee6f7` (exact manifest parity gate in `ops/scripts/check-fly-schema-parity.ts`).
