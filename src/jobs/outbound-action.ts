@@ -23,6 +23,7 @@ import { canGrantDataAccess, parseDataScope } from '../domain/privilege-context.
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { classifyAction } from '../hypervisor/classifier.js';
 import { type Decision, decideWithPolicies } from '../hypervisor/decision.js';
+import { degradedModeGate } from '../hypervisor/degraded-mode-gate.js';
 import {
   CAPABILITY_DENIED_EVENT,
   POLICY_DENIED_EVENT,
@@ -1211,11 +1212,19 @@ export class ShipDeferredBySystemModeError extends Error {
 // only the audit pipeline is lagging.
 async function enforceSystemModeShipGate(action: Action): Promise<void> {
   const systemMode = await getSystemMode();
-  const blocked =
-    systemMode.stale ||
-    systemMode.mode === 'emergency-readonly' ||
-    systemMode.mode === 'manual-only';
-  if (!blocked) return;
+  // F-008 matrix (83c2f89aff5d): intersect the degraded mode with the action's
+  // risk class + required governance instead of a blanket "any degraded mode
+  // blocks everything". An autonomous ship is gated where a human-directed one
+  // is not; an irreversible (audit-requiring) action is gated where a reversible
+  // one is not. SCRAM (operator total override) + emergency-readonly + stale
+  // remain total blocks inside the matrix.
+  const verdict = degradedModeGate({
+    mode: systemMode.mode,
+    stale: systemMode.stale,
+    actionType: action.actionType,
+    autoShipped: action.autoShipped,
+  });
+  if (verdict === 'allow') return;
   const modeLabel = systemMode.stale ? `${systemMode.mode}(stale)` : systemMode.mode;
   throw new ShipDeferredBySystemModeError(modeLabel, action.autoShipped ? 'requeue' : 'hold');
 }

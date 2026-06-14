@@ -30,6 +30,7 @@ import {
 import {
   type Action,
   createAction,
+  createAutoShippedAction,
   decideAction,
   getActionById,
 } from '../../../src/persistence/actions.js';
@@ -261,19 +262,53 @@ describe('GAP-F-008 — outbound shipper does NOT ship under degraded mode', () 
     expect(stored.shippedAt).toBeNull();
   });
 
-  it('a human-approved action does NOT ship under manual-only (2+ critical down)', async () => {
+  it('a human-approved action SHIPS under manual-only — constrains autonomy, not human-directed execution (F-008 fix a)', async () => {
     const tenant = await createTestTenant();
     const action = await approvedEmailAction(tenant.id);
-    await setSystemMode({ baton: 'unreachable', ledger: 'unreachable' });
+    await setSystemMode({ baton: 'unreachable', ledger: 'unreachable' }); // → manual-only
+
+    const sender = new CountingSender();
+    const result = await shipOutboundActions({ emailSender: sender, signet: allowAll });
+
+    // manual-only suppresses AUTONOMY; an operator-approved action (the
+    // incident-communication path) still ships when its capability is valid.
+    expect(sender.callsFor(tenant.id)).toBe(1);
+    expect(result.shipped).toBeGreaterThanOrEqual(1);
+    expect(mustBeDefined(await getActionById(tenant.id, action.id)).shippedAt).toBeInstanceOf(Date);
+  });
+
+  it('an AUTONOMOUS action is HELD under manual-only', async () => {
+    const tenant = await createTestTenant();
+    const action = await createAutoShippedAction(tenant.id, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'routine',
+      confidence: 0.99,
+      payload: { to: 'cust@example.com', subject: 'Re: hi', body: 'auto' },
+    });
+    await setSystemMode({ baton: 'unreachable', ledger: 'unreachable' }); // → manual-only
 
     const sender = new CountingSender();
     const result = await shipOutboundActions({ emailSender: sender, signet: allowAll });
 
     expect(sender.callsFor(tenant.id)).toBe(0);
     expect(result.skippedSystemMode).toBeGreaterThanOrEqual(1);
-    const stored = mustBeDefined(await getActionById(tenant.id, action.id));
-    expect(stored.disposition).toBe('approved');
-    expect(stored.shippedAt).toBeNull();
+    expect(mustBeDefined(await getActionById(tenant.id, action.id)).shippedAt).toBeNull();
+  });
+
+  it('an IRREVERSIBLE action is HELD under audit-degraded even when operator-approved (F-008 fix b)', async () => {
+    const tenant = await createTestTenant();
+    const action = await approvedEmailAction(tenant.id);
+    await setSystemMode({ tessera: 'lagging' }); // → audit-degraded
+
+    const sender = new CountingSender();
+    const result = await shipOutboundActions({ emailSender: sender, signet: allowAll });
+
+    // send_email_reply is irreversible (requires the Tessera audit chain), so it
+    // is deferred until the audit pipeline recovers — even though approved.
+    expect(sender.callsFor(tenant.id)).toBe(0);
+    expect(result.skippedSystemMode).toBeGreaterThanOrEqual(1);
+    expect(mustBeDefined(await getActionById(tenant.id, action.id)).shippedAt).toBeNull();
   });
 
   it('SHIPS normally once the stack is healthy again', async () => {
