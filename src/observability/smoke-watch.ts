@@ -15,6 +15,7 @@
 import {
   type SmokeBody,
   auditChainIntactCheck,
+  authRoleGrantCatalogCheck,
   contractViolationsBoundedCheck,
   manifestQuarantineBoundedCheck,
   registriesPopulatedCheck,
@@ -31,6 +32,7 @@ const SMOKE_CHECKS: ReadonlyArray<{
   { id: 'registries-populated', fn: registriesPopulatedCheck },
   { id: 'manifest-quarantine-bounded', fn: manifestQuarantineBoundedCheck },
   { id: 'contract-violations-bounded', fn: contractViolationsBoundedCheck },
+  { id: 'auth-role-grants', fn: authRoleGrantCatalogCheck },
 ];
 
 export type SmokeResult = {

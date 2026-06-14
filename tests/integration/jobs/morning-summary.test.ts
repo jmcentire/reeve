@@ -15,6 +15,7 @@ import {
 } from '../../../src/persistence/morning-summaries.js';
 import { listChatTurns } from '../../../src/persistence/operator-chat.js';
 import { createOperator } from '../../../src/persistence/operators.js';
+import { withTenant } from '../../../src/persistence/tenant-context.js';
 import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
@@ -158,11 +159,11 @@ describe('runMorningSummaryCycle', () => {
 
   it('uses the tenant’s timezone, not the server’s, for the local-date predicate', async () => {
     const tenant = await createTestTenant('tokyo');
-    // Manually update the tenant timezone via the auth pool (createTestTenant uses Chicago default).
-    const { getAuthPool } = await import('../../../src/persistence/auth-pool.js');
-    await getAuthPool().query(`UPDATE tenants SET timezone = 'Asia/Tokyo' WHERE id = $1`, [
-      tenant.id,
-    ]);
+    // Manually update the tenant timezone in tenant context
+    // (createTestTenant uses Chicago default).
+    await withTenant(tenant.id, async (client) => {
+      await client.query(`UPDATE tenants SET timezone = 'Asia/Tokyo' WHERE id = $1`, [tenant.id]);
+    });
     await createOperator(tenant.id, {
       email: 'tokyo@example.com',
       displayName: 'Tokyo Op',

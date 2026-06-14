@@ -20,6 +20,7 @@ import { listCanaryThresholds } from '../../canary/index.js';
 import { logger } from '../../observability/logger.js';
 import { getSystemMode } from '../../observability/stack-health/index.js';
 import { getAuthPool } from '../../persistence/auth-pool.js';
+import { REEVE_AUTH_TABLE_GRANTS } from '../../persistence/auth-role-grants.js';
 import { countRecentViolations } from '../../persistence/contract-violations.js';
 import { countByStatus } from '../../persistence/operation-manifest.js';
 
@@ -152,6 +153,112 @@ export async function contractViolationsBoundedCheck(): Promise<SmokeBody> {
   }
 }
 
+// Smoke 6: the privileged auth pool is still the narrow catalogued role.
+// This catches manual grant drift or a miswired AUTH_DATABASE_URL before a
+// deploy is promoted. The role is intentionally BYPASSRLS, so its direct
+// table grants must stay exact and reviewable.
+export async function authRoleGrantCatalogCheck(): Promise<SmokeBody> {
+  try {
+    const pool = getAuthPool();
+    const identity = await pool.query<{
+      current_user: string;
+      session_user: string;
+      rolsuper: boolean;
+      rolbypassrls: boolean;
+      schema_usage: boolean;
+      schema_create: boolean;
+    }>(
+      `SELECT current_user,
+              session_user,
+              r.rolsuper,
+              r.rolbypassrls,
+              has_schema_privilege(current_user, 'public', 'USAGE') AS schema_usage,
+              has_schema_privilege(current_user, 'public', 'CREATE') AS schema_create
+         FROM pg_roles r
+        WHERE r.rolname = current_user`,
+    );
+    const role = identity.rows[0];
+    if (!role) {
+      return {
+        status: 'degraded',
+        check: 'auth-role-grants',
+        detail: { error: 'auth pool role not found in pg_roles' },
+      };
+    }
+
+    const expectedTable = REEVE_AUTH_TABLE_GRANTS.flatMap((grant) =>
+      grant.privileges.map((privilege) => `${grant.table}:${privilege}`),
+    ).sort();
+    const expectedUpdateColumns = REEVE_AUTH_TABLE_GRANTS.flatMap((grant) =>
+      (grant.updateColumns ?? []).map((column) => `${grant.table}:${column}`),
+    ).sort();
+
+    const tableResult = await pool.query<{ table_name: string; privilege_type: string }>(
+      `SELECT table_name, privilege_type
+         FROM information_schema.role_table_grants
+        WHERE grantee = current_user
+          AND table_schema = 'public'
+        ORDER BY table_name, privilege_type`,
+    );
+    const actualTable = tableResult.rows
+      .map((row) => `${row.table_name}:${row.privilege_type}`)
+      .sort();
+
+    const columnResult = await pool.query<{ table_name: string; column_name: string }>(
+      `SELECT table_name, column_name
+         FROM information_schema.role_column_grants
+        WHERE grantee = current_user
+          AND table_schema = 'public'
+          AND privilege_type = 'UPDATE'
+        ORDER BY table_name, column_name`,
+    );
+    const actualUpdateColumns = columnResult.rows
+      .map((row) => `${row.table_name}:${row.column_name}`)
+      .sort();
+
+    const expectedRole = {
+      current_user: 'reeve_auth',
+      session_user: 'reeve_auth',
+      rolsuper: false,
+      rolbypassrls: true,
+      schema_usage: true,
+      schema_create: false,
+    };
+    const roleOk =
+      role.current_user === expectedRole.current_user &&
+      role.session_user === expectedRole.session_user &&
+      role.rolsuper === expectedRole.rolsuper &&
+      role.rolbypassrls === expectedRole.rolbypassrls &&
+      role.schema_usage === expectedRole.schema_usage &&
+      role.schema_create === expectedRole.schema_create;
+    const tableOk = JSON.stringify(actualTable) === JSON.stringify(expectedTable);
+    const columnOk = JSON.stringify(actualUpdateColumns) === JSON.stringify(expectedUpdateColumns);
+    const ok = roleOk && tableOk && columnOk;
+
+    return {
+      status: ok ? 'ok' : 'degraded',
+      check: 'auth-role-grants',
+      detail: {
+        role,
+        missing_table_grants: expectedTable.filter((entry) => !actualTable.includes(entry)),
+        unexpected_table_grants: actualTable.filter((entry) => !expectedTable.includes(entry)),
+        missing_update_columns: expectedUpdateColumns.filter(
+          (entry) => !actualUpdateColumns.includes(entry),
+        ),
+        unexpected_update_columns: actualUpdateColumns.filter(
+          (entry) => !expectedUpdateColumns.includes(entry),
+        ),
+      },
+    };
+  } catch (err) {
+    return {
+      status: 'degraded',
+      check: 'auth-role-grants',
+      detail: { error: err instanceof Error ? err.message : String(err) },
+    };
+  }
+}
+
 // Wrap a pure check into a Hono handler. Logs degraded results and
 // returns 503; healthy returns 200.
 function asHandler(check: () => Promise<SmokeBody>): (c: Context) => Promise<Response> {
@@ -172,5 +279,6 @@ export function smokeRoutes(): Hono {
   app.get('/registries-populated', asHandler(registriesPopulatedCheck));
   app.get('/manifest-quarantine-bounded', asHandler(manifestQuarantineBoundedCheck));
   app.get('/contract-violations-bounded', asHandler(contractViolationsBoundedCheck));
+  app.get('/auth-role-grants', asHandler(authRoleGrantCatalogCheck));
   return app;
 }

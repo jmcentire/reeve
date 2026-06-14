@@ -32,6 +32,7 @@
 
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
+import { REEVE_AUTH_TABLE_GRANTS } from '../../src/persistence/auth-role-grants.js';
 
 interface CliArgs {
   readonly ownerUri: string;
@@ -57,6 +58,47 @@ interface SetupResult {
   readonly reeveAuthUri: string;
   readonly host: string;
   readonly database: string;
+}
+
+function quoteIdentifier(value: string): string {
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+async function applyReeveAuthGrants(client: pg.Client): Promise<void> {
+  // Tighten an existing role before re-granting the explicit catalog. This
+  // matters when the script is re-run after the old blanket-DML bootstrap:
+  // idempotence must converge toward least privilege, not preserve drift.
+  await client.query('REVOKE ALL ON SCHEMA public FROM reeve_auth');
+  await client.query('GRANT USAGE ON SCHEMA public TO reeve_auth');
+  await client.query('REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM reeve_auth');
+  await client.query('REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM reeve_auth');
+  await client.query('REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM reeve_auth');
+  await client.query(`
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      REVOKE ALL ON TABLES FROM reeve_auth
+  `);
+  await client.query(`
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      REVOKE ALL ON SEQUENCES FROM reeve_auth
+  `);
+  await client.query(`
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      REVOKE ALL ON FUNCTIONS FROM reeve_auth
+  `);
+
+  for (const grant of REEVE_AUTH_TABLE_GRANTS) {
+    if (grant.privileges.length > 0) {
+      await client.query(
+        `GRANT ${grant.privileges.join(', ')} ON TABLE public.${quoteIdentifier(grant.table)} TO reeve_auth`,
+      );
+    }
+    if (grant.updateColumns && grant.updateColumns.length > 0) {
+      const columns = grant.updateColumns.map(quoteIdentifier).join(', ');
+      await client.query(
+        `GRANT UPDATE (${columns}) ON TABLE public.${quoteIdentifier(grant.table)} TO reeve_auth`,
+      );
+    }
+  }
 }
 
 async function setupRoles(ownerUri: string): Promise<SetupResult> {
@@ -93,37 +135,38 @@ async function setupRoles(ownerUri: string): Promise<SetupResult> {
 
     // Schema usage so the new roles can resolve table names.
     await client.query('GRANT USAGE, CREATE ON SCHEMA public TO reeve');
-    await client.query('GRANT USAGE, CREATE ON SCHEMA public TO reeve_auth');
 
-    // Default privileges: any table the owner creates from now on grants
-    // DML to both roles. This is the load-bearing clause for the
-    // migration flow — neondb_owner runs migrations, the new tables are
-    // immediately accessible to reeve and reeve_auth.
+    // Default privileges: application tables are created by the owner and
+    // need to be usable by the NOBYPASSRLS application role immediately.
+    // reeve_auth deliberately does NOT inherit defaults; its BYPASSRLS
+    // access is granted from the explicit catalog below.
     await client.query(`
       ALTER DEFAULT PRIVILEGES IN SCHEMA public
-        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO reeve, reeve_auth
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO reeve
     `);
     await client.query(`
       ALTER DEFAULT PRIVILEGES IN SCHEMA public
-        GRANT USAGE, SELECT ON SEQUENCES TO reeve, reeve_auth
+        GRANT USAGE, SELECT ON SEQUENCES TO reeve
     `);
     await client.query(`
       ALTER DEFAULT PRIVILEGES IN SCHEMA public
-        GRANT EXECUTE ON FUNCTIONS TO reeve, reeve_auth
+        GRANT EXECUTE ON FUNCTIONS TO reeve
     `);
 
     // For tables already created (none on a fresh branch, but the
     // script is idempotent): grant explicitly so re-running picks up
     // anything created between role-setup and migrations.
     await client.query(`
-      GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO reeve, reeve_auth
+      GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO reeve
     `);
     await client.query(`
-      GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO reeve, reeve_auth
+      GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO reeve
     `);
     await client.query(`
-      GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO reeve, reeve_auth
+      GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO reeve
     `);
+
+    await applyReeveAuthGrants(client);
 
     // Append-only invariant (GAP-F-005): the application role must NOT be
     // able to UPDATE or DELETE rows on the audit/append-only tables. The
@@ -181,4 +224,4 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   });
 }
 
-export { setupRoles };
+export { applyReeveAuthGrants, setupRoles };

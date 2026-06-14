@@ -43,6 +43,17 @@ describe('GET /smoke/audit-chain-intact', () => {
   });
 });
 
+describe('GET /smoke/auth-role-grants', () => {
+  it('returns 200 when the auth pool is the catalogued reeve_auth role', async () => {
+    const app = buildApp();
+    const res = await app.request('/smoke/auth-role-grants');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { status: string; check: string };
+    expect(body.status).toBe('ok');
+    expect(body.check).toBe('auth-role-grants');
+  });
+});
+
 describe('GET /smoke/stack-mode-nominal', () => {
   it('returns 200 when system_mode is fresh and safe', async () => {
     await writeSystemMode({

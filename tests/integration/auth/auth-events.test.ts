@@ -22,27 +22,27 @@ describe('auth_events append-only invariant', () => {
     // No exception = pass.
   });
 
-  it('rejects UPDATE with the append-only error', async () => {
+  it('rejects UPDATE because the auth role has no mutation grant', async () => {
     await appendAuthEvent({ eventType: 'will_not_update', actor: 'system' });
     const pool = getAuthPool();
     await expect(
       pool.query(
         `UPDATE auth_events SET event_type = 'mutated' WHERE event_type = 'will_not_update'`,
       ),
-    ).rejects.toThrow(/append-only/);
+    ).rejects.toThrow(/permission denied/);
   });
 
-  it('rejects DELETE with the append-only error', async () => {
+  it('rejects DELETE because the auth role has no mutation grant', async () => {
     await appendAuthEvent({ eventType: 'will_not_delete', actor: 'system' });
     const pool = getAuthPool();
     await expect(
       pool.query(`DELETE FROM auth_events WHERE event_type = 'will_not_delete'`),
-    ).rejects.toThrow(/append-only/);
+    ).rejects.toThrow(/permission denied/);
   });
 
-  it('rejects TRUNCATE with the append-only error', async () => {
+  it('rejects TRUNCATE because the auth role has no mutation grant', async () => {
     await appendAuthEvent({ eventType: 'will_not_truncate', actor: 'system' });
     const pool = getAuthPool();
-    await expect(pool.query('TRUNCATE TABLE auth_events')).rejects.toThrow(/append-only/);
+    await expect(pool.query('TRUNCATE TABLE auth_events')).rejects.toThrow(/permission denied/);
   });
 });

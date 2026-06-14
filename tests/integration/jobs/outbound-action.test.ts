@@ -27,6 +27,7 @@ import { createConversation } from '../../../src/persistence/conversations.js';
 import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
 import { listEvents } from '../../../src/persistence/events.js';
 import { createOperator } from '../../../src/persistence/operators.js';
+import { withTenant } from '../../../src/persistence/tenant-context.js';
 import type {
   PreflightArgs,
   PutCredentialArgs,
@@ -549,10 +550,11 @@ describe('shipOutboundActions', () => {
     });
     // Force the action_type to send_quote so the rule applies.
     // approvedAction defaults to send_email_reply; manually rewrite.
-    const { getAuthPool } = await import('../../../src/persistence/auth-pool.js');
-    await getAuthPool().query(`UPDATE actions SET action_type = 'send_quote' WHERE id = $1`, [
-      action.id,
-    ]);
+    await withTenant(tenant.id, async (client) => {
+      await client.query(`UPDATE actions SET action_type = 'send_quote' WHERE id = $1`, [
+        action.id,
+      ]);
+    });
 
     const { applyTenantPolicy } = await import('../../../src/persistence/tenant-policies.js');
     await applyTenantPolicy(tenant.id, {
