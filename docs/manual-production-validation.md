@@ -21,10 +21,10 @@ For every completed step, record:
 
 Receipt block:
 
-- Date/time: 2026-06-14T02:19Z through 02:42Z.
-- Environment: Fly `reeve-staging`, release v29,
-  `deployment-01KV1Z6WB9VQ2JQ1E6G8J4EV1E`.
-- Commit: `c8ffceb`.
+- Date/time: 2026-06-14T02:19Z through 02:46Z.
+- Environment: Fly `reeve-staging`, release v31,
+  `deployment-01KV208C1G51J14YWQNYASE7GV`.
+- Commit: `424a3a8`.
 - BetterStack monitor: `4341814`; incident `977854500` started
   `2026-06-14T02:35:00Z`, recovered `2026-06-14T02:40:01Z`.
 - Deviation: staging DB was at 63/72 migrations; poller logged missing
