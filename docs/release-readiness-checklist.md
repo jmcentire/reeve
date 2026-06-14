@@ -291,7 +291,10 @@ classification is an explicit next decision.
 - [ ] Booking-to-Housecall Pro durable sync intent and vendor unknown-outcome
       recovery: `40a3718ecc1e`, `513edf4bc0ff`.
 - [ ] Auth-role least-privilege grant audit:
-      `70c06f0afe4c`.
+      `70c06f0afe4c` (finding: `reeve_auth` currently has BYPASSRLS full DML
+      grants; no revoke shipped because the test suite does not provision a
+      real `reeve_auth` role in `reeve_test`. Requires a grant-catalog /
+      test-role harness before tightening safely).
 - [x] Dev-toolchain security upgrade for the remaining five dev-only audit
       advisories: `5a06c35806e8` (`vitest@4.1.8`; audit clean).
 - [x] Deploy schema-parity gate before staging/prod promotion:
