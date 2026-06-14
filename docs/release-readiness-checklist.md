@@ -10,7 +10,7 @@ be pointed at.
 **Open PRs:** none; #62 (`saas/f-008-risk-class-matrix`) merged as `e96d12f`
       at 2026-06-14T03:08:19Z.
 **Current local evidence:** `make verify` passed; `make test-integration`
-passed 124 files / 938 tests; `make test-e2e` passed 20 files / 123 tests;
+passed 124 files / 941 tests; `make test-e2e` passed 20 files / 123 tests;
 `make deploy-staging` ran the pre-deploy gate and reported `safe-to-deploy`;
 staging Fly release v34 is healthy with current runtime-affecting app commit
 `e96d12f`.
@@ -253,8 +253,10 @@ classification is an explicit next decision.
 - [x] Security-state semantics / observed credential health:
       `69d1858ffdd1` (merged PR #55 — derived from Signet credential presence;
       fail-closed fresh tenants; channel-derived required creds).
-- [ ] OAuth refresh concurrency and rotated-token hardening:
-      `1635d3d59f99`.
+- [x] OAuth refresh concurrency and rotated-token hardening:
+      `1635d3d59f99` (per-tenant/vendor transaction-scoped advisory lock,
+      re-read-after-lock coalescing, atomic access+refresh token writes,
+      typed re-auth failure, and concurrent/rollback regressions).
 - [x] OAuth preflight parity with refresh-window behavior:
       `bcee77cdbd03` (merged PR #57).
 - [ ] Signet production hardening before tenant two:

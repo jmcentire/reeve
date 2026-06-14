@@ -15,6 +15,7 @@
 // management) under the same SignetClient interface.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import { loadEnv } from '../config/env.js';
 import type { TenantId } from '../domain/types.js';
 import { tenantId as toTenantId } from '../domain/types.js';
@@ -27,7 +28,11 @@ import type {
   SignetPreflight,
   VaultCredential,
 } from './interface.js';
-import { DEFAULT_REFRESH_WINDOW_MS } from './token-refresh.js';
+import {
+  DEFAULT_REFRESH_WINDOW_MS,
+  type OauthRefreshCoordinator,
+  type RefreshCredentialStore,
+} from './token-refresh.js';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96-bit IV recommended for GCM
@@ -89,30 +94,10 @@ function rowToCredential(row: VaultRow): VaultCredential {
   };
 }
 
-class SignetStub implements SignetClient {
+class SignetStub implements SignetClient, OauthRefreshCoordinator {
   async put(args: PutCredentialArgs): Promise<void> {
-    const enc = encryptValue(args.value);
     await withTenant(args.tenantId, async (client) => {
-      await client.query(
-        `INSERT INTO signet_vault_stub
-            (tenant_id, vendor, credential_key, ciphertext, iv, auth_tag, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         ON CONFLICT (tenant_id, vendor, credential_key) DO UPDATE
-           SET ciphertext = EXCLUDED.ciphertext,
-               iv = EXCLUDED.iv,
-               auth_tag = EXCLUDED.auth_tag,
-               expires_at = EXCLUDED.expires_at,
-               updated_at = now()`,
-        [
-          args.tenantId,
-          args.vendor,
-          args.credentialKey,
-          enc.ciphertext,
-          enc.iv,
-          enc.authTag,
-          args.expiresAt ?? null,
-        ],
-      );
+      await this.putIn(client, args);
     });
   }
 
@@ -122,23 +107,13 @@ class SignetStub implements SignetClient {
     credentialKey: string,
   ): Promise<VaultCredential | null> {
     return withTenant(tenantId, async (client) => {
-      const result = await client.query<VaultRow>(
-        `SELECT tenant_id, vendor, credential_key, ciphertext, iv, auth_tag, expires_at
-           FROM signet_vault_stub
-          WHERE vendor = $1 AND credential_key = $2`,
-        [vendor, credentialKey],
-      );
-      const row = result.rows[0];
-      return row ? rowToCredential(row) : null;
+      return this.getIn(client, tenantId, vendor, credentialKey);
     });
   }
 
   async delete(tenantId: TenantId, vendor: string, credentialKey: string): Promise<void> {
     await withTenant(tenantId, async (client) => {
-      await client.query(
-        'DELETE FROM signet_vault_stub WHERE vendor = $1 AND credential_key = $2',
-        [vendor, credentialKey],
-      );
+      await this.deleteIn(client, vendor, credentialKey);
     });
   }
 
@@ -219,20 +194,106 @@ class SignetStub implements SignetClient {
 
   async list(tenantId: TenantId, vendor?: string): Promise<readonly VaultCredential[]> {
     return withTenant(tenantId, async (client) => {
-      const result = vendor
-        ? await client.query<VaultRow>(
-            `SELECT tenant_id, vendor, credential_key, ciphertext, iv, auth_tag, expires_at
-               FROM signet_vault_stub WHERE vendor = $1
-             ORDER BY vendor, credential_key`,
-            [vendor],
-          )
-        : await client.query<VaultRow>(
-            `SELECT tenant_id, vendor, credential_key, ciphertext, iv, auth_tag, expires_at
-               FROM signet_vault_stub
-             ORDER BY vendor, credential_key`,
-          );
-      return result.rows.map(rowToCredential);
+      return this.listIn(client, vendor);
     });
+  }
+
+  async withOauthRefreshLock<T>(args: {
+    readonly tenantId: TenantId;
+    readonly vendor: string;
+    readonly fn: (store: RefreshCredentialStore) => Promise<T>;
+  }): Promise<T> {
+    return withTenant(args.tenantId, async (client) => {
+      // Transaction-scoped advisory lock: one refresh per tenant/vendor at a
+      // time across all Fly machines. The transaction spans the provider
+      // refresh call so a rotated refresh token cannot be raced by another
+      // worker using the old value.
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `signet.oauth.refresh:${args.tenantId}:${args.vendor}`,
+      ]);
+      const store: RefreshCredentialStore = {
+        get: async (tenantId, vendor, credentialKey) => {
+          if (tenantId !== args.tenantId || vendor !== args.vendor) {
+            throw new Error('withOauthRefreshLock store may only access its tenant/vendor');
+          }
+          return this.getIn(client, tenantId, vendor, credentialKey);
+        },
+        put: async (putArgs) => {
+          if (putArgs.tenantId !== args.tenantId || putArgs.vendor !== args.vendor) {
+            throw new Error('withOauthRefreshLock store may only write its tenant/vendor');
+          }
+          await this.putIn(client, putArgs);
+        },
+      };
+      return args.fn(store);
+    });
+  }
+
+  private async putIn(client: PoolClient, args: PutCredentialArgs): Promise<void> {
+    const enc = encryptValue(args.value);
+    await client.query(
+      `INSERT INTO signet_vault_stub
+          (tenant_id, vendor, credential_key, ciphertext, iv, auth_tag, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (tenant_id, vendor, credential_key) DO UPDATE
+         SET ciphertext = EXCLUDED.ciphertext,
+             iv = EXCLUDED.iv,
+             auth_tag = EXCLUDED.auth_tag,
+             expires_at = EXCLUDED.expires_at,
+             updated_at = now()`,
+      [
+        args.tenantId,
+        args.vendor,
+        args.credentialKey,
+        enc.ciphertext,
+        enc.iv,
+        enc.authTag,
+        args.expiresAt ?? null,
+      ],
+    );
+  }
+
+  private async getIn(
+    client: PoolClient,
+    tenantId: TenantId,
+    vendor: string,
+    credentialKey: string,
+  ): Promise<VaultCredential | null> {
+    const result = await client.query<VaultRow>(
+      `SELECT tenant_id, vendor, credential_key, ciphertext, iv, auth_tag, expires_at
+         FROM signet_vault_stub
+        WHERE vendor = $1 AND credential_key = $2`,
+      [vendor, credentialKey],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    if (row.tenant_id !== tenantId) {
+      throw new Error('signet vault row tenant mismatch');
+    }
+    return rowToCredential(row);
+  }
+
+  private async deleteIn(client: PoolClient, vendor: string, credentialKey: string): Promise<void> {
+    await client.query('DELETE FROM signet_vault_stub WHERE vendor = $1 AND credential_key = $2', [
+      vendor,
+      credentialKey,
+    ]);
+  }
+
+  private async listIn(client: PoolClient, vendor?: string): Promise<readonly VaultCredential[]> {
+    const result = vendor
+      ? await client.query<VaultRow>(
+          `SELECT tenant_id, vendor, credential_key, ciphertext, iv, auth_tag, expires_at
+             FROM signet_vault_stub WHERE vendor = $1
+           ORDER BY vendor, credential_key`,
+          [vendor],
+        )
+      : await client.query<VaultRow>(
+          `SELECT tenant_id, vendor, credential_key, ciphertext, iv, auth_tag, expires_at
+             FROM signet_vault_stub
+           ORDER BY vendor, credential_key`,
+        );
+    return result.rows.map(rowToCredential);
   }
 }
 

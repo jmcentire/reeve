@@ -8,6 +8,8 @@ import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { getSignet } from '../../../src/signet/stub.js';
 import {
   MissingCredentialError,
+  type OauthRefreshCoordinator,
+  OauthRefreshFailedError,
   ensureFreshAccessToken,
 } from '../../../src/signet/token-refresh.js';
 import { mustBeDefined } from '../../_helpers/assertions.js';
@@ -44,6 +46,38 @@ class MockOauthProvider implements OauthProvider {
   }
   async refreshAccessToken(_refreshToken: string): Promise<TokenSet> {
     this.refreshCalls += 1;
+    return this.refreshResponse;
+  }
+}
+
+class BlockingOauthProvider extends MockOauthProvider {
+  private readonly firstStartedPromise: Promise<void>;
+  private firstStartedResolve!: () => void;
+  private readonly releasePromise: Promise<void>;
+  private releaseResolve!: () => void;
+
+  constructor() {
+    super();
+    this.firstStartedPromise = new Promise((resolve) => {
+      this.firstStartedResolve = resolve;
+    });
+    this.releasePromise = new Promise((resolve) => {
+      this.releaseResolve = resolve;
+    });
+  }
+
+  async waitForFirstRefresh(): Promise<void> {
+    await this.firstStartedPromise;
+  }
+
+  releaseFirstRefresh(): void {
+    this.releaseResolve();
+  }
+
+  override async refreshAccessToken(_refreshToken: string): Promise<TokenSet> {
+    this.refreshCalls += 1;
+    this.firstStartedResolve();
+    await this.releasePromise;
     return this.refreshResponse;
   }
 }
@@ -188,5 +222,128 @@ describe('ensureFreshAccessToken', () => {
         oauthProvider: provider,
       }),
     ).rejects.toBeInstanceOf(MissingCredentialError);
+  });
+
+  it('coalesces concurrent refreshes behind a tenant/vendor lock', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    const provider = new BlockingOauthProvider();
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'stale',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_refresh_token',
+      value: 'old.refresh',
+    });
+
+    const first = ensureFreshAccessToken({
+      tenantId: tenant.id,
+      vendor: 'google',
+      signet,
+      oauthProvider: provider,
+    });
+    await provider.waitForFirstRefresh();
+    const second = ensureFreshAccessToken({
+      tenantId: tenant.id,
+      vendor: 'google',
+      signet,
+      oauthProvider: provider,
+    });
+    provider.releaseFirstRefresh();
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      'refreshed.access',
+      'refreshed.access',
+    ]);
+    expect(provider.refreshCalls).toBe(1);
+  });
+
+  it('rolls back the token pair when refresh fails', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    const provider = new MockOauthProvider();
+    provider.refreshAccessToken = async () => {
+      throw new Error('invalid_grant');
+    };
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'old.access',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_refresh_token',
+      value: 'old.refresh',
+    });
+
+    await expect(
+      ensureFreshAccessToken({
+        tenantId: tenant.id,
+        vendor: 'google',
+        signet,
+        oauthProvider: provider,
+      }),
+    ).rejects.toBeInstanceOf(OauthRefreshFailedError);
+
+    const access = mustBeDefined(await signet.get(tenant.id, 'google', 'oauth_access_token'));
+    const refresh = mustBeDefined(await signet.get(tenant.id, 'google', 'oauth_refresh_token'));
+    expect(access.value).toBe('old.access');
+    expect(refresh.value).toBe('old.refresh');
+  });
+
+  it('rolls back both credential writes inside the refresh lock', async () => {
+    const tenant = await createTestTenant();
+    const signet = getSignet();
+    const coordinator = signet as unknown as OauthRefreshCoordinator;
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_access_token',
+      value: 'old.access',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await signet.put({
+      tenantId: tenant.id,
+      vendor: 'google',
+      credentialKey: 'oauth_refresh_token',
+      value: 'old.refresh',
+    });
+
+    await expect(
+      coordinator.withOauthRefreshLock({
+        tenantId: tenant.id,
+        vendor: 'google',
+        fn: async (store) => {
+          await store.put({
+            tenantId: tenant.id,
+            vendor: 'google',
+            credentialKey: 'oauth_access_token',
+            value: 'new.access',
+            expiresAt: new Date(Date.now() + 60 * 60_000),
+          });
+          await store.put({
+            tenantId: tenant.id,
+            vendor: 'google',
+            credentialKey: 'oauth_refresh_token',
+            value: 'new.refresh',
+          });
+          throw new Error('rollback');
+        },
+      }),
+    ).rejects.toThrow('rollback');
+
+    const access = mustBeDefined(await signet.get(tenant.id, 'google', 'oauth_access_token'));
+    const refresh = mustBeDefined(await signet.get(tenant.id, 'google', 'oauth_refresh_token'));
+    expect(access.value).toBe('old.access');
+    expect(refresh.value).toBe('old.refresh');
   });
 });
