@@ -29,7 +29,12 @@ import { classifyAction } from '../hypervisor/classifier.js';
 import { decideWithPolicies, policyRationaleFields } from '../hypervisor/decision.js';
 import { getCurrentPhase } from '../hypervisor/phase.js';
 import { logger } from '../observability/logger.js';
-import { type Action, createAction, createAutoShippedAction } from '../persistence/actions.js';
+import {
+  type Action,
+  createAction,
+  createAutoShippedAction,
+  findFsmSyncActionByBookingId,
+} from '../persistence/actions.js';
 import type { Booking } from '../persistence/bookings.js';
 import {
   findFsmCustomerByReeveId,
@@ -113,17 +118,40 @@ export async function proposeFsmSyncAction(args: {
     correlationId: args.correlationId ?? booking.id,
   };
 
-  if (decision.kind === 'ship') {
-    // Auto-decided: lands disposition='approved' + auto_shipped=true so
-    // the shipper executes it, and the F-002 ship-time gate re-validates
-    // (a phase demotion / re-classification since now would requeue it).
-    return createAutoShippedAction(tenantId, base);
-  }
+  try {
+    if (decision.kind === 'ship') {
+      // Auto-decided: lands disposition='approved' + auto_shipped=true so
+      // the shipper executes it, and the F-002 ship-time gate re-validates
+      // (a phase demotion / re-classification since now would requeue it).
+      return await createAutoShippedAction(tenantId, base);
+    }
 
-  return createAction(tenantId, {
-    ...base,
-    disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
-  });
+    return await createAction(tenantId, {
+      ...base,
+      disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
+    });
+  } catch (err) {
+    // The booking-sync reconciler may be invoked twice before either caller
+    // observes the action. The unique index is the hard gate; on the loser
+    // path, return the already-created governed action instead of creating a
+    // second HCP projection intent.
+    if (isSyncBookingUniqueViolation(err)) {
+      const existing = await findFsmSyncActionByBookingId(tenantId, booking.id);
+      if (existing) return existing;
+    }
+    throw err;
+  }
+}
+
+function isSyncBookingUniqueViolation(err: unknown): boolean {
+  return (
+    err !== null &&
+    typeof err === 'object' &&
+    'code' in err &&
+    'constraint' in err &&
+    (err as { code?: string }).code === '23505' &&
+    (err as { constraint?: string }).constraint === 'actions_sync_booking_to_fsm_unique'
+  );
 }
 
 // GAP-F-003: the side-effecting half — create the FSM customer (if not
