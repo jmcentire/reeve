@@ -13,7 +13,7 @@ be pointed at.
 passed 126 files / 953 tests; `make test-e2e` passed 20 files / 124 tests;
 `make deploy-staging` ran the pre-deploy gate and reported `safe-to-deploy`;
 staging Fly release v40 is healthy with current runtime-affecting app commit
-`4d90e3a` (docs-only receipt commit `15baed7` follows on main).
+`4d90e3a` (docs-only receipt commits follow on main).
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve-owned
 Fly staging (`reeve-staging`) is the approved manual-validation target.
@@ -169,7 +169,7 @@ Production remains unchecked until founder approval.
 - [x] Staging deploy receipt is recorded: Fly release v40
       (`deployment-01KV24TK5FSWZBKZXHZNZC9KE9`) is the current healthy release
       after deploying runtime-affecting app commit `4d90e3a` (docs-only receipt
-      commit `15baed7` follows on main); external `GET /health/live`,
+      commits follow on main); external `GET /health/live`,
       `GET /health/ready`, and all eight documented `/smoke/*` endpoints
       returned 200 after promotion and auth-role grant remediation.
 - [x] Deploy path schema-parity gate is automated: `make deploy-staging` and
