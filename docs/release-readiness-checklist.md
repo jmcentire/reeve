@@ -7,13 +7,13 @@ be pointed at.
 
 **Snapshot:** 2026-06-14
 **Current branch:** `main` (verify with `git rev-parse --short HEAD`)
-**Open PRs:** none; #64 (`codex/hcp-sync-durability-fix`) merged as `4d90e3a`
-      at 2026-06-14T04:01:53Z.
+**Open PRs:** none; #65 (`codex/hcp-unknown-outcome-quarantine`) merged as
+      `d18a13f` at 2026-06-14T04:17:16Z.
 **Current local evidence:** `make verify` passed; `make test-integration`
-passed 126 files / 953 tests; `make test-e2e` passed 20 files / 124 tests;
+passed 126 files / 955 tests; `make test-e2e` passed 20 files / 124 tests;
 `make deploy-staging` ran the pre-deploy gate and reported `safe-to-deploy`;
-staging Fly release v40 is healthy with current runtime-affecting app commit
-`4d90e3a` (docs-only receipt commits follow on main).
+staging Fly release v41 is healthy with current runtime-affecting app commit
+`d18a13f` (docs-only receipt commits follow on main).
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve-owned
 Fly staging (`reeve-staging`) is the approved manual-validation target.
@@ -87,6 +87,12 @@ Production remains unchecked until founder approval.
       and resumes assign/vault repair without a second paid order. Ambiguous
       order responses quarantine instead of auto-retrying. Evidence: merged
       PR #60, `provision-tenant.test.ts` regressions.
+- [x] HCP post-create local correlation failures are fail-closed: dispatch
+      markers move immediately before `createCustomer` / `createJob`; if HCP
+      returns an id but `linkCustomerToFsm` / `linkJobToFsm` fails, the action
+      becomes `unknown_outcome` + manifest quarantined and cannot auto-retry.
+      Evidence: merged PR #65, `outbound-action-fsm-sync.test.ts` customer-link
+      and job-link regressions.
 
 ## Gate 3: Operator Product Surface
 
@@ -166,9 +172,9 @@ Production remains unchecked until founder approval.
 - [x] Configured paging-channel receipt is recorded: BetterStack incident
       timeline item `4220113050` says it sent an email to Jeremy McEntire at
       `admin@reeve.tools` at `2026-06-14T02:35:01Z`.
-- [x] Staging deploy receipt is recorded: Fly release v40
-      (`deployment-01KV24TK5FSWZBKZXHZNZC9KE9`) is the current healthy release
-      after deploying runtime-affecting app commit `4d90e3a` (docs-only receipt
+- [x] Staging deploy receipt is recorded: Fly release v41
+      (`deployment-01KV25KJN76C2WRDJD27QAEC3N`) is the current healthy release
+      after deploying runtime-affecting app commit `d18a13f` (docs-only receipt
       commits follow on main); external `GET /health/live`,
       `GET /health/ready`, and all eight documented `/smoke/*` endpoints
       returned 200 after promotion and auth-role grant remediation.
@@ -295,8 +301,10 @@ classification is an explicit next decision.
       sync action are reconciled without a 24h expiry window; one projection
       intent per tenant/booking is enforced by DB unique index; 48h and
       concurrent-dedupe regressions included).
-- [ ] HCP createCustomer/createJob vendor unknown-outcome recovery:
-      `513edf4bc0ff`.
+- [x] HCP createCustomer/createJob vendor unknown-outcome recovery:
+      `513edf4bc0ff` (merged PR #65; HCP post-create local-link failures
+      become `unknown_outcome` + manifest quarantined with no auto-retry;
+      customer-link and job-link regressions prove one vendor create call).
 - [x] Auth-role least-privilege grant audit:
       `70c06f0afe4c` (merged `07d3f3d`; real `reeve_auth` test-role harness,
       exact grant catalog, `/smoke/auth-role-grants` runtime drift check, and

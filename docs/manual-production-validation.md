@@ -25,13 +25,15 @@ Receipt block:
   redeploy 2026-06-14T03:20Z through 03:24Z; policy-remediation redeploy
   2026-06-14T03:36Z through 03:38Z; manual DSAR/R2/secret drill
   2026-06-14T03:21Z through 03:25Z; HCP/auth-role deploy and remediation
-  2026-06-14T04:04Z through 04:06Z.
-- Environment: Fly `reeve-staging`, release v40,
-  `deployment-01KV24TK5FSWZBKZXHZNZC9KE9`.
-- Runtime-affecting app commit: `4d90e3a` (HCP booking-sync durable reconciler,
-  per-booking projection dedupe, auth-role grant catalog; docs-only receipt
+  2026-06-14T04:04Z through 04:06Z; HCP unknown-outcome deploy
+  2026-06-14T04:18Z through 04:19Z.
+- Environment: Fly `reeve-staging`, release v41,
+  `deployment-01KV25KJN76C2WRDJD27QAEC3N`.
+- Runtime-affecting app commit: `d18a13f` (HCP post-create correlation
+  quarantine; HCP booking-sync durable reconciler, per-booking projection
+  dedupe, auth-role grant catalog; docs-only receipt
   commits follow on main).
-- External health/smoke receipt after v40: `/health/live` 200,
+- External health/smoke receipt after v41: `/health/live` 200,
   `/health/ready` 200, `/smoke/audit-chain-intact` 200,
   `/smoke/stack-mode-nominal` 200, `/smoke/registries-populated` 200,
   `/smoke/manifest-quarantine-bounded` 200, and
