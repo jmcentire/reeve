@@ -12,8 +12,8 @@ be pointed at.
 **Current local evidence:** `make verify` passed; `make test-integration`
 passed 124 files / 944 tests; `make test-e2e` passed 20 files / 123 tests;
 `make deploy-staging` ran the pre-deploy gate and reported `safe-to-deploy`;
-staging Fly release v37 is healthy with current runtime-affecting app commit
-`256a680`.
+staging Fly release v38 is healthy with current runtime-affecting app commit
+`b74fdf6`.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve-owned
 Fly staging (`reeve-staging`) is the approved manual-validation target.
@@ -166,9 +166,9 @@ Production remains unchecked until founder approval.
 - [x] Configured paging-channel receipt is recorded: BetterStack incident
       timeline item `4220113050` says it sent an email to Jeremy McEntire at
       `admin@reeve.tools` at `2026-06-14T02:35:01Z`.
-- [x] Staging deploy receipt is recorded: Fly release v37
-      (`deployment-01KV22AFEQHD9EFSA4DTXS5NH9`) is the current healthy release
-      after deploying current main `256a680`; external `GET /health/live`, `GET /health/ready`, and all five
+- [x] Staging deploy receipt is recorded: Fly release v38
+      (`deployment-01KV238W1HE6Z474SD48Q8GG2H`) is the current healthy release
+      after deploying current main `b74fdf6`; external `GET /health/live`, `GET /health/ready`, and all five
       documented `/smoke/*` endpoints returned 200 after promotion.
 - [x] Deploy path schema-parity gate is automated: `make deploy-staging` and
       `make deploy-prod` now run an exact `schema_migrations` manifest check

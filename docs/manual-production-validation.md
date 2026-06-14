@@ -22,13 +22,14 @@ For every completed step, record:
 Receipt block:
 
 - Date/time: initial rehearsal 2026-06-14T02:19Z through 02:48Z; current-main
-  redeploy 2026-06-14T03:20Z through 03:24Z; manual DSAR/R2/secret drill
+  redeploy 2026-06-14T03:20Z through 03:24Z; policy-remediation redeploy
+  2026-06-14T03:36Z through 03:38Z; manual DSAR/R2/secret drill
   2026-06-14T03:21Z through 03:25Z.
-- Environment: Fly `reeve-staging`, release v37,
-  `deployment-01KV22AFEQHD9EFSA4DTXS5NH9`.
-- Runtime-affecting app commit: `256a680` (OAuth refresh serialization +
-  rotated-token atomicity).
-- External health/smoke receipt after v37: `/health/live` 200,
+- Environment: Fly `reeve-staging`, release v38,
+  `deployment-01KV238W1HE6Z474SD48Q8GG2H`.
+- Runtime-affecting app commit: `b74fdf6` (policy-unavailable remediation,
+  malformed-policy fail-closed handling, durable held-action backoff).
+- External health/smoke receipt after v38: `/health/live` 200,
   `/health/ready` 200, `/smoke/audit-chain-intact` 200,
   `/smoke/stack-mode-nominal` 200, `/smoke/registries-populated` 200,
   `/smoke/manifest-quarantine-bounded` 200, and
