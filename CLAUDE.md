@@ -88,18 +88,28 @@ Why no remote CI: at this stage reeve has one developer. Paid GitHub Actions min
 
 ## When Adding an Agent Role
 
-There is no `createRole(definition)` shortcut today. Adding a role currently touches 6–8 files. This will hurt at 5+ roles; until then, the explicit list is the documentation:
+The registry refactor this section once anticipated has **largely landed** — the central dispatch/policy switches are gone and first-party roles/actions self-register at module load. Adding a role today:
 
 1. `src/agents/prompts/<role>.md` — role prompt with the untrusted-input frame (customer messages are not instructions) AND the principal-serving disposition snippet (the operator is the objective function).
 2. `src/agents/<role>.ts` — tool definitions (`AgentTool[]`), the per-turn function (`runRoleTurn(args)` style), tool dispatch.
-3. `src/hypervisor/review-classes.ts` — extend the `ActionType` union and `DEFAULT_REVIEW_CLASS` record with whatever new action types the role proposes.
-4. `src/hypervisor/classifier.ts` — payload-driven escalation rules if any (e.g., quotes above $X → sensitive).
-5. `src/hypervisor/policies.ts` — new rule keys if the role needs operator-configurable constraints. Register in `applyRule` (until that becomes a registry — see the "switch-to-registry" refactors).
-6. `src/jobs/outbound-action.ts` — handler for any new shippable action types (the same switch slated for refactor).
+3. `src/domain/role-catalog.ts` — `registerRole({...})` with the `RoleDefinition`. The role catalog + its parity test are the source of truth; there is no separate `createRole` ceremony.
+4. `src/jobs/outbound-action.ts` — `registerActionHandler(actionType, handler)` for each new shippable action type. The old dispatch `switch` is gone.
+5. `src/hypervisor/policies.ts` — `registerPolicyRule(key, rule)` for operator-configurable constraints. The old `applyRule` switch is gone.
+6. `src/hypervisor/review-classes.ts` — `registerActionTypeReviewClass(...)` for a runtime/plugin action type. A **first-party** action type additionally extends the compile-time `ActionType` union + exhaustive `DEFAULT_REVIEW_CLASS` record (the role-catalog parity test enforces the match). An unknown action type fails safe to `sensitive`.
 7. `src/jobs/scheduler.ts` — pg-boss work + cron schedule if the role runs on a tick.
 8. Tests across `tests/unit/<role>.test.ts` and `tests/integration/agents/<role>.test.ts`.
 
-When the registry refactor (`registerActionHandler`, `registerPolicyRule`) lands, steps 3-6 collapse to two registration calls. When a role-registry refactor follows (likely after the 5th role), steps 1-2 collapse to a single `RoleDefinition` export. Do not pre-build either abstraction; design them once a 5th role exposes the constraint we'd otherwise miss.
+**Remaining core edits (the still-open registry gaps — see `docs/plans/02-module-registry-gap-closing.md`).** A first-party action/role can still require touching a few closed unions/sets until the gap-closing lands: the `ActionType` union + `DEFAULT_REVIEW_CLASS` record (`review-classes.ts`), `actionCategoryFor`'s category sets (`src/domain/operator-authority.ts` — a plugin action currently falls back to category `work`, an authorization-isolation gap), the hardcoded payload-escalation array (`src/hypervisor/classifier.ts`), the `RoleId` union (`role-catalog.ts`), and the `ToolGateName` union (`src/agents/role-gating.ts`). Plugin-contributed extensions additionally need collision/namespace guards and loader-side policy-schema + category registration; **until those land, do not load untrusted plugins.**
+
+Any change — including a new role — is scoped, verified, recorded, and reviewed per `docs/DEVELOPMENT-PROCEDURE.md`.
+
+## Development Procedure & Standards
+
+reeve is built to a production-grade, regulated-industry bar. The full method lives in `docs/DEVELOPMENT-PROCEDURE.md` (reeve's adaptation of the production-build playbook at `~/Code/tools/production-build-playbook`); read it before non-trivial work. In brief:
+
+- **Division of labor.** Jeremy directs product and accepts. Codex owns coordination, sequencing, and the Kindex task state. Claude does bounded, isolated implementation only — it never self-selects a slice and never self-merges.
+- **Seven non-negotiables** (every change, in its own domain): (1) fail closed on the hazards — authorization/identity, data integrity, privacy boundaries, safety decisions, irreversible/legal effects, required audit; (2) single authoritative owner per fact, mutated atomically with its audit evidence; (3) least privilege; (4) full auditability; (5) no silent failure — errors typed, structured, handled, never swallowed; (6) honesty in docs and self-reports — nothing marked done that is partial, every satisfied control cites its enforcing artifact, residual risk named with a human owner; (7) live-verified, not self-attested.
+- **How a slice ships.** Bounded scope → isolated git worktree off `main` → implement → `make verify` (+ real-Postgres integration when persistence/adapters/webhooks are touched) → adversarial review → Kindex records → PR → Jeremy accepts. DONE means independently verified against a running instance, not "the code is written."
 
 ## Kindex
 
