@@ -14,7 +14,7 @@
 
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import type { TenantId } from '../domain/types.js';
-import { getPool } from './pool.js';
+import { resolveControlPlanePool, resolveTenantPool } from './shard-resolver.js';
 
 export type TenantQuery<T> = (client: PoolClient) => Promise<T>;
 
@@ -38,7 +38,7 @@ export function setTenantIsolationSink(sink: TenantIsolationSink | null): void {
 }
 
 export async function withTenant<T>(tenantId: TenantId, fn: TenantQuery<T>): Promise<T> {
-  const pool = getPool();
+  const pool = await resolveTenantPool(tenantId);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -72,7 +72,7 @@ export async function withTenant<T>(tenantId: TenantId, fn: TenantQuery<T>): Pro
 }
 
 export async function withSystem<T>(fn: TenantQuery<T>): Promise<T> {
-  const pool = getPool();
+  const pool = resolveControlPlanePool();
   const client = await pool.connect();
   try {
     return await fn(client);
