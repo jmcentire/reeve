@@ -16,6 +16,7 @@ import type { FC } from 'hono/jsx';
 import { ALARM_PAGE_WITNESS_KIND, ALARM_PAGE_WITNESS_ROLE } from '../../alarms/page-operator.js';
 import { isPlatformAdminEmail } from '../admin/platform-admin.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 let cachedWitness: ReturnType<typeof createWitness> | undefined;
 function getWitness(): ReturnType<typeof createWitness> {
@@ -107,46 +108,39 @@ function decisionTenantId(decision: Decision): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-const WitnessInboxPage: FC<{
+export const WitnessInboxPage: FC<{
   readonly operatorName: string;
   readonly decisions: ReadonlyArray<Decision>;
 }> = (props) => (
-  <html lang="en">
-    <head>
-      <meta charset="utf-8" />
-      <title>Witness Inbox — Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-4xl p-8">
-        <header class="mb-6 flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Witness inbox</h1>
-          <a href="/operator/dashboard" class="text-sm text-stone-600 underline">
-            Back to dashboard
-          </a>
-        </header>
-        <p class="text-stone-600 mb-6">
-          Decisions awaiting human resolution across the stack.{' '}
-          {props.decisions.length === 0
-            ? 'Nothing pending right now.'
-            : `${props.decisions.length} open decision${props.decisions.length === 1 ? '' : 's'}.`}
-        </p>
+  <Shell title="Witness Inbox — Reeve" htmx={false}>
+    <main class="mx-auto max-w-4xl p-8">
+      <header class="mb-6 flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">Witness inbox</h1>
+        <a href="/operator/dashboard" class="text-sm text-stone-600 underline">
+          Back to dashboard
+        </a>
+      </header>
+      <p class="text-stone-600 mb-6">
+        Decisions awaiting human resolution across the stack.{' '}
+        {props.decisions.length === 0
+          ? 'Nothing pending right now.'
+          : `${props.decisions.length} open decision${props.decisions.length === 1 ? '' : 's'}.`}
+      </p>
 
-        {props.decisions.length === 0 ? (
-          <div class="rounded border border-stone-200 bg-white p-6 text-sm text-stone-600">
-            All clear. New decisions will surface here when an agent proposes a sensitive action or
-            another stack component asks for human approval.
-          </div>
-        ) : (
-          <ul class="space-y-3">
-            {props.decisions.map((d) => (
-              <DecisionCard key={d.id} decision={d} />
-            ))}
-          </ul>
-        )}
-      </main>
-    </body>
-  </html>
+      {props.decisions.length === 0 ? (
+        <div class="rounded border border-stone-200 bg-white p-6 text-sm text-stone-600">
+          All clear. New decisions will surface here when an agent proposes a sensitive action or
+          another stack component asks for human approval.
+        </div>
+      ) : (
+        <ul class="space-y-3">
+          {props.decisions.map((d) => (
+            <DecisionCard key={d.id} decision={d} />
+          ))}
+        </ul>
+      )}
+    </main>
+  </Shell>
 );
 
 const DecisionCard: FC<{ readonly decision: Decision }> = ({ decision }) => {

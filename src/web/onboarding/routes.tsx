@@ -21,6 +21,7 @@ import { logger } from '../../observability/logger.js';
 import { type ChatTurn, appendChatTurn, listChatTurns } from '../../persistence/operator-chat.js';
 import { ensureOnboardingState, getOnboardingState } from '../../persistence/tenant-onboarding.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 import { ViewRenderer } from '../operator/views.js';
 
 export interface OnboardingRoutesConfig {
@@ -119,54 +120,49 @@ const OnboardingPage: FC<{
   state: TenantOnboardingState;
   turns: readonly ChatTurn[];
 }> = ({ operatorName, state, turns }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>Welcome to Reeve · Onboarding</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@2.0.3" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
-        <header>
-          <h1 class="text-2xl font-semibold">
-            {turns.length === 0 ? 'Welcome to Reeve' : 'Welcome back'}
-          </h1>
-          <p class="mt-1 text-sm text-stone-600">
-            {turns.length === 0
-              ? `Setup chat for ${operatorName}. About 20 minutes start to finish.`
-              : `Picking up where you left off — step ${state.currentStep} of 8.`}
-          </p>
-        </header>
+  <Shell
+    title="Welcome to Reeve · Onboarding"
+    htmx="2.0.3"
+    bodyClass="bg-stone-50 text-stone-900 antialiased"
+  >
+    <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
+      <header>
+        <h1 class="text-2xl font-semibold">
+          {turns.length === 0 ? 'Welcome to Reeve' : 'Welcome back'}
+        </h1>
+        <p class="mt-1 text-sm text-stone-600">
+          {turns.length === 0
+            ? `Setup chat for ${operatorName}. About 20 minutes start to finish.`
+            : `Picking up where you left off — step ${state.currentStep} of 8.`}
+        </p>
+      </header>
 
-        <section id="onboarding-shell" class="mt-6 flex-1">
-          <OnboardingShell state={state} turns={turns} />
-        </section>
+      <section id="onboarding-shell" class="mt-6 flex-1">
+        <OnboardingShell state={state} turns={turns} />
+      </section>
 
-        <form
-          class="mt-4 flex items-end gap-2"
-          hx-post="/onboarding/turn"
-          hx-target="#onboarding-shell"
-          hx-swap="innerHTML"
-          hx-on--after-request="this.querySelector('textarea').value = ''"
+      <form
+        class="mt-4 flex items-end gap-2"
+        hx-post="/onboarding/turn"
+        hx-target="#onboarding-shell"
+        hx-swap="innerHTML"
+        hx-on--after-request="this.querySelector('textarea').value = ''"
+      >
+        <textarea
+          class="min-h-[3rem] flex-1 resize-y rounded-md border border-stone-300 bg-white p-2 text-sm focus:border-stone-500 focus:outline-none"
+          name="message"
+          placeholder="Type your reply…"
+          required
+        />
+        <button
+          type="submit"
+          class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
         >
-          <textarea
-            class="min-h-[3rem] flex-1 resize-y rounded-md border border-stone-300 bg-white p-2 text-sm focus:border-stone-500 focus:outline-none"
-            name="message"
-            placeholder="Type your reply…"
-            required
-          />
-          <button
-            type="submit"
-            class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
-          >
-            Send
-          </button>
-        </form>
-      </main>
-    </body>
-  </html>
+          Send
+        </button>
+      </form>
+    </main>
+  </Shell>
 );
 
 // HTMX swap target: step indicator + thread together. The form posts

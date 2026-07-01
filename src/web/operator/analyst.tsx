@@ -22,6 +22,7 @@ import {
 } from '../../persistence/business-analyses.js';
 import { getTenantById } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 export interface AnalystRoutesConfig {
   readonly transport: AgentTransport;
@@ -144,55 +145,46 @@ interface AnalystPageProps {
 const AnalystPage: FC<AnalystPageProps> = ({ operatorName, analyses }) => {
   void canSeeFinancials; // imported for the constraint check; referenced for the lint
   return (
-    <html lang="en">
-      <head>
-        <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>Analyst · Reeve</title>
-        <script src="https://cdn.tailwindcss.com" />
-        <script src="https://unpkg.com/htmx.org@1.9.10" />
-      </head>
-      <body class="bg-stone-50 text-stone-900 font-sans">
-        <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
-          <header class="flex items-baseline justify-between">
-            <h1 class="text-2xl font-semibold">Business analyst</h1>
-            <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-              ← dashboard
-            </a>
-          </header>
-          <p class="mt-1 text-sm text-stone-600">
-            Signed in as {operatorName}. Ask quantitative questions about your business — queue
-            depth, revenue, customer growth, ticket health. Answers are read-only and saved for
-            later reference.
-          </p>
+    <Shell title="Analyst · Reeve" htmx="1.9.10">
+      <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
+        <header class="flex items-baseline justify-between">
+          <h1 class="text-2xl font-semibold">Business analyst</h1>
+          <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
+            ← dashboard
+          </a>
+        </header>
+        <p class="mt-1 text-sm text-stone-600">
+          Signed in as {operatorName}. Ask quantitative questions about your business — queue depth,
+          revenue, customer growth, ticket health. Answers are read-only and saved for later
+          reference.
+        </p>
 
-          <section id="analyses-thread" class="mt-6 flex-1">
-            <AnalysesThread analyses={analyses} />
-          </section>
+        <section id="analyses-thread" class="mt-6 flex-1">
+          <AnalysesThread analyses={analyses} />
+        </section>
 
-          <form
-            class="mt-4 flex items-end gap-2"
-            hx-post="/operator/analyst/turn"
-            hx-target="#analyses-thread"
-            hx-swap="innerHTML"
-            hx-on--after-request="this.querySelector('textarea').value = ''"
+        <form
+          class="mt-4 flex items-end gap-2"
+          hx-post="/operator/analyst/turn"
+          hx-target="#analyses-thread"
+          hx-swap="innerHTML"
+          hx-on--after-request="this.querySelector('textarea').value = ''"
+        >
+          <textarea
+            class="min-h-[3rem] flex-1 resize-y rounded-md border border-stone-300 bg-white p-2 text-sm focus:border-stone-500 focus:outline-none"
+            name="question"
+            placeholder="How are we doing this month? What's in the queue?"
+            required
+          />
+          <button
+            type="submit"
+            class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
           >
-            <textarea
-              class="min-h-[3rem] flex-1 resize-y rounded-md border border-stone-300 bg-white p-2 text-sm focus:border-stone-500 focus:outline-none"
-              name="question"
-              placeholder="How are we doing this month? What's in the queue?"
-              required
-            />
-            <button
-              type="submit"
-              class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
-            >
-              Ask
-            </button>
-          </form>
-        </main>
-      </body>
-    </html>
+            Ask
+          </button>
+        </form>
+      </main>
+    </Shell>
   );
 };
 
@@ -236,24 +228,17 @@ const AnalysisCard: FC<{ readonly analysis: BusinessAnalysis }> = ({ analysis })
 );
 
 const ReportPage: FC<{ readonly analysis: BusinessAnalysis }> = ({ analysis }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <title>Analysis · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-2xl p-8">
-        <header class="mb-4 flex items-baseline justify-between">
-          <h1 class="text-xl font-semibold">Saved analysis</h1>
-          <a class="text-sm text-stone-500 hover:underline" href="/operator/analyst">
-            ← analyst
-          </a>
-        </header>
-        <AnalysisCard analysis={analysis} />
-      </main>
-    </body>
-  </html>
+  <Shell title="Analysis · Reeve" htmx={false}>
+    <main class="mx-auto max-w-2xl p-8">
+      <header class="mb-4 flex items-baseline justify-between">
+        <h1 class="text-xl font-semibold">Saved analysis</h1>
+        <a class="text-sm text-stone-500 hover:underline" href="/operator/analyst">
+          ← analyst
+        </a>
+      </header>
+      <AnalysisCard analysis={analysis} />
+    </main>
+  </Shell>
 );
 
 function formatRelative(date: Date): string {

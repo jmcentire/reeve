@@ -27,6 +27,7 @@ import {
 } from '../../persistence/operator-invites.js';
 import { createSession } from '../../persistence/sessions.js';
 import { getTenantById } from '../../persistence/tenants.js';
+import { Shell } from '../design/shell.js';
 import { setSessionCookie } from './cookies.js';
 
 export interface AcceptInviteRoutesConfig {
@@ -135,74 +136,60 @@ const AcceptInviteForm: FC<{
   readonly tenantName: string;
   readonly error?: string;
 }> = ({ invite, tenantName, error }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <title>Accept invite · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-md p-8">
-        <h1 class="text-2xl font-semibold">Welcome to {tenantName}.</h1>
-        <p class="mt-2 text-sm text-stone-600">
-          You've been invited as a <strong>{invite.role}</strong>. Confirm your name and you'll be
-          signed in.
-        </p>
+  <Shell title="Accept invite · Reeve" htmx={false}>
+    <main class="mx-auto max-w-md p-8">
+      <h1 class="text-2xl font-semibold">Welcome to {tenantName}.</h1>
+      <p class="mt-2 text-sm text-stone-600">
+        You've been invited as a <strong>{invite.role}</strong>. Confirm your name and you'll be
+        signed in.
+      </p>
 
-        {error ? (
-          <div class="mt-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-900">
-            {error}
-          </div>
-        ) : null}
+      {error ? (
+        <div class="mt-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+          {error}
+        </div>
+      ) : null}
 
-        <form method="post" class="mt-6 flex flex-col gap-3">
-          <label class="text-sm">
-            <span class="block text-stone-600">Email</span>
-            <input
-              type="email"
-              value={invite.email}
-              disabled
-              class="mt-1 w-full rounded border border-stone-300 bg-stone-100 px-3 py-2 text-sm"
-            />
-          </label>
-          <label class="text-sm">
-            <span class="block text-stone-600">Your name</span>
-            <input
-              type="text"
-              name="display_name"
-              required
-              defaultValue={invite.displayName ?? ''}
-              autofocus
-              class="mt-1 w-full rounded border border-stone-300 bg-white px-3 py-2 text-sm"
-            />
-          </label>
-          <button
-            type="submit"
-            class="mt-2 rounded bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
-          >
-            Accept invite & sign in
-          </button>
-        </form>
-      </main>
-    </body>
-  </html>
+      <form method="post" class="mt-6 flex flex-col gap-3">
+        <label class="text-sm">
+          <span class="block text-stone-600">Email</span>
+          <input
+            type="email"
+            value={invite.email}
+            disabled
+            class="mt-1 w-full rounded border border-stone-300 bg-stone-100 px-3 py-2 text-sm"
+          />
+        </label>
+        <label class="text-sm">
+          <span class="block text-stone-600">Your name</span>
+          <input
+            type="text"
+            name="display_name"
+            required
+            defaultValue={invite.displayName ?? ''}
+            autofocus
+            class="mt-1 w-full rounded border border-stone-300 bg-white px-3 py-2 text-sm"
+          />
+        </label>
+        <button
+          type="submit"
+          class="mt-2 rounded bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
+        >
+          Accept invite & sign in
+        </button>
+      </form>
+    </main>
+  </Shell>
 );
 
 const InviteInvalidPage: FC<{ readonly reason?: string }> = ({ reason }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <title>Invite invalid · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-md p-8">
-        <h1 class="text-2xl font-semibold">Invite link invalid</h1>
-        <p class="mt-2 text-sm text-stone-600">
-          {reason ??
-            'This invite link is invalid, expired, already used, or has been revoked. Ask whoever invited you to send a fresh link.'}
-        </p>
-      </main>
-    </body>
-  </html>
+  <Shell title="Invite invalid · Reeve" htmx={false}>
+    <main class="mx-auto max-w-md p-8">
+      <h1 class="text-2xl font-semibold">Invite link invalid</h1>
+      <p class="mt-2 text-sm text-stone-600">
+        {reason ??
+          'This invite link is invalid, expired, already used, or has been revoked. Ask whoever invited you to send a fresh link.'}
+      </p>
+    </main>
+  </Shell>
 );

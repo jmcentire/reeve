@@ -20,6 +20,7 @@ import { listActiveOperatorContextCapsules } from '../../persistence/operator-co
 import { getTenantById } from '../../persistence/tenants.js';
 import { normalizeForLlm } from '../../transmogrifier/normalize.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 import { ViewRenderer } from './views.js';
 
 export interface OperatorChatRoutesConfig {
@@ -142,70 +143,61 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
   return app;
 }
 
-const ChatPage: FC<{
+export const ChatPage: FC<{
   operatorName: string;
   operatorRole: string;
   activeHat: AgentHat;
   turns: readonly ChatTurn[];
 }> = ({ operatorName, operatorRole, activeHat, turns }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>Chat · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@2.0.3" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
-        <header class="flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Chat with reeve</h1>
-          <nav class="flex items-baseline gap-4">
-            <a class="text-sm text-stone-500 hover:underline" href="/operator/review-queue">
-              review queue ↗
+  <Shell title="Chat · Reeve" htmx="2.0.3" bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
+      <header class="flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">Chat with reeve</h1>
+        <nav class="flex items-baseline gap-4">
+          <a class="text-sm text-stone-500 hover:underline" href="/operator/review-queue">
+            review queue ↗
+          </a>
+          {operatorRole === 'owner' ? (
+            <a class="text-sm text-stone-500 hover:underline" href="/operator/roles">
+              roles ↗
             </a>
-            {operatorRole === 'owner' ? (
-              <a class="text-sm text-stone-500 hover:underline" href="/operator/roles">
-                roles ↗
-              </a>
-            ) : null}
-          </nav>
-        </header>
-        <p class="mt-1 text-sm text-stone-600">
-          Signed in as {operatorName}. Ask about a customer, look up recent activity, or have a
-          quick conversation about how things are going.
-        </p>
-        <p class="mt-2 inline-flex w-fit rounded-full bg-stone-200 px-3 py-1 text-xs text-stone-700">
-          Active hat: {activeHat}
-        </p>
+          ) : null}
+        </nav>
+      </header>
+      <p class="mt-1 text-sm text-stone-600">
+        Signed in as {operatorName}. Ask about a customer, look up recent activity, or have a quick
+        conversation about how things are going.
+      </p>
+      <p class="mt-2 inline-flex w-fit rounded-full bg-stone-200 px-3 py-1 text-xs text-stone-700">
+        Active hat: {activeHat}
+      </p>
 
-        <section id="chat-thread" class="mt-6 flex-1">
-          <ChatThread turns={turns} />
-        </section>
+      <section id="chat-thread" class="mt-6 flex-1">
+        <ChatThread turns={turns} />
+      </section>
 
-        <form
-          class="mt-4 flex items-end gap-2"
-          hx-post="/operator/chat/turn"
-          hx-target="#chat-thread"
-          hx-swap="innerHTML"
-          hx-on--after-request="this.querySelector('textarea').value = ''"
+      <form
+        class="mt-4 flex items-end gap-2"
+        hx-post="/operator/chat/turn"
+        hx-target="#chat-thread"
+        hx-swap="innerHTML"
+        hx-on--after-request="this.querySelector('textarea').value = ''"
+      >
+        <textarea
+          class="min-h-[3rem] flex-1 resize-y rounded-md border border-stone-300 bg-white p-2 text-sm focus:border-stone-500 focus:outline-none"
+          name="message"
+          placeholder="Ask about a customer, or just say hi…"
+          required
+        />
+        <button
+          type="submit"
+          class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
         >
-          <textarea
-            class="min-h-[3rem] flex-1 resize-y rounded-md border border-stone-300 bg-white p-2 text-sm focus:border-stone-500 focus:outline-none"
-            name="message"
-            placeholder="Ask about a customer, or just say hi…"
-            required
-          />
-          <button
-            type="submit"
-            class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
-          >
-            Send
-          </button>
-        </form>
-      </main>
-    </body>
-  </html>
+          Send
+        </button>
+      </form>
+    </main>
+  </Shell>
 );
 
 const ChatThread: FC<{ turns: readonly ChatTurn[] }> = ({ turns }) => (

@@ -21,6 +21,7 @@ import { deleteCustomerData, exportCustomerData } from '../../persistence/custom
 import { withTenant } from '../../persistence/tenant-context.js';
 import type { ObjectStorage } from '../../storage/r2.js';
 import { requireRole } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 export interface CustomerRoutesArgs {
   readonly storage: ObjectStorage;
@@ -159,82 +160,77 @@ async function loadCustomerSummary(
   });
 }
 
-const CustomerProfilePage: FC<{
+export const CustomerProfilePage: FC<{
   summary: CustomerSummary;
   operatorName: string;
 }> = ({ summary, operatorName }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>{summary.displayName ?? 'Customer'} · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@2.0.3" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto max-w-3xl px-4 py-8">
-        <header class="flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">{summary.displayName ?? 'Customer'}</h1>
-          <span class="text-sm text-stone-500">Signed in as {operatorName}</span>
-        </header>
-        <div class="mt-6 rounded-lg border border-stone-200 bg-white p-4">
-          <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-500">Identity</h2>
-          <dl class="mt-2 grid grid-cols-3 gap-2 text-sm">
-            <dt class="text-stone-500">ID</dt>
-            <dd class="col-span-2 font-mono text-xs">{summary.id}</dd>
-            <dt class="text-stone-500">Status</dt>
-            <dd class="col-span-2">{summary.status}</dd>
-            {summary.mergedIntoId ? (
-              <>
-                <dt class="text-stone-500">Merged into</dt>
-                <dd class="col-span-2 font-mono text-xs">{summary.mergedIntoId}</dd>
-              </>
-            ) : null}
-            <dt class="text-stone-500">Emails</dt>
-            <dd class="col-span-2">
-              {summary.emails.length === 0 ? '—' : summary.emails.join(', ')}
-            </dd>
-            <dt class="text-stone-500">Phones</dt>
-            <dd class="col-span-2">
-              {summary.phones.length === 0 ? '—' : summary.phones.join(', ')}
-            </dd>
-            <dt class="text-stone-500">Messages</dt>
-            <dd class="col-span-2">{summary.messageCount}</dd>
-            <dt class="text-stone-500">Voicemails</dt>
-            <dd class="col-span-2">{summary.voiceCallCount}</dd>
-          </dl>
+  <Shell
+    title={`${summary.displayName ?? 'Customer'} · Reeve`}
+    htmx="2.0.3"
+    bodyClass="bg-stone-50 text-stone-900 antialiased"
+  >
+    <main class="mx-auto max-w-3xl px-4 py-8">
+      <header class="flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">{summary.displayName ?? 'Customer'}</h1>
+        <span class="text-sm text-stone-500">Signed in as {operatorName}</span>
+      </header>
+      <div class="mt-6 rounded-lg border border-stone-200 bg-white p-4">
+        <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-500">Identity</h2>
+        <dl class="mt-2 grid grid-cols-3 gap-2 text-sm">
+          <dt class="text-stone-500">ID</dt>
+          <dd class="col-span-2 font-mono text-xs">{summary.id}</dd>
+          <dt class="text-stone-500">Status</dt>
+          <dd class="col-span-2">{summary.status}</dd>
+          {summary.mergedIntoId ? (
+            <>
+              <dt class="text-stone-500">Merged into</dt>
+              <dd class="col-span-2 font-mono text-xs">{summary.mergedIntoId}</dd>
+            </>
+          ) : null}
+          <dt class="text-stone-500">Emails</dt>
+          <dd class="col-span-2">
+            {summary.emails.length === 0 ? '—' : summary.emails.join(', ')}
+          </dd>
+          <dt class="text-stone-500">Phones</dt>
+          <dd class="col-span-2">
+            {summary.phones.length === 0 ? '—' : summary.phones.join(', ')}
+          </dd>
+          <dt class="text-stone-500">Messages</dt>
+          <dd class="col-span-2">{summary.messageCount}</dd>
+          <dt class="text-stone-500">Voicemails</dt>
+          <dd class="col-span-2">{summary.voiceCallCount}</dd>
+        </dl>
+      </div>
+      <section class="mt-6 rounded-lg border border-stone-200 bg-white p-4">
+        <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-500">
+          Compliance gateway
+        </h2>
+        <p class="mt-1 text-sm text-stone-600">
+          Use these when a customer requests their data or asks to be deleted. Both follow the
+          customer's merged-into chain so aliases are handled in one click.
+        </p>
+        <div class="mt-3 flex gap-3">
+          <a
+            href={`/operator/customers/${summary.id}/export`}
+            class="rounded-md bg-stone-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-stone-700"
+          >
+            Export data (JSON)
+          </a>
+          <button
+            type="button"
+            hx-post={`/operator/customers/${summary.id}/delete`}
+            hx-confirm="This permanently deletes everything reeve has on this customer (and any merged aliases). Continue?"
+            hx-target="#delete-result"
+            hx-swap="innerHTML"
+            class="rounded-md bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-600"
+          >
+            Delete customer data
+          </button>
         </div>
-        <section class="mt-6 rounded-lg border border-stone-200 bg-white p-4">
-          <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-500">
-            Compliance gateway
-          </h2>
-          <p class="mt-1 text-sm text-stone-600">
-            Use these when a customer requests their data or asks to be deleted. Both follow the
-            customer's merged-into chain so aliases are handled in one click.
-          </p>
-          <div class="mt-3 flex gap-3">
-            <a
-              href={`/operator/customers/${summary.id}/export`}
-              class="rounded-md bg-stone-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-stone-700"
-            >
-              Export data (JSON)
-            </a>
-            <button
-              type="button"
-              hx-post={`/operator/customers/${summary.id}/delete`}
-              hx-confirm="This permanently deletes everything reeve has on this customer (and any merged aliases). Continue?"
-              hx-target="#delete-result"
-              hx-swap="innerHTML"
-              class="rounded-md bg-red-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-600"
-            >
-              Delete customer data
-            </button>
-          </div>
-          <div id="delete-result" class="mt-3" />
-        </section>
-      </main>
-    </body>
-  </html>
+        <div id="delete-result" class="mt-3" />
+      </section>
+    </main>
+  </Shell>
 );
 
 const DeletedConfirmationCard: FC<{

@@ -39,6 +39,7 @@ import {
 import { listEvents } from '../../persistence/events.js';
 import { TenantNotFoundError } from '../../persistence/tenant-lifecycle.js';
 import { getTenantById, listAllTenants } from '../../persistence/tenants.js';
+import { Shell as PageShell } from '../design/shell.js';
 import { platformAdminActor, requirePlatformAdmin } from './platform-admin.js';
 
 // A tenant plus its computed external-authority decision. The list renders
@@ -489,18 +490,9 @@ const TenantDetailPage: FC<{
 // ─── Small presentational components ───────────────────────────────────
 
 const Shell: FC<{ title: string; children: unknown }> = ({ title, children }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>{title}</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@2.0.3" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto max-w-5xl px-4 py-8">{children}</main>
-    </body>
-  </html>
+  <PageShell title={title} htmx="2.0.3" bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <main class="mx-auto max-w-5xl px-4 py-8">{children}</main>
+  </PageShell>
 );
 
 const Stat: FC<{ label: string; children: unknown }> = ({ label, children }) => (

@@ -39,6 +39,7 @@ import { createOperator, lookupOperatorByEmail } from '../../persistence/operato
 import { createSession } from '../../persistence/sessions.js';
 import { setTenantVertical } from '../../persistence/tenant-vertical.js';
 import { setSessionCookie } from '../auth/cookies.js';
+import { Shell } from '../design/shell.js';
 
 export interface SaasSignupRoutesConfig {
   readonly secureCookies: boolean;
@@ -221,122 +222,109 @@ const SignupPage: FC<{
   values?: SignupValues;
   showSignIn?: boolean;
 }> = ({ archetypes, errors = [], values = {}, showSignIn = false }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>Start with Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-4 py-10">
-        <h1 class="text-2xl font-semibold">Start your Reeve workspace</h1>
-        <p class="mt-2 text-sm leading-relaxed text-stone-600">
-          Reeve answers your phone, drafts replies, and queues every action for your approval until
-          you trust it. Create your workspace below — we'll walk you through setup next. Your
-          workspace stays <span class="font-medium">pending</span> until setup is finished and
-          activated.
-        </p>
+  <Shell title="Start with Reeve" htmx={false} bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <main class="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-4 py-10">
+      <h1 class="text-2xl font-semibold">Start your Reeve workspace</h1>
+      <p class="mt-2 text-sm leading-relaxed text-stone-600">
+        Reeve answers your phone, drafts replies, and queues every action for your approval until
+        you trust it. Create your workspace below — we'll walk you through setup next. Your
+        workspace stays <span class="font-medium">pending</span> until setup is finished and
+        activated.
+      </p>
 
-        {errors.length > 0 ? (
-          <ul class="mt-4 list-disc rounded-md border border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-800">
-            {errors.map((e) => (
-              <li key={e}>{e}</li>
-            ))}
-          </ul>
-        ) : null}
+      {errors.length > 0 ? (
+        <ul class="mt-4 list-disc rounded-md border border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-800">
+          {errors.map((e) => (
+            <li key={e}>{e}</li>
+          ))}
+        </ul>
+      ) : null}
 
-        <form
-          method="post"
-          action="/saas/signup"
-          class="mt-6 flex flex-col gap-4"
-          autocomplete="on"
-        >
-          <label class="flex flex-col gap-1 text-sm font-medium text-stone-700">
-            Business name
-            <input
-              class="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-normal focus:border-stone-500 focus:outline-none"
-              type="text"
-              name="business_name"
-              required
-              value={values.businessName ?? ''}
-              autocomplete="organization"
-              placeholder="Jane Doe Coaching"
-            />
-          </label>
+      <form method="post" action="/saas/signup" class="mt-6 flex flex-col gap-4" autocomplete="on">
+        <label class="flex flex-col gap-1 text-sm font-medium text-stone-700">
+          Business name
+          <input
+            class="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-normal focus:border-stone-500 focus:outline-none"
+            type="text"
+            name="business_name"
+            required
+            value={values.businessName ?? ''}
+            autocomplete="organization"
+            placeholder="Jane Doe Coaching"
+          />
+        </label>
 
-          <label class="flex flex-col gap-1 text-sm font-medium text-stone-700">
-            Your email
-            <input
-              class="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-normal focus:border-stone-500 focus:outline-none"
-              type="email"
-              name="email"
-              required
-              value={values.email ?? ''}
-              autocomplete="email"
-            />
-          </label>
+        <label class="flex flex-col gap-1 text-sm font-medium text-stone-700">
+          Your email
+          <input
+            class="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-normal focus:border-stone-500 focus:outline-none"
+            type="email"
+            name="email"
+            required
+            value={values.email ?? ''}
+            autocomplete="email"
+          />
+        </label>
 
-          <label class="flex flex-col gap-1 text-sm font-medium text-stone-700">
-            Your name
-            <input
-              class="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-normal focus:border-stone-500 focus:outline-none"
-              type="text"
-              name="owner_name"
-              required
-              value={values.ownerName ?? ''}
-              autocomplete="name"
-            />
-          </label>
+        <label class="flex flex-col gap-1 text-sm font-medium text-stone-700">
+          Your name
+          <input
+            class="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-normal focus:border-stone-500 focus:outline-none"
+            type="text"
+            name="owner_name"
+            required
+            value={values.ownerName ?? ''}
+            autocomplete="name"
+          />
+        </label>
 
-          <label class="flex flex-col gap-1 text-sm font-medium text-stone-700">
-            What kind of business is this?
-            <select
-              class="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-normal focus:border-stone-500 focus:outline-none"
-              name="archetype"
-              required
-            >
-              {archetypes.map((a) => (
-                <option key={a.id} value={a.id} selected={values.archetypeId === a.id}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-            <span class="text-xs font-normal text-stone-500">
-              More business types open up after our solo-professional beta.
-            </span>
-          </label>
-
-          <input type="hidden" name="timezone" value="" />
-
-          <button
-            type="submit"
-            class="mt-2 rounded-md bg-stone-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-800"
+        <label class="flex flex-col gap-1 text-sm font-medium text-stone-700">
+          What kind of business is this?
+          <select
+            class="rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-normal focus:border-stone-500 focus:outline-none"
+            name="archetype"
+            required
           >
-            Create my workspace
-          </button>
-        </form>
+            {archetypes.map((a) => (
+              <option key={a.id} value={a.id} selected={values.archetypeId === a.id}>
+                {a.label}
+              </option>
+            ))}
+          </select>
+          <span class="text-xs font-normal text-stone-500">
+            More business types open up after our solo-professional beta.
+          </span>
+        </label>
 
-        <p class="mt-6 text-sm text-stone-500">
-          {showSignIn ? (
-            <>
-              Already have an account?{' '}
-              <a class="font-medium text-stone-900 underline" href="/login">
-                Sign in
-              </a>
-              .
-            </>
-          ) : (
-            <>
-              Already have an account?{' '}
-              <a class="font-medium text-stone-900 underline" href="/login">
-                Sign in
-              </a>
-              .
-            </>
-          )}
-        </p>
-      </main>
-    </body>
-  </html>
+        <input type="hidden" name="timezone" value="" />
+
+        <button
+          type="submit"
+          class="mt-2 rounded-md bg-stone-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-stone-800"
+        >
+          Create my workspace
+        </button>
+      </form>
+
+      <p class="mt-6 text-sm text-stone-500">
+        {showSignIn ? (
+          <>
+            Already have an account?{' '}
+            <a class="font-medium text-stone-900 underline" href="/login">
+              Sign in
+            </a>
+            .
+          </>
+        ) : (
+          <>
+            Already have an account?{' '}
+            <a class="font-medium text-stone-900 underline" href="/login">
+              Sign in
+            </a>
+            .
+          </>
+        )}
+      </p>
+    </main>
+  </Shell>
 );

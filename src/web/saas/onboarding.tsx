@@ -51,6 +51,7 @@ import { logger } from '../../observability/logger.js';
 import { applyTenantPolicy, listTenantPolicies } from '../../persistence/tenant-policies.js';
 import { getTenantById } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 export function saasOnboardingRoutes(): Hono {
   const app = new Hono();
@@ -314,45 +315,41 @@ const OnboardingPage: FC<{
 }) => {
   const vertical = tenant.verticalId ? getVertical(tenant.verticalId) : undefined;
   return (
-    <html lang="en">
-      <head>
-        <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>Set up {tenant.name} · Reeve</title>
-        <script src="https://cdn.tailwindcss.com" />
-      </head>
-      <body class="bg-stone-50 text-stone-900 antialiased">
-        <main class="mx-auto flex min-h-screen max-w-2xl flex-col px-4 py-8">
-          <header>
-            <h1 class="text-2xl font-semibold">Set up {tenant.name}</h1>
-            <p class="mt-1 text-sm text-stone-600">
-              Welcome, {ownerName}. A few steps to get {vertical ? vertical.label : 'your business'}{' '}
-              ready.
-            </p>
-          </header>
+    <Shell
+      title={`Set up ${tenant.name} · Reeve`}
+      htmx={false}
+      bodyClass="bg-stone-50 text-stone-900 antialiased"
+    >
+      <main class="mx-auto flex min-h-screen max-w-2xl flex-col px-4 py-8">
+        <header>
+          <h1 class="text-2xl font-semibold">Set up {tenant.name}</h1>
+          <p class="mt-1 text-sm text-stone-600">
+            Welcome, {ownerName}. A few steps to get {vertical ? vertical.label : 'your business'}{' '}
+            ready.
+          </p>
+        </header>
 
-          <PendingBanner tenant={tenant} />
+        <PendingBanner tenant={tenant} />
 
-          <StepRail step={step} />
+        <StepRail step={step} />
 
-          {errors.length > 0 ? (
-            <ul class="mt-4 list-disc rounded-md border border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-800">
-              {errors.map((e) => (
-                <li key={e}>{e}</li>
-              ))}
-            </ul>
+        {errors.length > 0 ? (
+          <ul class="mt-4 list-disc rounded-md border border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-800">
+            {errors.map((e) => (
+              <li key={e}>{e}</li>
+            ))}
+          </ul>
+        ) : null}
+
+        <section class="mt-6">
+          {step === 1 ? <EnvelopeStep envelope={envelope} /> : null}
+          {step === 2 ? <ChannelStep /> : null}
+          {step === 3 ? (
+            <BillingStep subscribed={subscribed} billingStubReason={billingStubReason} />
           ) : null}
-
-          <section class="mt-6">
-            {step === 1 ? <EnvelopeStep envelope={envelope} /> : null}
-            {step === 2 ? <ChannelStep /> : null}
-            {step === 3 ? (
-              <BillingStep subscribed={subscribed} billingStubReason={billingStubReason} />
-            ) : null}
-          </section>
-        </main>
-      </body>
-    </html>
+        </section>
+      </main>
+    </Shell>
   );
 };
 

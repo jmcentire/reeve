@@ -34,6 +34,7 @@ import {
 } from '../../persistence/operator-notification-prefs.js';
 import { getTenantById, setTenantReceptionistVoiceProfile } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 export function settingsRoutes(): Hono {
   const app = new Hono();
@@ -200,37 +201,29 @@ interface SettingsPageProps {
 }
 
 const SettingsPage: FC<SettingsPageProps> = ({ tenant, operator, prefMatrix }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <title>Settings · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@1.9.10" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-2xl p-8">
-        <header class="mb-6 flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Settings</h1>
-          <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-            ← dashboard
-          </a>
-        </header>
-        {tenant ? (
-          <>
-            <p class="mb-6 text-sm text-stone-600">
-              Tenant-level preferences. Changes take effect on the next applicable agent run.
-            </p>
-            <section id="voice-profile-section" class="mb-8">
-              <VoiceProfileSection tenant={tenant} />
-            </section>
-          </>
-        ) : null}
-        <section id="notification-prefs-section">
-          <NotificationPrefsSection operator={operator} prefMatrix={prefMatrix} />
-        </section>
-      </main>
-    </body>
-  </html>
+  <Shell title="Settings · Reeve" htmx="1.9.10">
+    <main class="mx-auto max-w-2xl p-8">
+      <header class="mb-6 flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">Settings</h1>
+        <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
+          ← dashboard
+        </a>
+      </header>
+      {tenant ? (
+        <>
+          <p class="mb-6 text-sm text-stone-600">
+            Tenant-level preferences. Changes take effect on the next applicable agent run.
+          </p>
+          <section id="voice-profile-section" class="mb-8">
+            <VoiceProfileSection tenant={tenant} />
+          </section>
+        </>
+      ) : null}
+      <section id="notification-prefs-section">
+        <NotificationPrefsSection operator={operator} prefMatrix={prefMatrix} />
+      </section>
+    </main>
+  </Shell>
 );
 
 const NotificationPrefsSection: FC<{

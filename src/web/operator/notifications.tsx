@@ -17,6 +17,7 @@ import {
   markNotificationRead,
 } from '../../persistence/operator-notifications.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 export function notificationsRoutes(): Hono {
   const app = new Hono();
@@ -71,27 +72,19 @@ export function notificationsRoutes(): Hono {
 // ---- Rendering ----
 
 const InboxPage: FC<{ readonly items: readonly OperatorNotification[] }> = ({ items }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <title>Notifications · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@1.9.10" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-2xl p-8">
-        <header class="mb-6 flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Notifications</h1>
-          <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-            ← dashboard
-          </a>
-        </header>
-        <section id="inbox-section">
-          <InboxSection items={items} />
-        </section>
-      </main>
-    </body>
-  </html>
+  <Shell title="Notifications · Reeve" htmx="1.9.10">
+    <main class="mx-auto max-w-2xl p-8">
+      <header class="mb-6 flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">Notifications</h1>
+        <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
+          ← dashboard
+        </a>
+      </header>
+      <section id="inbox-section">
+        <InboxSection items={items} />
+      </section>
+    </main>
+  </Shell>
 );
 
 export const InboxSection: FC<{ readonly items: readonly OperatorNotification[] }> = ({

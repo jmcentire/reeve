@@ -29,6 +29,7 @@ import {
 } from '../../persistence/tenant-public-profiles.js';
 import { getTenantById, setTenantPublicContact } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 export interface PublicProfileRoutesConfig {
   readonly baseUrl: string;
@@ -338,38 +339,24 @@ interface ProfileEditPageProps {
 }
 
 const ProfileEditPage: FC<ProfileEditPageProps> = ({ profile, tenant, slugSeed, baseUrl }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>Public profile · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@1.9.10" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-2xl p-8">
-        <header class="mb-6 flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Public profile</h1>
-          <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-            ← dashboard
-          </a>
-        </header>
-        <p class="mb-6 text-sm text-stone-600">
-          A small landing page Reeve hosts for your business at <code>/p/your-slug</code>. Designed
-          to be readable both for humans (browsers) and for AI agents (Schema.org JSON-LD +
-          llms.txt). The page only goes live when you publish it; until then this is a draft.
-        </p>
-        <section id="public-profile-form">
-          <EditFormSection
-            profile={profile}
-            tenant={tenant}
-            slugSeed={slugSeed}
-            baseUrl={baseUrl}
-          />
-        </section>
-      </main>
-    </body>
-  </html>
+  <Shell title="Public profile · Reeve" htmx="1.9.10">
+    <main class="mx-auto max-w-2xl p-8">
+      <header class="mb-6 flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">Public profile</h1>
+        <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
+          ← dashboard
+        </a>
+      </header>
+      <p class="mb-6 text-sm text-stone-600">
+        A small landing page Reeve hosts for your business at <code>/p/your-slug</code>. Designed to
+        be readable both for humans (browsers) and for AI agents (Schema.org JSON-LD + llms.txt).
+        The page only goes live when you publish it; until then this is a draft.
+      </p>
+      <section id="public-profile-form">
+        <EditFormSection profile={profile} tenant={tenant} slugSeed={slugSeed} baseUrl={baseUrl} />
+      </section>
+    </main>
+  </Shell>
 );
 
 interface EditFormProps {
