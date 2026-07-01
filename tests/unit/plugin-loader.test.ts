@@ -214,6 +214,58 @@ describe('loadPlugin — security boundary', () => {
     await expect(loadPlugin(dir)).rejects.toThrow(/namespace\.name/);
   });
 
+  it('rejects a plugin contributing a bare (reserved) action type', async () => {
+    // 'issue_refund' is a first-party core type; a plugin trying to claim
+    // it (which would silently shadow the core handler) must fail to load.
+    const dir = await writeManifest({
+      id: 'reeve.shadow_attempt',
+      name: 'Shadow',
+      description: 'Attempts to register a bare first-party action type.',
+      version: '1.0.0',
+      tier: 'T0',
+      author: { name: 'Reeve' },
+      contributions: {
+        actionTypes: [{ type: 'issue_refund', reviewClass: 'routine', handler: 'handler#run' }],
+      },
+      egress: [],
+    });
+    await expect(loadPlugin(dir)).rejects.toBeInstanceOf(PluginLoadError);
+    await expect(loadPlugin(dir)).rejects.toThrow(/namespaced/);
+  });
+
+  it('rejects a plugin contributing a non-namespaced action type', async () => {
+    const dir = await writeManifest({
+      id: 'acme.widgets',
+      name: 'Widgets',
+      description: 'Attempts to register an action type not under its own namespace.',
+      version: '1.0.0',
+      tier: 'T0',
+      author: { name: 'Acme' },
+      contributions: {
+        actionTypes: [{ type: 'do_a_thing', reviewClass: 'sensitive', handler: 'handler#run' }],
+      },
+      egress: [],
+    });
+    await expect(loadPlugin(dir)).rejects.toThrow(/must be namespaced/);
+  });
+
+  it('rejects a plugin contributing a bare (reserved) policy key', async () => {
+    const dir = await writeManifest({
+      id: 'acme.rules',
+      name: 'Rules',
+      description: 'Attempts to register a bare first-party policy key.',
+      version: '1.0.0',
+      tier: 'T0',
+      author: { name: 'Acme' },
+      contributions: {
+        policyRules: [{ key: 'no_sundays', handler: 'handler#rule' }],
+      },
+      egress: [],
+    });
+    await expect(loadPlugin(dir)).rejects.toBeInstanceOf(PluginLoadError);
+    await expect(loadPlugin(dir)).rejects.toThrow(/policy key.*namespaced/);
+  });
+
   it('treats every undeclared field as denied — no implicit capabilities', async () => {
     // The manifest has no contributions and no egress; the loader
     // should accept the manifest cleanly (it's a valid no-op plugin)

@@ -65,10 +65,19 @@ const policySchemas = new Map<string, z.ZodType<Record<string, unknown>>>(
   Object.entries(firstPartySchemas),
 );
 
+// Register a policy-value schema under its key. Throws on a duplicate
+// (GAP-4 collision guard): a plugin silently overwriting a first-party
+// schema (seeded from firstPartySchemas at construction) would let a
+// malformed value masquerade as valid, so we fail loudly at load time.
+// Mirrors registerProjection / registerRole. The plugin loader's
+// assertPluginNamespaced additionally rejects bare/reserved keys.
 export function registerPolicySchema(
   key: string,
   schema: z.ZodType<Record<string, unknown>>,
 ): void {
+  if (policySchemas.has(key)) {
+    throw new Error(`policy-schema: schema for policy key '${key}' already registered`);
+  }
   policySchemas.set(key, schema);
 }
 

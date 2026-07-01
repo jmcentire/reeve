@@ -173,7 +173,16 @@ export type PolicyRule = (policy: TenantPolicy, input: PolicyCheckInput) => Poli
 
 const policyRules = new Map<string, PolicyRule>();
 
+// Register a policy rule under its key. Throws on a duplicate key (GAP-4
+// collision guard): a plugin silently overwriting the first-party
+// refund_max_amount / pricing_min_amount brake is capability-shadowing, so
+// we fail loudly at load time. Mirrors registerProjection / registerRole.
+// The plugin loader's assertPluginNamespaced additionally rejects
+// bare/reserved keys before they reach here.
 export function registerPolicyRule(key: string, rule: PolicyRule): void {
+  if (policyRules.has(key)) {
+    throw new Error(`policies: policy rule for key '${key}' already registered`);
+  }
   policyRules.set(key, rule);
 }
 

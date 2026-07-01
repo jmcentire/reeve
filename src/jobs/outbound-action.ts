@@ -711,7 +711,17 @@ export type ActionHandler = (action: Action, deps: ShipOneDeps) => Promise<ShipO
 
 const actionHandlers = new Map<string, ActionHandler>();
 
+// Register the outbound handler for an action type. Throws on a duplicate
+// (GAP-4 collision guard): a plugin silently overwriting the issue_refund /
+// send_email_reply handler is capability-shadowing, so we fail loudly at
+// load time instead of dispatching to the wrong code. Mirrors
+// registerProjection / registerRole. The plugin loader's
+// assertPluginNamespaced additionally rejects bare/reserved action types
+// before they reach here.
 export function registerActionHandler(actionType: string, handler: ActionHandler): void {
+  if (actionHandlers.has(actionType)) {
+    throw new Error(`outbound-action: handler for action type '${actionType}' already registered`);
+  }
   actionHandlers.set(actionType, handler);
 }
 

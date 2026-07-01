@@ -125,7 +125,22 @@ export const UNKNOWN_ACTION_REVIEW_CLASS: ReviewClass = 'sensitive';
 // extensions.
 const reviewClassOverlay = new Map<string, ReviewClass>();
 
+// Register a plugin-contributed action type's review class. Throws on a
+// duplicate overlay key (GAP-4 collision guard): a later-loaded plugin
+// silently overwriting an already-registered review class is
+// capability-shadowing, so we fail loudly at load time instead. Mirrors
+// registerProjection / registerRole / registerInboundClassifier, which
+// all throw on duplicate. First-party review classes live in
+// DEFAULT_REVIEW_CLASS above (checked first by defaultReviewClassFor), so
+// a plugin can never shadow a first-party type; the plugin loader's
+// assertPluginNamespaced also rejects bare/reserved strings before they
+// reach here.
 export function registerActionTypeReviewClass(actionType: string, cls: ReviewClass): void {
+  if (reviewClassOverlay.has(actionType)) {
+    throw new Error(
+      `review-classes: review class for action type '${actionType}' already registered`,
+    );
+  }
   reviewClassOverlay.set(actionType, cls);
 }
 

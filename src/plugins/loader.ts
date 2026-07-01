@@ -33,7 +33,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { registerComplianceComponent } from '../compliance/registry.js';
 import { registerActionTypeReviewClass } from '../hypervisor/review-classes.js';
 import { logger } from '../observability/logger.js';
+import { PluginLoadError } from './errors.js';
 import { ManifestValidationError, type PluginManifest, validateManifest } from './manifest.js';
+import { assertPluginNamespaced } from './namespace.js';
+
+// Re-export so existing importers (`from './loader.js'`) keep working now
+// that the class lives in errors.ts (breaking the loader ↔ namespace cycle).
+export { PluginLoadError } from './errors.js';
 
 // Loaded-plugin registry. Mirrors the role catalog and compliance
 // registry; the operator UI (Slice 4) reads this to render the
@@ -47,13 +53,6 @@ export interface LoadedPlugin {
   // and the egress wrapper to attribute reads / fetches back to
   // the right manifest.
   readonly pluginDir: string;
-}
-
-export class PluginLoadError extends Error {
-  constructor(pluginDir: string, cause: string) {
-    super(`plugin load failed [${pluginDir}]: ${cause}`);
-    this.name = 'PluginLoadError';
-  }
 }
 
 // Loads a single plugin from a directory containing manifest.json.
@@ -110,6 +109,9 @@ export async function loadPlugin(pluginDir: string): Promise<LoadedPlugin> {
 
   if (manifest.contributions.actionTypes) {
     for (const entry of manifest.contributions.actionTypes) {
+      // GAP-4: reject a bare/reserved/non-namespaced action type BEFORE any
+      // register* so a plugin can never shadow a first-party capability.
+      assertPluginNamespaced(manifest.id, entry.type, 'action type');
       registerActionTypeReviewClass(entry.type, entry.reviewClass);
       const fn = await resolveHandler(absDir, entry.handler);
       // Action handlers register through outbound-action.ts's
@@ -117,11 +119,20 @@ export async function loadPlugin(pluginDir: string): Promise<LoadedPlugin> {
       // jobs/ into a load-time circular dependency.
       const { registerActionHandler } = await import('../jobs/outbound-action.js');
       registerActionHandler(entry.type, fn as never);
+      // GAP-3 (Phase 1): a plugin action type carries no explicit operator-
+      // authority category in the v0 manifest, so we deliberately do NOT call
+      // registerActionCategory here. It therefore resolves to the fail-closed
+      // 'unclassified' default (owner-only view/decide) — the correct
+      // conservative posture. An explicit manifest category field + category
+      // registration lands with the defineAction() factory (Phase 4).
     }
   }
 
   if (manifest.contributions.policyRules) {
     for (const entry of manifest.contributions.policyRules) {
+      // GAP-4: reject a bare/reserved/non-namespaced policy key BEFORE any
+      // register* so a plugin can never shadow a first-party brake.
+      assertPluginNamespaced(manifest.id, entry.key, 'policy key');
       const fn = await resolveHandler(absDir, entry.handler);
       const { registerPolicyRule } = await import('../hypervisor/policies.js');
       registerPolicyRule(entry.key, fn as never);
