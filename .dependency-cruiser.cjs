@@ -243,6 +243,20 @@ module.exports = {
       },
       to: { path: '^src/adapters/', dependencyTypesNot: ['type-only'] },
     },
+    {
+      name: 'seed-generators-no-direct-pool',
+      comment:
+        'src/seed/generators/** must reach the DB ONLY through the TargetResolver ' +
+        'seam (src/seed/types.ts → persistence/shard-resolver), never import ' +
+        'persistence/pool directly. This keeps generators shard-agnostic: shard/key ' +
+        'knowledge lives behind the resolver, so a generator is unchanged when a ' +
+        'per-shard resolver lands (plan 04 KEYSTONE; kindex isolation-model ' +
+        'c7e598d3e007). The default resolver (defaultTargetResolver in types.ts) is ' +
+        'reference-identical to shard-resolver.resolveTenantPool.',
+      severity: 'error',
+      from: { path: '^src/seed/generators/' },
+      to: { path: '^src/persistence/pool\\.(ts|js)$' },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },

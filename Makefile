@@ -7,7 +7,7 @@ TEST_DATABASE_URL ?= postgres://reeve:reeve_dev_password@localhost:5432/reeve_te
 export DATABASE_URL
 
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
-        depcruise verify build hooks-install \
+        depcruise seed-lint verify build hooks-install \
         preflight containment-probe pre-deploy audit-prod check-release-evidence \
         check-enterprise-evidence \
         ledger-publish ledger-publish-dry-run \
@@ -28,6 +28,7 @@ help:
 	@echo "  test-e2e           Run end-to-end tests"
 	@echo "  lint               Run Biome linter"
 	@echo "  depcruise          Static module-boundary + import-cycle gate (GAP-F-010)"
+	@echo "  seed-lint          Forbid runtime-timestamp==literal + hardcoded seed dates"
 	@echo "  lint-fix           Auto-fix lint issues"
 	@echo "  type-check         Run TypeScript type checker"
 	@echo "  audit-prod         Audit production dependencies"
@@ -54,8 +55,15 @@ hooks-install:
 	git config core.hooksPath .githooks
 	@echo "Git hooks wired to .githooks/ — pre-push will run 'make verify'."
 
-verify: lint depcruise type-check test build audit-prod
+verify: lint depcruise seed-lint type-check test build audit-prod
 	@echo "All pre-push gates passed."
+
+# Timestamp lint (plan 04, Phase 0). Forbids runtime-timestamp == static-literal
+# assertions in tests/** and hardcoded `new Date('literal')` seed data in
+# src/seed/**. Pure runChecks + thin main(), modeled on check-prod-env.ts;
+# whitelist at ops/seed/timestamp-lint-whitelist.json.
+seed-lint:
+	npm run lint:timestamps
 
 # Slice 0 of the production-stability roadmap: pre-deploy gate. Verifies the
 # deploy environment itself BEFORE substantive tests run. Failure here is

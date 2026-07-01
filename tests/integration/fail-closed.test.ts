@@ -76,6 +76,7 @@ import type {
 } from '../../src/signet/interface.js';
 import { getSignet } from '../../src/signet/stub.js';
 import { mustBeDefined } from '../_helpers/assertions.js';
+import { expectWithinWindow } from '../_helpers/time.js';
 import {
   closeAllPools,
   createTestTenant,
@@ -245,8 +246,10 @@ describe('GAP-F-015 (b): policy store unavailable / malformed policy fails close
       expect(events[0]?.payload.reason_code).toBe('policy_store_read_failed');
       const leaseUntil = await readShipLeaseUntil(tenant.id, action.id);
       expect(leaseUntil).toBeInstanceOf(Date);
-      expect(leaseUntil?.getTime()).toBeGreaterThan(beforeShip + 45_000);
-      expect(leaseUntil?.getTime()).toBeLessThan(beforeShip + 90_000);
+      // Proof of tests/_helpers/time.ts (plan 04, Phase 0): the lease lands in
+      // the (beforeShip+45s, beforeShip+90s) window — center 67.5s, tol 22.5s.
+      // Same strict-open window as before, expressed once instead of twice.
+      expectWithinWindow(mustBeDefined(leaseUntil), beforeShip + 67_500, 22_500);
     } finally {
       spy.mockRestore();
     }
@@ -321,8 +324,10 @@ describe('GAP-F-015 (b): policy store unavailable / malformed policy fails close
       expect(ticket?.description).toContain('no vendor call was made');
       const leaseUntil = await readShipLeaseUntil(tenant.id, action.id);
       expect(leaseUntil).toBeInstanceOf(Date);
-      expect(leaseUntil?.getTime()).toBeGreaterThan(beforeShip + 45_000);
-      expect(leaseUntil?.getTime()).toBeLessThan(beforeShip + 90_000);
+      // Proof of tests/_helpers/time.ts (plan 04, Phase 0): the lease lands in
+      // the (beforeShip+45s, beforeShip+90s) window — center 67.5s, tol 22.5s.
+      // Same strict-open window as before, expressed once instead of twice.
+      expectWithinWindow(mustBeDefined(leaseUntil), beforeShip + 67_500, 22_500);
     },
   );
 
