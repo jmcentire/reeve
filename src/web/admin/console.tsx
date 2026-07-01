@@ -65,7 +65,7 @@ export function adminConsoleRoutes(): Hono {
   // GET /admin — the tenant estate. One row per tenant: status + the three
   // SaaS state machines + effective external authority (allowed/blocked).
   app.get('/admin', async (c) => {
-    const admin = requirePlatformAdmin(c);
+    const admin = await requirePlatformAdmin(c);
     if (admin instanceof Response) return admin;
     const tenants = await listAllTenants();
     const views = tenants.map((t) => toView(t));
@@ -77,7 +77,7 @@ export function adminConsoleRoutes(): Hono {
   // events. effectiveExternalAuthorityForTenant reads the live system mode,
   // so the detail page reflects the per-system F-008 gate too.
   app.get('/admin/tenants/:id', async (c) => {
-    const admin = requirePlatformAdmin(c);
+    const admin = await requirePlatformAdmin(c);
     if (admin instanceof Response) return admin;
     const id = toTenantId(c.req.param('id'));
     const tenant = await getTenantById(id);
@@ -101,7 +101,7 @@ export function adminConsoleRoutes(): Hono {
   // we re-render the full list (HTMX swaps the table body) so the new row
   // appears at the top.
   app.post('/admin/tenants', async (c) => {
-    const admin = requirePlatformAdmin(c);
+    const admin = await requirePlatformAdmin(c);
     if (admin instanceof Response) return admin;
     const form = await c.req.formData();
     const name = readString(form.get('name'));
@@ -146,7 +146,7 @@ export function adminConsoleRoutes(): Hono {
   // the real Stripe webhook slice will drive this on a webhook). billing_state
   // comes from the row's <select>; validated against BILLING_STATES.
   app.post('/admin/tenants/:id/billing', async (c) => {
-    const admin = requirePlatformAdmin(c);
+    const admin = await requirePlatformAdmin(c);
     if (admin instanceof Response) return admin;
     const id = toTenantId(c.req.param('id'));
     const form = await c.req.formData();
@@ -179,7 +179,7 @@ async function handleLifecycleMutation(
   c: Context,
   op: (actor: LifecycleActor, id: TenantId, reason: string | undefined) => Promise<unknown>,
 ): Promise<Response> {
-  const admin = requirePlatformAdmin(c);
+  const admin = await requirePlatformAdmin(c);
   if (admin instanceof Response) return admin;
   const rawId = c.req.param('id');
   if (!rawId) return c.html(<NotFoundFragment />, 404);

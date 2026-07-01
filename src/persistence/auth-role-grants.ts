@@ -72,6 +72,11 @@ export const REEVE_AUTH_TABLE_GRANTS: readonly ReeveAuthTableGrant[] = [
   { table: 'tenant_public_profiles', privileges: ['SELECT'] },
   { table: 'tenants', privileges: ['SELECT'] },
 
+  // Platform-admin gate: membership check (src/web/admin/platform-admin.ts).
+  // SELECT only — provisioning into platform_admins is an owner-level op,
+  // never done by the runtime auth pool.
+  { table: 'platform_admins', privileges: ['SELECT'] },
+
   // Stack-wide audit/attestation metadata.
   {
     table: 'events',
