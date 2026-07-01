@@ -1097,6 +1097,13 @@ function policyUnavailableRemediationText(action: Action, err: PolicyUnavailable
         'A persisted active policy key is unknown to this build. Disable or replace that policy through operator chat/review before allowing this action to proceed.',
         `Observed error: ${err.message}`,
       ].join('\n');
+    case 'policy_rule_unavailable':
+      return [
+        ...common,
+        'The held action remains blocked until the module that enforces this policy is loaded (or the policy is disabled); the shipper re-evaluates after a durable 60-second backoff.',
+        'A persisted active policy key has a value schema but no enforcement rule registered in this build — likely a plugin/module that failed to fully load. Restore the module so the rule registers, or disable the policy, before allowing this action to proceed.',
+        `Observed error: ${err.message}`,
+      ].join('\n');
     case 'malformed_policy_value':
       return [
         ...common,

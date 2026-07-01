@@ -30,6 +30,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { ZodType } from 'zod';
 import { registerComplianceComponent } from '../compliance/registry.js';
 import { registerActionTypeReviewClass } from '../hypervisor/review-classes.js';
 import { logger } from '../observability/logger.js';
@@ -133,8 +134,19 @@ export async function loadPlugin(pluginDir: string): Promise<LoadedPlugin> {
       // GAP-4: reject a bare/reserved/non-namespaced policy key BEFORE any
       // register* so a plugin can never shadow a first-party brake.
       assertPluginNamespaced(manifest.id, entry.key, 'policy key');
+      // GAP-5 / SEQ11: a plugin policy rule and its value schema register
+      // ATOMICALLY. Resolve BOTH before registering EITHER so a missing or
+      // invalid handler/schema fails the load before any registry side
+      // effect — never a half-registered rule-without-schema (enforced
+      // against an unvalidated value, and the enforcement gate would read
+      // the key as unknown → held fail-closed forever) or schema-without-
+      // rule (a 'known', schema-valid ENABLED policy that no-ops at
+      // applyRule → the exact fail-open F-013 was built to prevent).
       const fn = await resolveHandler(absDir, entry.handler);
+      const schema = await resolveSchema(absDir, entry.schema);
       const { registerPolicyRule } = await import('../hypervisor/policies.js');
+      const { registerPolicySchema } = await import('../hypervisor/policy-schema.js');
+      registerPolicySchema(entry.key, schema);
       registerPolicyRule(entry.key, fn as never);
     }
   }
@@ -221,6 +233,52 @@ async function resolveHandler(pluginDir: string, ref: string): Promise<unknown> 
     );
   }
   return fn;
+}
+
+// Resolves a policy-value schema reference ('modulePath#exportName') against
+// the plugin's directory, mirroring resolveHandler but requiring a Zod
+// schema (an object with parse/safeParse) rather than a function. Throws
+// PluginLoadError if the module can't be imported or the export isn't a Zod
+// schema — so a manifest that names a bad schema fails the load rather than
+// registering a rule with no usable validator (GAP-5 / SEQ11).
+async function resolveSchema(
+  pluginDir: string,
+  ref: string,
+): Promise<ZodType<Record<string, unknown>>> {
+  const [modulePath, exportName] = ref.split('#');
+  if (!modulePath || !exportName) {
+    throw new PluginLoadError(
+      pluginDir,
+      `schema reference '${ref}' must be 'modulePath#exportName'`,
+    );
+  }
+  const resolvedPath = modulePath.endsWith('.js') ? modulePath : `${modulePath}.js`;
+  const fileUrl = pathToFileURL(resolvePath(pluginDir, resolvedPath)).href;
+  let mod: Record<string, unknown>;
+  try {
+    mod = (await import(fileUrl)) as Record<string, unknown>;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new PluginLoadError(pluginDir, `cannot import schema ${ref}: ${msg}`);
+  }
+  const candidate = mod[exportName];
+  if (!isZodSchema(candidate)) {
+    throw new PluginLoadError(
+      pluginDir,
+      `schema '${ref}' did not export a Zod schema (got ${typeof candidate})`,
+    );
+  }
+  return candidate as ZodType<Record<string, unknown>>;
+}
+
+// Duck-types a Zod schema without an instanceof (which is fragile across
+// module realms / bundled zod copies): a schema is an object exposing both
+// parse and safeParse. Sufficient to distinguish it from a plain object, a
+// function, or a JSON value in a plugin export.
+function isZodSchema(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as { parse?: unknown; safeParse?: unknown };
+  return typeof v.parse === 'function' && typeof v.safeParse === 'function';
 }
 
 function summarizeContributions(manifest: PluginManifest): Record<string, number> {

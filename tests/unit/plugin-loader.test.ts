@@ -258,7 +258,9 @@ describe('loadPlugin — security boundary', () => {
       tier: 'T0',
       author: { name: 'Acme' },
       contributions: {
-        policyRules: [{ key: 'no_sundays', handler: 'handler#rule' }],
+        // schema present so validation passes and we reach the namespace
+        // assert — the reserved bare key 'no_sundays' is what must be rejected.
+        policyRules: [{ key: 'no_sundays', handler: 'handler#rule', schema: 'handler#schema' }],
       },
       egress: [],
     });

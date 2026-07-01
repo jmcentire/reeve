@@ -61,6 +61,16 @@ export interface ManifestActionTypeContribution {
 export interface ManifestPolicyRuleContribution {
   readonly key: string;
   readonly handler: string;
+  // Reference to the policy-value schema exported by the plugin, resolved
+  // against the plugin's directory like `handler` (shape:
+  // 'modulePath#exportName'). The export MUST be a Zod schema. Required:
+  // a policy rule without a value schema is a manifest error. The loader
+  // registers the rule (registerPolicyRule) AND the schema
+  // (registerPolicySchema) atomically — a rule without a schema would be a
+  // 'known'-at-enforcement no-op fail-open (SEQ11), and a schema without a
+  // rule would be a schema-valid ENABLED policy that no-ops at applyRule
+  // (F-013). Both halves ship together or the plugin fails to load.
+  readonly schema: string;
 }
 
 // Egress allowlist. Plugins can only call hosts listed here; the
@@ -263,7 +273,13 @@ function parseContributions(raw: unknown, issues: string[]): ManifestContributio
         issues,
         `contributions.policyRules[${idx}].handler`,
       );
-      if (key !== null && handler !== null) items.push({ key, handler });
+      // A policy rule MUST declare its value schema. Without it the loader
+      // could register a rule whose enabled policy is enforced against an
+      // unvalidated value, or (the SEQ11 split) a schema-less key that reads
+      // as unknown at enforcement and holds the guarded action fail-closed
+      // forever. Reject the manifest before either can happen.
+      const schema = getString(entry, 'schema', issues, `contributions.policyRules[${idx}].schema`);
+      if (key !== null && handler !== null && schema !== null) items.push({ key, handler, schema });
     }
     if (items.length > 0) out.policyRules = items;
   }

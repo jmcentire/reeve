@@ -1,0 +1,21 @@
+{
+  "id": "reeve.testpolicy",
+  "name": "Test Policy Plugin",
+  "description": "Integration fixture: contributes an enabled policy rule plus its value schema to prove GAP-5 / SEQ11 enforcement (rule + schema register atomically; the enabled policy actually rejects a violating action at ship time).",
+  "version": "1.0.0",
+  "tier": "T0",
+  "author": {
+    "name": "Reeve",
+    "verifiedId": "reeve-first-party"
+  },
+  "contributions": {
+    "policyRules": [
+      {
+        "key": "reeve.testpolicy/max_widget",
+        "handler": "handler#rule",
+        "schema": "handler#schema"
+      }
+    ]
+  },
+  "egress": []
+}

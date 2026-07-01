@@ -1,16 +1,18 @@
 // Hypervisor unit tests. Pure logic only — review-class classification
 // and the ship/queue/reject decision matrix.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   CONFIDENCE_THRESHOLDS,
   type DecisionInput,
   type Phase,
   type ReviewClass,
+  __test_clearEscalationRules,
   applyProposerRoleEscalation,
   classifyAction,
   decide,
   meetsConfidenceThreshold,
+  registerEscalationRule,
 } from '../../src/hypervisor/index.js';
 
 const ALLOWED = { allowed: true } as const;
@@ -60,6 +62,46 @@ describe('classifyAction', () => {
     );
     // $25,000 → sensitive
     expect(classifyAction({ actionType: 'send_quote', payload: { amountCents: 2_500_000 } })).toBe(
+      'sensitive',
+    );
+  });
+
+  it('escalates a PRESENT-but-non-numeric quote amount to sensitive (SEQ11 fail-open closed)', () => {
+    // A stringified amount ("7000") used to read as absent → baseline
+    // 'standard' → auto-shippable. It must now escalate: we cannot rule out
+    // that it represents a large quote.
+    expect(classifyAction({ actionType: 'send_quote', payload: { amountCents: '7000' } })).toBe(
+      'sensitive',
+    );
+    // Even a small-looking stringified amount escalates — the type is the
+    // signal, not the magnitude (we cannot trust an unparseable figure).
+    expect(classifyAction({ actionType: 'send_quote', payload: { amountCents: '10' } })).toBe(
+      'sensitive',
+    );
+    // Non-string non-numeric shapes are equally dangerous.
+    expect(
+      classifyAction({ actionType: 'send_quote', payload: { amountCents: { cents: 700000 } } }),
+    ).toBe('sensitive');
+  });
+
+  it('leaves a genuinely absent quote amount at baseline (undefined/null is not "present")', () => {
+    expect(classifyAction({ actionType: 'send_quote', payload: {} })).toBe('standard');
+    expect(classifyAction({ actionType: 'send_quote', payload: { amountCents: null } })).toBe(
+      'standard',
+    );
+  });
+
+  it('numeric quote happy-path is byte-for-byte unchanged', () => {
+    expect(classifyAction({ actionType: 'send_quote', payload: { amountCents: 499_900 } })).toBe(
+      'standard',
+    );
+    expect(classifyAction({ actionType: 'send_quote', payload: { amountCents: 500_000 } })).toBe(
+      'sensitive',
+    );
+  });
+
+  it('escalates a present-but-non-numeric refund amount to sensitive', () => {
+    expect(classifyAction({ actionType: 'issue_refund', payload: { amountCents: '7000' } })).toBe(
       'sensitive',
     );
   });
@@ -124,6 +166,49 @@ describe('classifyAction', () => {
         proposerRole: 'journeyman',
       }),
     ).toBe('standard');
+  });
+});
+
+describe('registerEscalationRule', () => {
+  afterEach(() => {
+    // Safe: first-party escalation rules are static, not in the registry, so
+    // clearing only drops this test's probes (vitest isolate:false).
+    __test_clearEscalationRules();
+  });
+
+  it('a registered rule participates in classifyAction and RAISES the class', () => {
+    // A routine action, escalated to sensitive by a registered rule.
+    registerEscalationRule('acme.foo/escalate_confirmations', (args) =>
+      args.actionType === 'send_appointment_confirmation' ? 'sensitive' : null,
+    );
+    expect(classifyAction({ actionType: 'send_appointment_confirmation', payload: {} })).toBe(
+      'sensitive',
+    );
+  });
+
+  it('a registered rule can ONLY raise — never lower — the class', () => {
+    // close_account has a 'restricted' baseline. A rule returning a LOWER
+    // class must not downgrade it (escalate-only rank guard).
+    registerEscalationRule('acme.foo/try_downgrade', (args) =>
+      args.actionType === 'close_account' ? 'routine' : null,
+    );
+    expect(classifyAction({ actionType: 'close_account', payload: {} })).toBe('restricted');
+  });
+
+  it('registered rules do not override a higher first-party escalation', () => {
+    // First-party largeQuoteRule pushes a $6k quote to 'sensitive'; a
+    // registered rule returning 'standard' cannot pull it back down.
+    registerEscalationRule('acme.foo/quote_standard', (args) =>
+      args.actionType === 'send_quote' ? 'standard' : null,
+    );
+    expect(classifyAction({ actionType: 'send_quote', payload: { amountCents: 600_000 } })).toBe(
+      'sensitive',
+    );
+  });
+
+  it('throws on a duplicate escalation-rule id (collision guard, P0-consistent)', () => {
+    registerEscalationRule('acme.foo/dup', () => null);
+    expect(() => registerEscalationRule('acme.foo/dup', () => null)).toThrow(/already registered/);
   });
 });
 

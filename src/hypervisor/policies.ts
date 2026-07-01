@@ -119,15 +119,29 @@ export async function checkPolicies(input: PolicyCheckInput): Promise<PolicyChec
     // value is malformed makes the verdict untrustworthy → unavailable
     // (queue). A DISABLED unknown/malformed policy is inert by the
     // operator's own choice, so it does not block (it can't apply anyway).
-    if (enabledState.enabled && !isKnownPolicyKey(policy.key)) {
-      return {
-        kind: 'unavailable',
-        reason: `active policy '${policy.key}' is unknown to this build; cannot evaluate — failing closed`,
-        reasonCode: 'unknown_policy_key',
-        snapshotHash,
-      };
-    }
     if (enabledState.enabled) {
+      // GAP-5 / SEQ11: enforceability requires BOTH a registered SCHEMA
+      // (isKnownPolicyKey) AND a registered RULE (hasPolicyRule). The two
+      // registries can diverge: a schema-only key is 'known' and its value
+      // validates, yet applyRule returns null → the enabled brake silently
+      // no-ops (fail-open). Distinguish the two failures so the receipt is
+      // legible, and fail closed on both.
+      if (!isKnownPolicyKey(policy.key)) {
+        return {
+          kind: 'unavailable',
+          reason: `active policy '${policy.key}' is unknown to this build; cannot evaluate — failing closed`,
+          reasonCode: 'unknown_policy_key',
+          snapshotHash,
+        };
+      }
+      if (!hasPolicyRule(policy.key)) {
+        return {
+          kind: 'unavailable',
+          reason: `active policy '${policy.key}' has a value schema but no enforcement rule registered in this build; it would silently no-op — failing closed`,
+          reasonCode: 'policy_rule_unavailable',
+          snapshotHash,
+        };
+      }
       const validation = validatePolicyValue(policy.key, policy.value);
       if (!validation.ok) {
         return {
@@ -191,6 +205,24 @@ export function __test_clearPolicyRules(): void {
   policyRules.clear();
 }
 
+// Whether an enforcement RULE is registered for this key. Paired with
+// isKnownPolicyKey (which is keyed on the separate SCHEMA registry) to
+// answer isEnforceablePolicyKey. GAP-5 / SEQ11: the two registries are
+// distinct and can diverge, so both must be consulted.
+export function hasPolicyRule(key: string): boolean {
+  return policyRules.has(key);
+}
+
+// A key is ENFORCEABLE iff this build has BOTH a value schema for it (so an
+// enabled policy's value can be validated) AND a rule for it (so applyRule
+// actually evaluates the action). A schema-only key is NOT enforceable — it
+// would validate and then no-op, which is the F-013 fail-open. checkPolicies
+// treats a schema-only enabled policy as `unavailable` (queue) rather than
+// silently shipping.
+export function isEnforceablePolicyKey(key: string): boolean {
+  return isKnownPolicyKey(key) && hasPolicyRule(key);
+}
+
 function applyRule(policy: TenantPolicy, input: PolicyCheckInput): PolicyViolation | null {
   const rule = policyRules.get(policy.key);
   return rule ? rule(policy, input) : null;
@@ -220,10 +252,15 @@ function noSundaysRule(policy: TenantPolicy, input: PolicyCheckInput): PolicyVio
 // amountCents. Mirrors the apprentice-mode disposition: the agent can
 // propose anything, but the operator's pricing rule wins.
 //
-// Missing or non-numeric payload.amountCents skips the rule; the
-// hypervisor's classifier already escalates malformed quotes through
-// review-class, and we'd rather under-block than reject on what may
-// be a payload-shape mismatch from a future agent.
+// SEQ11 (cc0d60cac354): a PRESENT-but-non-numeric payload.amountCents (e.g.
+// the JSON string "7000") is NOT "absent" — treating it as absent let a
+// stringified amount slip past the floor entirely (fail-open). It is now a
+// VIOLATION: we cannot confirm the quote meets the floor, so we reject
+// (fail-closed). A genuinely ABSENT amount (undefined/null) still skips —
+// there is no quote figure to compare, and we under-block on a payload with
+// no amount rather than reject a shape we don't recognize. (The old comment
+// here claimed the classifier already escalates non-numeric amounts through
+// review-class; it did the opposite — see classifier.ts.)
 function pricingMinAmountRule(
   policy: TenantPolicy,
   input: PolicyCheckInput,
@@ -233,7 +270,14 @@ function pricingMinAmountRule(
   if (input.actionType !== 'send_quote') return null;
   const floor = readNumber(policy.value.amountCents);
   if (floor === null || floor <= 0) return null;
-  const amount = readNumber(input.payload.amountCents);
+  const raw = input.payload.amountCents;
+  if (presentButUnparseable(raw)) {
+    return {
+      policyKey: 'pricing_min_amount',
+      reason: `quote amountCents is present but not a numeric value; cannot confirm it meets the configured floor of ${formatCents(floor)} — rejected`,
+    };
+  }
+  const amount = readNumber(raw);
   if (amount === null) return null;
   if (amount < floor) {
     return {
@@ -259,7 +303,17 @@ function refundMaxAmountRule(
   // not a no-op. Only skip on null/negative; let the rule body run for
   // cap=0 so any positive refund is rejected.
   if (cap === null || cap < 0) return null;
-  const amount = readNumber(input.payload.amountCents);
+  const raw = input.payload.amountCents;
+  // SEQ11: a present-but-non-numeric refund amount is the dangerous case —
+  // we cannot confirm it is within the cap, so reject (fail-closed) rather
+  // than treat it as absent and let it through.
+  if (presentButUnparseable(raw)) {
+    return {
+      policyKey: 'refund_max_amount',
+      reason: `refund amountCents is present but not a numeric value; cannot confirm it is within the configured cap of ${formatCents(cap)} — rejected`,
+    };
+  }
+  const amount = readNumber(raw);
   if (amount === null) return null;
   if (amount > cap) {
     return {
@@ -294,6 +348,19 @@ function readDate(value: unknown): Date | null {
 function readNumber(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   return null;
+}
+
+// SEQ11 fail-open guard. A payload value that is PRESENT (not undefined /
+// not null) but is NOT a finite number — a JSON string "7000", a boolean, an
+// object, NaN. readNumber maps all of these to null (indistinguishable from
+// absent), which is exactly how a stringified amount slipped past the amount
+// gates. This helper flags the present-but-non-numeric case so the caller
+// can treat it as the DANGEROUS input (violate / escalate), never as absent.
+// A genuinely absent value (undefined / null) returns false — there is
+// nothing to evaluate.
+function presentButUnparseable(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  return typeof value !== 'number' || !Number.isFinite(value);
 }
 
 // Cents → display string for human-readable rejection reasons. Two

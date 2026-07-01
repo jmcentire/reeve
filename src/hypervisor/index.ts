@@ -1,6 +1,12 @@
 // Public surface of the hypervisor module.
 
-export { applyProposerRoleEscalation, classifyAction } from './classifier.js';
+export type { ClassifyArgs, EscalationRule } from './classifier.js';
+export {
+  __test_clearEscalationRules,
+  applyProposerRoleEscalation,
+  classifyAction,
+  registerEscalationRule,
+} from './classifier.js';
 export { CONFIDENCE_THRESHOLDS, meetsConfidenceThreshold } from './confidence.js';
 export type {
   Decision,
@@ -26,7 +32,7 @@ export type {
 } from './denial-receipts.js';
 export { getCurrentPhase } from './phase.js';
 export type { PolicyCheckInput, PolicyCheckResult, PolicyViolation } from './policies.js';
-export { checkPolicies } from './policies.js';
+export { checkPolicies, hasPolicyRule, isEnforceablePolicyKey } from './policies.js';
 export {
   isKnownPolicyKey,
   knownPolicyKeys,

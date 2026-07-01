@@ -122,14 +122,31 @@ describe('validateManifest — contributions.actionTypes', () => {
 });
 
 describe('validateManifest — contributions.policyRules', () => {
-  it('parses a valid policy rule entry', () => {
+  it('parses a valid policy rule entry (rule + schema)', () => {
     const m = validateManifest({
       ...MINIMAL_VALID,
       contributions: {
-        policyRules: [{ key: 'no_widgets_after_5pm', handler: 'rules#enforce' }],
+        policyRules: [
+          { key: 'no_widgets_after_5pm', handler: 'rules#enforce', schema: 'rules#schema' },
+        ],
       },
     });
     expect(m.contributions.policyRules?.[0]?.key).toBe('no_widgets_after_5pm');
+    expect(m.contributions.policyRules?.[0]?.schema).toBe('rules#schema');
+  });
+
+  it('rejects a policy rule with no schema (GAP-5 / SEQ11 — fails to load)', () => {
+    // A rule without a value schema would be enforced against an unvalidated
+    // value AND read as unknown at the enforcement gate — held fail-closed
+    // forever. The manifest must be rejected before either can happen.
+    expect(() =>
+      validateManifest({
+        ...MINIMAL_VALID,
+        contributions: {
+          policyRules: [{ key: 'reeve.foo/rule', handler: 'rules#enforce' }],
+        },
+      }),
+    ).toThrow(/policyRules\[0\]\.schema must be a non-empty string/);
   });
 });
 
