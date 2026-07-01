@@ -9,6 +9,7 @@
 // noise on idempotent runs.
 
 import type { CustomerId, TenantId } from '../domain/types.js';
+import { canonicalJson } from './event-chain.js';
 import { withTenant } from './tenant-context.js';
 
 declare const paymentBrand: unique symbol;
@@ -104,79 +105,77 @@ export async function upsertExternalPayment(
   tenantId: TenantId,
   args: UpsertPaymentArgs,
 ): Promise<UpsertPaymentResult> {
+  // withTenant already opens a single BEGIN/COMMIT transaction and sets the
+  // transaction-local app.current_tenant_id GUC; the check-then-write below
+  // is atomic within it. Issuing our own BEGIN/COMMIT here would COMMIT
+  // withTenant's transaction early and drop the tenant GUC (RLS then fails
+  // closed for any later statement), so we run directly on the client and
+  // let withTenant own the transaction boundary and rollback-on-throw.
   return withTenant(tenantId, async (client) => {
-    await client.query('BEGIN');
-    try {
-      const currentResult = await client.query<Row & { raw: unknown }>(
-        `SELECT id, tenant_id, external_vendor, external_id,
-                customer_id, external_customer_id,
-                amount_cents::text AS amount_cents,
-                currency, status, description, occurred_at,
-                refunded_amount_cents::text AS refunded_amount_cents,
-                valid_from, valid_until, raw
-           FROM external_payments
-          WHERE external_vendor = $1 AND external_id = $2
-            AND valid_until IS NULL`,
-        [args.externalVendor, args.externalId],
-      );
-      const current = currentResult.rows[0];
+    const currentResult = await client.query<Row & { raw: unknown }>(
+      `SELECT id, tenant_id, external_vendor, external_id,
+              customer_id, external_customer_id,
+              amount_cents::text AS amount_cents,
+              currency, status, description, occurred_at,
+              refunded_amount_cents::text AS refunded_amount_cents,
+              valid_from, valid_until, raw
+         FROM external_payments
+        WHERE external_vendor = $1 AND external_id = $2
+          AND valid_until IS NULL`,
+      [args.externalVendor, args.externalId],
+    );
+    const current = currentResult.rows[0];
 
-      if (current && !paymentMaterialDiff(current, args)) {
-        // No-op: the operator (or the cron) re-imported a payment
-        // that hasn't changed since last time.
-        await client.query('COMMIT');
-        return { payment: rowToPayment(current), action: 'unchanged' };
-      }
-
-      if (current) {
-        // Close the current version before inserting the new one.
-        await client.query(
-          'UPDATE external_payments SET valid_until = now() WHERE id = $1 AND valid_until IS NULL',
-          [current.id],
-        );
-      }
-
-      const inserted = await client.query<Row & { raw: unknown }>(
-        `INSERT INTO external_payments (
-            tenant_id, external_vendor, external_id,
-            customer_id, external_customer_id,
-            amount_cents, currency, status, description,
-            occurred_at, refunded_amount_cents, raw
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-          RETURNING id, tenant_id, external_vendor, external_id,
-                    customer_id, external_customer_id,
-                    amount_cents::text AS amount_cents,
-                    currency, status, description, occurred_at,
-                    refunded_amount_cents::text AS refunded_amount_cents,
-                    valid_from, valid_until, raw`,
-        [
-          tenantId,
-          args.externalVendor,
-          args.externalId,
-          args.customerId,
-          args.externalCustomerId,
-          args.amountCents,
-          args.currency,
-          args.status,
-          args.description,
-          args.occurredAt,
-          args.refundedAmountCents,
-          args.raw,
-        ],
-      );
-      const newRow = inserted.rows[0];
-      if (!newRow) throw new Error('upsertExternalPayment returned no row');
-
-      await client.query('COMMIT');
-      return {
-        payment: rowToPayment(newRow),
-        action: current ? 'versioned' : 'inserted',
-      };
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw err;
+    if (current && !paymentMaterialDiff(current, args)) {
+      // No-op: the operator (or the cron) re-imported a payment
+      // that hasn't changed since last time.
+      return { payment: rowToPayment(current), action: 'unchanged' };
     }
+
+    if (current) {
+      // Close the current version before inserting the new one.
+      await client.query(
+        'UPDATE external_payments SET valid_until = now() WHERE id = $1 AND valid_until IS NULL',
+        [current.id],
+      );
+    }
+
+    const inserted = await client.query<Row & { raw: unknown }>(
+      `INSERT INTO external_payments (
+          tenant_id, external_vendor, external_id,
+          customer_id, external_customer_id,
+          amount_cents, currency, status, description,
+          occurred_at, refunded_amount_cents, raw
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        RETURNING id, tenant_id, external_vendor, external_id,
+                  customer_id, external_customer_id,
+                  amount_cents::text AS amount_cents,
+                  currency, status, description, occurred_at,
+                  refunded_amount_cents::text AS refunded_amount_cents,
+                  valid_from, valid_until, raw`,
+      [
+        tenantId,
+        args.externalVendor,
+        args.externalId,
+        args.customerId,
+        args.externalCustomerId,
+        args.amountCents,
+        args.currency,
+        args.status,
+        args.description,
+        args.occurredAt,
+        args.refundedAmountCents,
+        args.raw,
+      ],
+    );
+    const newRow = inserted.rows[0];
+    if (!newRow) throw new Error('upsertExternalPayment returned no row');
+
+    return {
+      payment: rowToPayment(newRow),
+      action: current ? 'versioned' : 'inserted',
+    };
   });
 }
 
@@ -196,7 +195,12 @@ function paymentMaterialDiff(
   if (Number.parseInt(current.refunded_amount_cents, 10) !== incoming.refundedAmountCents) {
     return true;
   }
-  if (JSON.stringify(current.raw ?? null) !== JSON.stringify(incoming.raw)) return true;
+  // Canonical compare: JSONB does not preserve key order, so a stored `raw`
+  // whose keys are ordered differently from the incoming payload must not be
+  // read as a change. canonicalJson sorts keys at every nesting level, so an
+  // unchanged (merely reordered) record does not churn a new bitemporal
+  // version on every poll.
+  if (canonicalJson(current.raw ?? null) !== canonicalJson(incoming.raw)) return true;
   return false;
 }
 

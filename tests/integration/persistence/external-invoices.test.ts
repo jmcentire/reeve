@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
 import {
+  type InvoiceStatus,
   backfillInvoiceCustomerLinks,
   getExternalInvoiceByExternalId,
   listInvoiceHeaderVersions,
@@ -502,5 +503,107 @@ describe('external invoice header versioning', () => {
     // customer_id is reeve's local interpretation, not vendor data.
     // Back-filling it does not produce a header_versions row.
     expect(await listInvoiceHeaderVersions(tenant.id, v1.invoice.id)).toHaveLength(0);
+  });
+
+  it('does not snapshot an unchanged header when raw keys are reordered (canonical compare)', async () => {
+    // SEQ13: JSONB does not preserve key order; the stored `raw` reads back in
+    // Postgres' normalized order. An order-sensitive compare would treat an
+    // identical-content re-import as a material change and snapshot a spurious
+    // header version on every poll. canonicalJson sorts keys at every level so
+    // the re-import is correctly seen as unchanged.
+    const tenant = await createTestTenant();
+    const base = {
+      externalVendor: 'qbo',
+      externalId: '640',
+      docNumber: 'INV-640',
+      customerId: null,
+      externalCustomerId: '42',
+      txnDate: '2026-04-15',
+      dueDate: '2026-05-15',
+      totalCents: 30000,
+      balanceCents: 30000,
+      status: 'unpaid' as const,
+      vendorUpdatedAt: new Date('2026-04-15T12:00:00Z'),
+      lines: [],
+    };
+    const v1 = await upsertExternalInvoice(tenant.id, {
+      ...base,
+      raw: { doc: 'INV-640', total: 30000, meta: { region: 'us', tier: 'a' } },
+    });
+    expect(v1.action).toBe('inserted');
+
+    // Same content, keys reordered at both levels.
+    await upsertExternalInvoice(tenant.id, {
+      ...base,
+      raw: { meta: { tier: 'a', region: 'us' }, total: 30000, doc: 'INV-640' },
+    });
+
+    expect(await listInvoiceHeaderVersions(tenant.id, v1.invoice.id)).toHaveLength(0);
+  });
+
+  it('snapshots a header version when only the raw JSON content changes', async () => {
+    // Guards the other side of the canonical compare: a genuine change to
+    // `raw` (not just key order) MUST still snapshot a prior version.
+    const tenant = await createTestTenant();
+    const base = {
+      externalVendor: 'qbo',
+      externalId: '641',
+      docNumber: 'INV-641',
+      customerId: null,
+      externalCustomerId: null,
+      txnDate: null,
+      dueDate: null,
+      totalCents: 1000,
+      balanceCents: 1000,
+      status: 'unpaid' as const,
+      vendorUpdatedAt: null,
+      lines: [],
+    };
+    const v1 = await upsertExternalInvoice(tenant.id, { ...base, raw: { note: 'a', seq: 1 } });
+    await upsertExternalInvoice(tenant.id, { ...base, raw: { note: 'b', seq: 1 } });
+
+    expect(await listInvoiceHeaderVersions(tenant.id, v1.invoice.id)).toHaveLength(1);
+  });
+
+  it('rolls back the header snapshot atomically when the header upsert fails', async () => {
+    // SEQ10a: the upsert no longer issues its own BEGIN/COMMIT; it runs inside
+    // withTenant's single transaction. The prior-state snapshot into
+    // header_versions runs BEFORE the header upsert. Force the header upsert to
+    // violate the status CHECK constraint; the whole withTenant transaction
+    // must roll back, so the snapshot is undone (no orphan header version) and
+    // the current header is unchanged.
+    const tenant = await createTestTenant();
+    const base = {
+      externalVendor: 'qbo',
+      externalId: 'inv_atomic',
+      docNumber: 'INV-ATOMIC',
+      customerId: null,
+      externalCustomerId: null,
+      txnDate: null,
+      dueDate: null,
+      totalCents: 1000,
+      balanceCents: 1000,
+      vendorUpdatedAt: null,
+      lines: [],
+    };
+    const v1 = await upsertExternalInvoice(tenant.id, { ...base, status: 'unpaid', raw: { v: 1 } });
+
+    await expect(
+      upsertExternalInvoice(tenant.id, {
+        ...base,
+        // Invalid status: differs from 'unpaid' (so the prior header is
+        // snapshotted first) and violates external_invoices_status_check.
+        status: 'not_a_real_status' as InvoiceStatus,
+        raw: { v: 2 },
+      }),
+    ).rejects.toThrow();
+
+    // Snapshot rolled back with the failed upsert: no header version exists.
+    expect(await listInvoiceHeaderVersions(tenant.id, v1.invoice.id)).toHaveLength(0);
+    // Current header is unchanged.
+    const current = mustBeDefined(
+      await getExternalInvoiceByExternalId(tenant.id, 'qbo', 'inv_atomic'),
+    );
+    expect(current.status).toBe('unpaid');
   });
 });
