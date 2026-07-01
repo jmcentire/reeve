@@ -8,7 +8,8 @@ export DATABASE_URL
 
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
         depcruise verify build hooks-install \
-        preflight containment-probe pre-deploy \
+        preflight containment-probe pre-deploy audit-prod check-release-evidence \
+        check-enterprise-evidence \
         ledger-publish ledger-publish-dry-run \
         migrate migrate-create migrate-status migrate-rollback psql \
         check-staging-schema check-prod-schema confirm-prod deploy-staging deploy-prod \
@@ -29,6 +30,7 @@ help:
 	@echo "  depcruise          Static module-boundary + import-cycle gate (GAP-F-010)"
 	@echo "  lint-fix           Auto-fix lint issues"
 	@echo "  type-check         Run TypeScript type checker"
+	@echo "  audit-prod         Audit production dependencies"
 	@echo "  build              Compile TypeScript to dist/"
 	@echo "  ledger-publish     Publish ledger-schemas/ to Ledger + Baton"
 	@echo "  ledger-publish-dry-run  Verify Ledger + Baton generated files are current"
@@ -39,6 +41,8 @@ help:
 	@echo "  psql               Open psql against the dev DB"
 	@echo "  check-staging-schema  Compare staging DB migrations to local manifest"
 	@echo "  check-prod-schema  Compare prod DB migrations to local manifest"
+	@echo "  check-release-evidence  Verify current-commit production evidence receipts"
+	@echo "  check-enterprise-evidence  Verify evidence before an enterprise-maturity claim"
 	@echo "  deploy-staging     Deploy to fly.io staging app"
 	@echo "  deploy-prod        Deploy to fly.io prod app (requires CONFIRM=yes)"
 	@echo "  clean              Remove build artifacts and caches"
@@ -50,7 +54,7 @@ hooks-install:
 	git config core.hooksPath .githooks
 	@echo "Git hooks wired to .githooks/ — pre-push will run 'make verify'."
 
-verify: lint depcruise type-check test build
+verify: lint depcruise type-check test build audit-prod
 	@echo "All pre-push gates passed."
 
 # Slice 0 of the production-stability roadmap: pre-deploy gate. Verifies the
@@ -68,8 +72,17 @@ containment-probe:
 	@DATABASE_URL="$(TEST_DATABASE_URL)" npx tsx scripts/containment-probe.ts
 
 # Composite gate run before any deploy. Fails fast if the environment is bad.
-pre-deploy: preflight ledger-publish-dry-run verify
-	@echo "Pre-deploy gate clean. Safe to deploy."
+audit-prod:
+	npm run audit:prod
+
+check-release-evidence:
+	@npx tsx ops/scripts/check-release-evidence.ts --scope production
+
+check-enterprise-evidence:
+	@npx tsx ops/scripts/check-release-evidence.ts --scope enterprise_claim
+
+pre-deploy: preflight ledger-publish-dry-run verify audit-prod
+	@echo "Pre-deploy code gate clean. Production also requires check-release-evidence."
 
 # Operational ping of the Exemplar stack from Reeve's POV. Hits each
 # component's health endpoint, reports status. STACK_ENV=local|staging|prod.
@@ -170,7 +183,7 @@ confirm-prod:
 # Production deploy. Refuses to run unless `make check-prod-env` has
 # already verified the live secrets (which #37 delivers). Confirm
 # explicitly with CONFIRM=yes to guard against fat-finger deploys.
-deploy-prod: confirm-prod pre-deploy check-prod-schema
+deploy-prod: confirm-prod pre-deploy check-prod-schema check-release-evidence
 	flyctl deploy --config fly.production.toml --remote-only
 
 clean:
