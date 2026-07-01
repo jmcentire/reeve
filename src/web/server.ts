@@ -58,6 +58,7 @@ import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
+import { factoryIntakeRoutes } from './factory/intake.js';
 import { betaInterestRoutes } from './marketing/beta-interest.js';
 import { demoChatRoutes } from './marketing/demo-chat.js';
 import { requestLogMiddleware } from './middleware/request-log.js';
@@ -325,6 +326,11 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   app.route('/', acceptInviteRoutes({ secureCookies, sessionMaxAgeMs: SESSION_MAX_AGE_MS }));
   // Witness inbox — canonical cross-stack human-decision queue.
   app.route('/', witnessInboxRoutes());
+
+  // Software-factory intake wizard (plan 06, Phase 1). Owner-only operator
+  // surface (no-JS PRG). Mounted after the operator routes per the plan's
+  // Codex-coordination note.
+  app.route('/', factoryIntakeRoutes());
 
   // Marketing beta-interest form endpoint. Always-on (lead capture
   // is essential), with optional ingestion into the founder's
