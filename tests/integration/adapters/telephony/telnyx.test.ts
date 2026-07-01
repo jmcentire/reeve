@@ -352,3 +352,71 @@ describe('TelnyxAdapter.parseInboundSms (Ed25519 signature verification)', () =>
     expect(result.kind).toBe('malformed');
   });
 });
+
+describe('TelnyxAdapter.parseInboundVoice (recording duration)', () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const publicKeyPem = publicKey.export({ format: 'pem', type: 'spki' }).toString();
+
+  function sign(timestampMs: number, body: string): Record<string, string> {
+    const tsSeconds = Math.floor(timestampMs / 1000).toString();
+    const sig = cryptoSign(null, Buffer.from(`${tsSeconds}|${body}`, 'utf8'), privateKey);
+    return {
+      'telnyx-signature-ed25519': sig.toString('base64'),
+      'telnyx-timestamp': tsSeconds,
+    };
+  }
+
+  function voiceAdapter(now: number): TelnyxAdapter {
+    return new TelnyxAdapter({
+      apiKey: 'unused',
+      publicSigningKeyPem: publicKeyPem,
+      signet: getSignet(),
+      nowMs: () => now,
+    });
+  }
+
+  function recordingSavedBody(payload: Record<string, unknown>): string {
+    return JSON.stringify({
+      data: {
+        event_type: 'call.recording.saved',
+        payload: {
+          call_session_id: 'call-sess-1',
+          recording_id: 'rec-1',
+          recording_urls: { mp3: 'https://telnyx.example/rec-1.mp3' },
+          ...payload,
+        },
+      },
+    });
+  }
+
+  it('derives a nonzero duration from the recording start/end span', async () => {
+    const now = Date.parse('2026-05-01T00:05:00.000Z');
+    const body = recordingSavedBody({
+      recording_started_at: '2026-05-01T00:00:00.000Z',
+      recording_ended_at: '2026-05-01T00:00:42.000Z',
+    });
+    const result = await voiceAdapter(now).parseInboundVoice({ body, headers: sign(now, body) });
+    expect(result.kind).toBe('event');
+    if (result.kind !== 'event') throw new Error('expected event');
+    if (result.event.kind !== 'recording_saved') throw new Error('expected recording_saved');
+    expect(result.event.durationSeconds).toBe(42);
+  });
+
+  it('prefers an explicit duration_millis field when Telnyx supplies one', async () => {
+    const now = Date.parse('2026-05-01T00:05:00.000Z');
+    const body = recordingSavedBody({ duration_millis: 90_500 });
+    const result = await voiceAdapter(now).parseInboundVoice({ body, headers: sign(now, body) });
+    if (result.kind !== 'event') throw new Error('expected event');
+    if (result.event.kind !== 'recording_saved') throw new Error('expected recording_saved');
+    expect(result.event.durationSeconds).toBe(91); // 90_500ms rounds to 91s
+  });
+
+  it('falls back to 0 when neither a span nor a duration field is present', async () => {
+    const now = Date.parse('2026-05-01T00:05:00.000Z');
+    const body = recordingSavedBody({});
+    const result = await voiceAdapter(now).parseInboundVoice({ body, headers: sign(now, body) });
+    if (result.kind !== 'event') throw new Error('expected event');
+    if (result.event.kind !== 'recording_saved') throw new Error('expected recording_saved');
+    expect(result.event.durationSeconds).toBe(0);
+  });
+});

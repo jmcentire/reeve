@@ -124,6 +124,44 @@ describe('adminInjectRoutes inject lifecycle', () => {
     expect(res.status).toBe(400);
   });
 
+  it('returns 400 (not 500) for a JSON body of literal null', async () => {
+    // JSON.parse('null') yields null; reading duration_seconds off it
+    // used to throw a TypeError and surface as a 500 from app.onError.
+    const app = mountRoutes();
+    const res = await app.request('/admin/inject/health.db_unreachable', {
+      method: 'POST',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: 'null',
+    });
+    expect(res.status).toBe(400);
+    expect(isInjectedFailure('health.db_unreachable')).toBe(false);
+  });
+
+  it('returns 400 (not 500) for a non-object JSON body (array)', async () => {
+    const app = mountRoutes();
+    const res = await app.request('/admin/inject/health.db_unreachable', {
+      method: 'POST',
+      headers: { ...authHeader(), 'content-type': 'application/json' },
+      body: '[1,2,3]',
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('still accepts an omitted body and uses the default duration', async () => {
+    const app = mountRoutes();
+    const res = await app.request('/admin/inject/health.db_unreachable', {
+      method: 'POST',
+      headers: authHeader(),
+    });
+    expect(res.status).toBe(200);
+    // Clean up the injected state so it doesn't leak into other tests.
+    await app.request('/admin/inject/health.db_unreachable', {
+      method: 'DELETE',
+      headers: authHeader(),
+    });
+    expect(isInjectedFailure('health.db_unreachable')).toBe(false);
+  });
+
   it('rejects out-of-range durations', async () => {
     const app = mountRoutes();
     const tooLong = await app.request('/admin/inject/health.db_unreachable', {

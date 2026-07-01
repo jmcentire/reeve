@@ -166,8 +166,11 @@ export function adminInjectRoutes(args: AdminInjectRoutesArgs): Hono {
       return c.json({ error: 'unknown inject kind', kind: raw, valid: VALID_KINDS }, 400);
     }
     const kind: InjectKind = raw;
-    const body = await readBody(c);
-    const requested = readNumber(body.duration_seconds) ?? DEFAULT_DURATION_SECONDS;
+    const parsed = await readBody(c);
+    if (!parsed.ok) {
+      return c.json({ error: 'request body must be a JSON object' }, 400);
+    }
+    const requested = readNumber(parsed.body.duration_seconds) ?? DEFAULT_DURATION_SECONDS;
     if (requested <= 0 || requested > MAX_DURATION_SECONDS) {
       return c.json({ error: 'duration out of range', min: 1, max: MAX_DURATION_SECONDS }, 400);
     }
@@ -204,14 +207,33 @@ export function adminInjectRoutes(args: AdminInjectRoutesArgs): Hono {
   return app;
 }
 
-async function readBody(c: Context): Promise<Record<string, unknown>> {
+type ParsedBody =
+  | { readonly ok: true; readonly body: Record<string, unknown> }
+  | { readonly ok: false };
+
+async function readBody(c: Context): Promise<ParsedBody> {
+  let text: string;
   try {
-    const text = await c.req.text();
-    if (!text) return {};
-    return JSON.parse(text) as Record<string, unknown>;
+    text = await c.req.text();
   } catch {
-    return {};
+    return { ok: false };
   }
+  // An omitted body is valid — the inject falls back to
+  // DEFAULT_DURATION_SECONDS. Treat that as an empty object.
+  if (text.trim().length === 0) return { ok: true, body: {} };
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { ok: false };
+  }
+  // JSON `null`, arrays, and primitives are not usable as a body
+  // object. Reading `duration_seconds` off `null` used to throw a
+  // TypeError and surface as a 500; reject those as a 400 instead.
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { ok: false };
+  }
+  return { ok: true, body: value as Record<string, unknown> };
 }
 
 function readNumber(value: unknown): number | null {

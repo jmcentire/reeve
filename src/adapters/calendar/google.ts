@@ -171,10 +171,63 @@ function parseEventDateTime(dt: GoogleEventDateTime): Date | null {
   if (dt.date) {
     // All-day. Interpret as local midnight in the event's tz when present;
     // fall back to UTC midnight if no timezone information is provided.
-    const d = new Date(`${dt.date}T00:00:00Z`);
-    return Number.isNaN(d.getTime()) ? null : d;
+    //
+    // Google encodes an all-day event as a bare `YYYY-MM-DD` with the
+    // owning timezone alongside it. Parsing that date as `...T00:00:00Z`
+    // pins it to UTC midnight, which for any non-UTC operator shifts the
+    // event onto the wrong local calendar day (e.g. a UTC-5 operator sees
+    // an all-day May 1 event render on April 30). Resolve the instant that
+    // is local midnight in the event's timezone so it lands on the correct
+    // day when displayed in that zone.
+    const utcMidnight = new Date(`${dt.date}T00:00:00Z`);
+    if (Number.isNaN(utcMidnight.getTime())) return null;
+    if (!dt.timeZone) return utcMidnight;
+    const offsetMs = timeZoneOffsetMs(utcMidnight, dt.timeZone);
+    if (offsetMs === null) return utcMidnight;
+    return new Date(utcMidnight.getTime() - offsetMs);
   }
   return null;
+}
+
+// Offset (in ms) of `timeZone` from UTC at the given instant, i.e.
+// localWallClock - utc. Negative west of UTC (America/Chicago ≈ -5h in
+// DST), positive east (Pacific/Kiritimati = +14h). Returns null when the
+// timezone id is not recognized so the caller can fall back to UTC midnight
+// rather than throw. Uses Intl instead of a tz library — Node ships the
+// IANA database and all-day events never straddle a DST transition (US
+// transitions fire at 02:00, not midnight), so the single-instant offset is
+// exact here.
+function timeZoneOffsetMs(instant: Date, timeZone: string): number | null {
+  let parts: readonly Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).formatToParts(instant);
+  } catch (err) {
+    if (err instanceof RangeError) return null; // unknown timezone id
+    throw err;
+  }
+  const field = (type: Intl.DateTimeFormatPartTypes): number => {
+    const part = parts.find((p) => p.type === type);
+    return part ? Number(part.value) : Number.NaN;
+  };
+  const localAsUtc = Date.UTC(
+    field('year'),
+    field('month') - 1,
+    field('day'),
+    field('hour'),
+    field('minute'),
+    field('second'),
+  );
+  if (Number.isNaN(localAsUtc)) return null;
+  return localAsUtc - instant.getTime();
 }
 
 function normalizeStatus(s: string | undefined): CalendarEvent['status'] {

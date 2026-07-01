@@ -44,12 +44,26 @@ interface FakeEvent {
   summary?: string;
   description?: string;
   location?: string;
-  start: { dateTime?: string; date?: string };
-  end: { dateTime?: string; date?: string };
+  start: { dateTime?: string; date?: string; timeZone?: string };
+  end: { dateTime?: string; date?: string; timeZone?: string };
   organizer?: { email?: string };
   attendees?: { email: string }[];
   updated?: string;
   recurringEventId?: string;
+}
+
+// Render an instant as its YYYY-MM-DD calendar day in a given IANA zone,
+// built from Intl parts so the assertion doesn't depend on locale format.
+function localCalendarDay(instant: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(instant);
+  const get = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
 function eventsListResponse(events: FakeEvent[], nextPageToken?: string): Response {
@@ -135,6 +149,39 @@ describe('GoogleCalendarFetcher.fetch', () => {
     expect(first.isAllDay).toBe(true);
     expect(first.startsAt.toISOString()).toBe('2026-05-01T00:00:00.000Z');
     expect(first.endsAt.toISOString()).toBe('2026-05-02T00:00:00.000Z');
+  });
+
+  it('resolves an all-day event to local midnight in the event timezone', async () => {
+    const { tenant } = await setupTenantWithToken();
+    // All-day May 1 in America/Chicago (UTC-5 under May DST). Naive
+    // UTC-midnight parsing pins the instant to 2026-05-01T00:00Z, which
+    // renders as April 30 for a Chicago operator — the day-shift bug. The
+    // fixed parser resolves the instant that is local midnight in the
+    // event's zone (05:00Z), preserving the calendar day on display.
+    const event: FakeEvent = {
+      id: 'evt-allday-tz',
+      summary: 'Vacation',
+      start: { date: '2026-05-01', timeZone: 'America/Chicago' },
+      end: { date: '2026-05-02', timeZone: 'America/Chicago' },
+      updated: '2026-04-28T10:00:00.000Z',
+    };
+    const fakeFetch: typeof fetch = async () => eventsListResponse([event]);
+    const fetcher = new GoogleCalendarFetcher({
+      signet: getSignet(),
+      googleOauthProvider: stubProvider,
+      fetchImpl: fakeFetch,
+    });
+    const result = await fetcher.fetch({ tenantId: tenant.id });
+    const first = mustBeDefined(result.events[0]);
+    expect(first.isAllDay).toBe(true);
+    // Local midnight in Chicago (CDT, UTC-5) is 05:00 UTC.
+    expect(first.startsAt.toISOString()).toBe('2026-05-01T05:00:00.000Z');
+    expect(first.endsAt.toISOString()).toBe('2026-05-02T05:00:00.000Z');
+    // The stored instant renders on the correct local calendar day...
+    expect(localCalendarDay(first.startsAt, 'America/Chicago')).toBe('2026-05-01');
+    // ...whereas the old UTC-midnight instant would have shifted it back.
+    const buggyInstant = new Date('2026-05-01T00:00:00Z');
+    expect(localCalendarDay(buggyInstant, 'America/Chicago')).toBe('2026-04-30');
   });
 
   it('parses cancelled events with a cancelled status', async () => {
