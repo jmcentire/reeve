@@ -47,6 +47,7 @@ Enforced by Biome (lint check fails CI on cycle):
 - `hypervisor/` imports from `domain/`, `signet/`, `persistence/` (event log writes only).
 - `jobs/` imports from `domain/`, `persistence/`, `agents/`, `hypervisor/`, `adapters/`.
 - `web/` imports from `domain/`, `persistence/`, `agents/`, `jobs/`. Never from `adapters/` directly.
+- `factory/` (the software-factory meta-plane, plan 06) imports from `domain/`, `persistence/`, `jobs/`, `adapters/` — it is jobs-like / control-plane. Never from `web/`. The lower layers (`domain/`, `adapters/`, `persistence/`, `signet/`, `apprentice/`, `agents/`, `hypervisor/`) must never import from `factory/`; only `jobs/` (e.g. the scheduler's demo reaper) and `web/factory/` reach into it. The web-facing factory surface `web/factory/` (Phase 1) follows the ordinary `web/` rule — never a direct `adapters/` import.
 
 ## Test Conventions
 

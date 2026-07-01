@@ -9,7 +9,7 @@ export DATABASE_URL
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
         depcruise seed-lint verify build hooks-install \
         preflight containment-probe pre-deploy audit-prod check-release-evidence \
-        check-enterprise-evidence \
+        check-enterprise-evidence check-additive-only \
         ledger-publish ledger-publish-dry-run \
         migrate migrate-create migrate-status migrate-rollback psql \
         check-staging-schema check-prod-schema confirm-prod deploy-staging deploy-prod \
@@ -44,6 +44,7 @@ help:
 	@echo "  check-prod-schema  Compare prod DB migrations to local manifest"
 	@echo "  check-release-evidence  Verify current-commit production evidence receipts"
 	@echo "  check-enterprise-evidence  Verify evidence before an enterprise-maturity claim"
+	@echo "  check-additive-only  Prove a factory module PR diff touches zero core files (NS=<namespace>)"
 	@echo "  deploy-staging     Deploy to fly.io staging app"
 	@echo "  deploy-prod        Deploy to fly.io prod app (requires CONFIRM=yes)"
 	@echo "  clean              Remove build artifacts and caches"
@@ -88,6 +89,17 @@ check-release-evidence:
 
 check-enterprise-evidence:
 	@npx tsx ops/scripts/check-release-evidence.ts --scope enterprise_claim
+
+# Additive-only path guard (plan 06 Phase 0 software factory). Per-MODULE-PR
+# gate — proves a factory-produced module's diff touches ZERO core files (only
+# plugins/<ns-dir>/** + its namespaced db/migrations). NOT part of `make verify`
+# (that is a whole-repo gate; this needs a PR diff + a declared namespace). The
+# factory generator pipeline (Phase 2) invokes it; run manually with:
+#   make check-additive-only NS=acme.scheduling BASE=origin/main
+check-additive-only:
+	@if [ -z "$(NS)" ]; then echo "Usage: make check-additive-only NS=<namespace> [BASE=<ref>] [HEAD=<ref>]"; exit 1; fi
+	@npx tsx ops/scripts/check-additive-only.ts --namespace "$(NS)" \
+		$(if $(BASE),--base "$(BASE)") --head "$(if $(HEAD),$(HEAD),HEAD)"
 
 pre-deploy: preflight ledger-publish-dry-run verify audit-prod
 	@echo "Pre-deploy code gate clean. Production also requires check-release-evidence."
