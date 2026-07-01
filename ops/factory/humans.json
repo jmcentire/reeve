@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "_doc": "Human-only allowlist for the software-factory Segregation-of-Duties (SoD) spine (plan 06 Phase 2/4; WSF SOFTWARE-FACTORY-PLAYBOOK §3.7). JSON (not YAML) for consistency with ops/release-evidence.json and zero new deps. Enforced by src/factory/identity.ts. THREE lists: (1) `humans` — the POSITIVE allowlist of enrolled humans, each with a stable `id`, `displayName`, and one-or-more normalized git `emails`; only an identity that resolves to one of these may ever approve a merge. (2) `denylist` — fnmatch/glob patterns (`*` = any run of characters) matched against BOTH the full normalized email AND its local-part (the text before `@`); an identity matching any pattern is an AGENT and can never be an enrolled human. (3) `builtinAgentDenylist` — exact normalized agent identities shipped by default. DENY ALWAYS WINS: an identity matching ANY denylist pattern or builtin agent identity can NEVER be treated as an enrolled human, EVEN IF it also appears in `humans` — the deny check runs first and short-circuits. Sharp edge (residual risk): a real human whose email local-part ends in `bot` (e.g. `talbot@…`) would be wrongly denied by `*bot`; enroll such a human under a non-colliding email, or tighten the pattern. Emails are compared lowercased + trimmed (angle brackets stripped).",
+  "humans": [
+    {
+      "id": "jmcentire",
+      "displayName": "Jeremy McEntire",
+      "emails": ["jandrewmcentire@gmail.com", "j.andrew.mcentire@gmail.com"]
+    }
+  ],
+  "denylist": ["claude*", "codex*", "gemini*", "copilot*", "devin*", "*bot", "*[bot]"],
+  "builtinAgentDenylist": ["noreply@anthropic.com", "noreply@openai.com", "agent@google.com"]
+}
