@@ -1,0 +1,13 @@
+{
+  "allow": [
+    {
+      "file": "tests/integration/imports/stripe-imports.test.ts",
+      "line": 194,
+      "reason": "externally-supplied Stripe fixture timestamp; the assertion pins field-fidelity on vendor data (occurredAt round-trips the fixture's exact epoch), not a wall-clock-relative value. line is advisory."
+    },
+    {
+      "file": "tests/unit/check-no-literal-timestamps.test.ts",
+      "reason": "the timestamp lint's OWN unit test embeds synthetic anti-pattern examples (getTime()==literal, toEqual(new Date(literal))) as STRING fixtures fed to runChecks; they are test data proving the rule fires, not live assertions."
+    }
+  ]
+}
