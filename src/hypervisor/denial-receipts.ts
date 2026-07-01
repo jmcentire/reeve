@@ -62,9 +62,15 @@ export {
 export type PolicyUnavailableReason =
   // listTenantPolicies threw / the read did not complete cleanly.
   | 'policy_store_read_failed'
-  // An active enabled policy referenced a key with no registered rule
+  // An active enabled policy referenced a key with no registered SCHEMA
   // (unknown to this build). Fail-closed: queue, do not silently ignore.
   | 'unknown_policy_key'
+  // An active enabled policy key has a registered schema but NO registered
+  // enforcement rule (GAP-5 / SEQ11 registry split): the schema registry
+  // and the rule registry diverged, so the key is 'known' and schema-valid
+  // yet would no-op at applyRule (returns null → fail-open). Fail-closed:
+  // an un-enforceable brake must never let its guarded action ship.
+  | 'policy_rule_unavailable'
   // A policy value failed its per-key schema at enforcement time (should
   // be caught at write time by F-013, but enforcement re-checks
   // defensively in case a row predates the write-time guard).
