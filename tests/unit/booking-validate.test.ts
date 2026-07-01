@@ -77,6 +77,31 @@ describe('validateBookingForm', () => {
     }
   });
 
+  it('flags an oversize but pattern-shaped email instead of passing it to the DB', () => {
+    // Well past the 320-char RFC cap; still matches the email regex,
+    // so without an explicit length cap this would slip through to a
+    // DB 500. Must be a clean 4xx-mapped validation failure.
+    const longEmail = `${'a'.repeat(400)}@example.com`;
+    const result = validateBookingForm({ ...valid, email: longEmail });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.some((e) => e.kind === 'oversize_field' && e.field === 'email')).toBe(
+        true,
+      );
+      expect(result.errors.some((e) => e.kind === 'invalid_email')).toBe(false);
+    }
+  });
+
+  it('flags an oversize service name instead of passing it to the DB', () => {
+    const result = validateBookingForm({ ...valid, service: 'x'.repeat(300) });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.errors.some((e) => e.kind === 'oversize_field' && e.field === 'service')).toBe(
+        true,
+      );
+    }
+  });
+
   it('treats empty service as null (Other / not sure)', () => {
     const result = validateBookingForm({ ...valid, service: null });
     expect(result.ok).toBe(true);

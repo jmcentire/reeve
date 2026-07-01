@@ -101,6 +101,26 @@ describe('POST /beta-interest', () => {
     expect(res.status).toBe(422);
   });
 
+  it('rejects oversized business_name (422, not 500)', async () => {
+    // Just over the 200-char DB CHECK bound. Without a server-side
+    // cap this reaches the INSERT and fails as a 500; the cap makes it
+    // a clean 4xx. Uses a dedicated IP so it doesn't spend the shared
+    // in-memory rate-limit budget the other cases rely on.
+    const app = buildTestApp();
+    const res = await app.request('/beta-interest', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Forwarded-For': '198.51.100.7',
+      },
+      body: formBody({
+        email: 'a@b.example',
+        business_name: 'B'.repeat(201),
+      }),
+    });
+    expect(res.status).toBe(422);
+  });
+
   it('rate-limits after 5 submissions from the same IP within an hour', async () => {
     const app = buildTestApp();
     const submit = () =>

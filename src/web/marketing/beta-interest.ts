@@ -41,6 +41,12 @@ const THANKS_URL_PROD = 'https://reeve.tools/beta-interest/thanks';
 const THANKS_URL_LOCAL = 'http://localhost:4321/beta-interest/thanks';
 const THANKS_URL_STAGING = 'https://reeve-www.fly.dev/beta-interest/thanks';
 
+// Matches the beta_interest.business_name DB CHECK (1..200). Without
+// this cap an oversized value passes validation and only fails at the
+// INSERT, surfacing as a 500 instead of a clean 4xx.
+const MAX_BUSINESS_NAME_LEN = 200;
+const MAX_NOTES_LEN = 5000;
+
 // Per-IP submission rate limit. Defends against form spam without
 // requiring a captcha. In-memory; resets on process restart.
 interface RateLimitEntry {
@@ -95,7 +101,10 @@ export function betaInterestRoutes(args: BetaInterestRoutesArgs = {}): Hono {
     else if (!isPlausibleEmail(email))
       errors.push('Email looks malformed; please check and resubmit');
     if (!businessName) errors.push('Business name is required');
-    if (notes !== null && notes.length > 5000) errors.push('Notes are too long (5000 char max)');
+    else if (businessName.length > MAX_BUSINESS_NAME_LEN)
+      errors.push(`Business name is too long (${MAX_BUSINESS_NAME_LEN} char max)`);
+    if (notes !== null && notes.length > MAX_NOTES_LEN)
+      errors.push(`Notes are too long (${MAX_NOTES_LEN} char max)`);
 
     if (errors.length > 0) {
       return errorPage(c, errors.join('. '), 422);

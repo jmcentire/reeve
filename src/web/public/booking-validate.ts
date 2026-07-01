@@ -5,6 +5,15 @@ const MAX_NAME_LEN = 200;
 const MAX_NOTES_LEN = 2000;
 const MAX_WINDOW_LEN = 500;
 const MAX_PHONE_LEN = 32;
+// RFC 5321 caps an address at 320 chars; the beta_interest DB
+// constraint uses the same bound. Anything longer is not a real
+// address — and an unbounded value would otherwise blow up at the
+// citext index (row-size limit) as a 500 rather than a clean 4xx.
+const MAX_EMAIL_LEN = 320;
+// Service names are short labels chosen from the operator's profile.
+// Cap defensively so an oversized free-text value can't reach the
+// action payload / message subject and surface as a 500.
+const MAX_SERVICE_LEN = 200;
 
 export interface BookingFormInput {
   readonly service: string | null;
@@ -57,7 +66,12 @@ export function validateBookingForm(input: BookingFormInput): ValidateBookingRes
   if (email.length === 0 && phoneRaw.length === 0) {
     errors.push({ kind: 'missing_contact' });
   }
-  if (email.length > 0 && !EMAIL_PATTERN.test(email)) {
+  // Length cap runs before the pattern test: an unbounded but
+  // pattern-shaped email must be rejected as a 4xx, never handed to
+  // the DB where it would fail as a 500.
+  if (email.length > MAX_EMAIL_LEN) {
+    errors.push({ kind: 'oversize_field', field: 'email' });
+  } else if (email.length > 0 && !EMAIL_PATTERN.test(email)) {
     errors.push({ kind: 'invalid_email' });
   }
   if (phoneRaw.length > MAX_PHONE_LEN) {
@@ -66,8 +80,11 @@ export function validateBookingForm(input: BookingFormInput): ValidateBookingRes
 
   const window = input.preferredWindow.trim().slice(0, MAX_WINDOW_LEN);
   const notes = input.notes.trim().slice(0, MAX_NOTES_LEN);
-  const serviceName =
-    input.service && input.service.trim().length > 0 ? input.service.trim() : null;
+  const serviceTrimmed = input.service ? input.service.trim() : '';
+  if (serviceTrimmed.length > MAX_SERVICE_LEN) {
+    errors.push({ kind: 'oversize_field', field: 'service' });
+  }
+  const serviceName = serviceTrimmed.length > 0 ? serviceTrimmed : null;
 
   if (input.notes.length > MAX_NOTES_LEN) {
     errors.push({ kind: 'oversize_field', field: 'notes' });

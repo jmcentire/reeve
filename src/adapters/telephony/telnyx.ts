@@ -308,7 +308,7 @@ function shapeInboundVoiceEvent(parsed: unknown): ParseInboundVoiceResult {
     const urls = payload.recording_urls as Record<string, unknown> | undefined;
     const recordingUrl = readString(urls?.mp3) ?? readString(urls?.wav);
     const format = urls?.mp3 ? 'mp3' : 'wav';
-    const duration = typeof payload.recording_started_at === 'string' ? 0 : 0;
+    const duration = recordingDurationSeconds(payload);
     if (!callId || !recordingId || !recordingUrl) return { kind: 'malformed' };
     const event: InboundVoiceEvent = {
       kind: 'recording_saved',
@@ -345,6 +345,42 @@ function shapeInboundVoiceEvent(parsed: unknown): ParseInboundVoiceResult {
 
 function readString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+// Recording length in whole seconds. Telnyx's `call.recording.saved`
+// payload does not always carry the same field, so we prefer an explicit
+// duration when present (some Messaging Profiles emit `duration_millis`)
+// and otherwise derive it from the recording's start/end timestamps. A
+// missing/unusable span yields 0 rather than throwing — a recording with an
+// unknown length is still worth storing. (The old code hardcoded 0, so every
+// voicemail was persisted as zero-length.)
+function recordingDurationSeconds(payload: Record<string, unknown>): number {
+  const explicitMs = readFiniteNumber(payload.duration_millis);
+  if (explicitMs !== null) return Math.max(0, Math.round(explicitMs / 1000));
+  const explicitSecs = readFiniteNumber(payload.duration_secs);
+  if (explicitSecs !== null) return Math.max(0, Math.round(explicitSecs));
+
+  const startedAt = readInstantMs(payload.recording_started_at);
+  const endedAt = readInstantMs(payload.recording_ended_at);
+  if (startedAt !== null && endedAt !== null && endedAt >= startedAt) {
+    return Math.round((endedAt - startedAt) / 1000);
+  }
+  return 0;
+}
+
+function readFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function readInstantMs(value: unknown): number | null {
+  if (typeof value !== 'string' || value.length === 0) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
 }
 
 async function safeText(response: Response): Promise<string> {

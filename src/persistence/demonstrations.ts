@@ -213,7 +213,15 @@ async function loadByRecency(
           WHERE action_type = $1
             AND disposition IN ('approved', 'edited')
             AND decided_at IS NOT NULL
-            ${args.customerId ? 'AND (customer_id IS NULL OR customer_id != $2)' : ''}
+            -- Exclude anonymized rows. A right-to-erasure delete
+            -- (deleteCustomerData) sets actions.customer_id = NULL while
+            -- deliberately leaving payload/payload_final intact for the
+            -- tax/audit chain. A NULL customer_id is therefore the erasure
+            -- signature: without this guard an erased customer's message
+            -- body resurfaces tenant-wide as a few-shot demonstration,
+            -- leaking PII the operator was legally required to delete.
+            AND customer_id IS NOT NULL
+            ${args.customerId ? 'AND customer_id != $2' : ''}
           ORDER BY decided_at DESC
           LIMIT ${args.customerId ? '$3' : '$2'}`,
         args.customerId
