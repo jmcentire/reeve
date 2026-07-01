@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
 import {
+  type PaymentStatus,
   backfillPaymentCustomerLinks,
   getExternalPaymentByExternalId,
   listPaymentVersions,
@@ -235,5 +236,109 @@ describe('external_payments persistence', () => {
     });
     const fromB = await getExternalPaymentByExternalId(tenantB.id, 'stripe', 'ch_iso');
     expect(fromB).toBeNull();
+  });
+
+  it('does not version an unchanged payment when raw keys are reordered (canonical compare)', async () => {
+    // SEQ13: JSONB does not preserve key order; the stored `raw` reads back in
+    // Postgres' normalized order, which typically differs from the incoming
+    // object-literal order. An order-sensitive JSON.stringify compare would see
+    // this identical-content re-import as "changed" and bump a new bitemporal
+    // version on every poll. canonicalJson sorts keys at every level, so the
+    // re-import is correctly seen as unchanged.
+    const tenant = await createTestTenant();
+    const base = {
+      externalVendor: 'stripe',
+      externalId: 'ch_reorder',
+      customerId: null,
+      externalCustomerId: 'cus_x',
+      amountCents: 10000,
+      currency: 'usd',
+      status: 'succeeded' as const,
+      description: 'reorder test',
+      occurredAt: new Date('2026-04-15T12:00:00Z'),
+      refundedAmountCents: 0,
+    };
+    const first = await upsertExternalPayment(tenant.id, {
+      ...base,
+      raw: { charge_id: 'ch_reorder', amount: 10000, currency: 'usd', nested: { z: 1, a: 2 } },
+    });
+    expect(first.action).toBe('inserted');
+
+    // Same content, keys reordered at both the top level and inside `nested`.
+    const second = await upsertExternalPayment(tenant.id, {
+      ...base,
+      raw: { nested: { a: 2, z: 1 }, currency: 'usd', amount: 10000, charge_id: 'ch_reorder' },
+    });
+    expect(second.action).toBe('unchanged');
+
+    const versions = await listPaymentVersions(tenant.id, 'stripe', 'ch_reorder');
+    expect(versions).toHaveLength(1);
+  });
+
+  it('versions a payment when only the raw JSON content changes', async () => {
+    // Guards the other side of the canonical compare: a genuine change to
+    // `raw` (not just key order) MUST still version.
+    const tenant = await createTestTenant();
+    const base = {
+      externalVendor: 'stripe',
+      externalId: 'ch_rawchg',
+      customerId: null,
+      externalCustomerId: null,
+      amountCents: 5000,
+      currency: 'usd',
+      status: 'succeeded' as const,
+      description: null,
+      occurredAt: new Date('2026-04-15T12:00:00Z'),
+      refundedAmountCents: 0,
+    };
+    await upsertExternalPayment(tenant.id, { ...base, raw: { note: 'a', seq: 1 } });
+    const changed = await upsertExternalPayment(tenant.id, { ...base, raw: { note: 'b', seq: 1 } });
+    expect(changed.action).toBe('versioned');
+
+    const versions = await listPaymentVersions(tenant.id, 'stripe', 'ch_rawchg');
+    expect(versions).toHaveLength(2);
+  });
+
+  it('rolls back the whole upsert atomically when the versioning insert fails', async () => {
+    // SEQ10a: the upsert no longer issues its own BEGIN/COMMIT; it runs inside
+    // withTenant's single transaction. To prove the check-then-write (close the
+    // current row, then insert the new version) is atomic, force the INSERT to
+    // violate the status CHECK constraint AFTER the close-UPDATE has run. The
+    // whole withTenant transaction must roll back, leaving the original row as
+    // the single current version.
+    const tenant = await createTestTenant();
+    const base = {
+      externalVendor: 'stripe',
+      externalId: 'ch_atomic',
+      customerId: null,
+      externalCustomerId: null,
+      amountCents: 5000,
+      currency: 'usd',
+      description: null,
+      occurredAt: new Date('2026-04-15T12:00:00Z'),
+      refundedAmountCents: 0,
+    };
+    await upsertExternalPayment(tenant.id, { ...base, status: 'succeeded', raw: { v: 1 } });
+
+    await expect(
+      upsertExternalPayment(tenant.id, {
+        ...base,
+        // Invalid status: differs from 'succeeded' (so the current row is
+        // closed first) and violates external_payments_status_check on INSERT.
+        status: 'not_a_real_status' as PaymentStatus,
+        raw: { v: 2 },
+      }),
+    ).rejects.toThrow();
+
+    // The close-UPDATE was rolled back with the failed INSERT: the original row
+    // is still current, and no dangling closed version was left behind.
+    const current = mustBeDefined(
+      await getExternalPaymentByExternalId(tenant.id, 'stripe', 'ch_atomic'),
+    );
+    expect(current.status).toBe('succeeded');
+    expect(current.validUntil).toBeNull();
+
+    const versions = await listPaymentVersions(tenant.id, 'stripe', 'ch_atomic');
+    expect(versions).toHaveLength(1);
   });
 });

@@ -14,7 +14,7 @@
 
 import type { CustomerId, OperatorId, TenantId } from '../domain/types.js';
 import type { ActionId } from './actions.js';
-import { appendEvent } from './events.js';
+import { emitEventIn } from './events.js';
 import { withTenant } from './tenant-context.js';
 
 export type TicketId = string & { readonly __brand: 'TicketId' };
@@ -188,7 +188,11 @@ async function createTicketIn(
   const row = result.rows[0];
   if (!row) throw new Error('createTicket: insert returned no row');
   const ticket = rowToTicket(row);
-  await appendEvent(tenantId, {
+  // Atomic audit: emit on the SAME client/transaction as the INSERT so the
+  // ticket row and its ticket_created event commit (or roll back) together —
+  // a separate appendEvent would open its own transaction and could diverge
+  // from the mutation on a crash between them.
+  await emitEventIn(client, tenantId, {
     eventType: 'ticket_created',
     actor: args.createdByOperatorId ?? 'system',
     payload: {
@@ -303,7 +307,10 @@ export async function updateTicketStatus(
         : args.status === 'cancelled'
           ? 'ticket_cancelled'
           : 'ticket_assigned';
-    await appendEvent(tenantId, {
+    // Atomic audit: emit on the mutation's client so the status change and its
+    // event share one transaction (no orphan ticket-change without an audit,
+    // no orphan audit without the change).
+    await emitEventIn(client, tenantId, {
       eventType,
       actor: args.operatorId,
       payload: {
@@ -330,7 +337,9 @@ export async function assignTicket(
     const row = result.rows[0];
     if (!row) throw new Error(`assignTicket: ticket ${id} not found in tenant ${tenantId}`);
     const ticket = rowToTicket(row);
-    await appendEvent(tenantId, {
+    // Atomic audit: emit on the mutation's client so the owner change and its
+    // event commit together in one transaction.
+    await emitEventIn(client, tenantId, {
       eventType: 'ticket_assigned',
       actor: ownerId,
       payload: { ticketId: ticket.id, ownerId },

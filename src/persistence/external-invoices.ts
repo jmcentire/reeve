@@ -8,6 +8,7 @@
 // consistent is to rewrite it.
 
 import type { CustomerId, TenantId } from '../domain/types.js';
+import { canonicalJson } from './event-chain.js';
 import { withTenant } from './tenant-context.js';
 
 declare const invoiceBrand: unique symbol;
@@ -167,125 +168,125 @@ export async function upsertExternalInvoice(
   tenantId: TenantId,
   args: UpsertInvoiceArgs,
 ): Promise<UpsertInvoiceResult> {
+  // withTenant already opens a single BEGIN/COMMIT transaction and sets the
+  // transaction-local app.current_tenant_id GUC; the snapshot + upsert + line
+  // reconcile below all run atomically within it. Issuing our own
+  // BEGIN/COMMIT here would COMMIT withTenant's transaction early and drop the
+  // tenant GUC (RLS then fails closed for any later statement), so we run
+  // directly on the client and let withTenant own the transaction boundary and
+  // rollback-on-throw — a partial failure still leaves the prior state intact.
   return withTenant(tenantId, async (client) => {
-    await client.query('BEGIN');
-    try {
-      // Read the prior header (if any) so we can:
-      //   1. Decide whether the incoming change is materially different
-      //      and worth snapshotting to header_versions.
-      //   2. Use the right valid_from for the snapshot — chained from
-      //      the last version's valid_until (or created_at if this is
-      //      the first version closing).
-      const priorResult = await client.query<InvoiceRow & { current_valid_from: Date }>(
-        `SELECT ei.id, ei.tenant_id, ei.external_vendor, ei.external_id,
-                ei.doc_number, ei.customer_id, ei.external_customer_id,
-                ei.txn_date::text AS txn_date, ei.due_date::text AS due_date,
-                ei.total_cents::text AS total_cents,
-                ei.balance_cents::text AS balance_cents,
-                ei.status, ei.vendor_updated_at, ei.raw,
-                COALESCE(
-                  (SELECT MAX(valid_until)
-                     FROM external_invoice_header_versions
-                    WHERE invoice_id = ei.id),
-                  ei.created_at
-                ) AS current_valid_from
-           FROM external_invoices ei
-          WHERE ei.external_vendor = $1 AND ei.external_id = $2`,
-        [args.externalVendor, args.externalId],
-      );
-      const prior = priorResult.rows[0];
+    // Read the prior header (if any) so we can:
+    //   1. Decide whether the incoming change is materially different
+    //      and worth snapshotting to header_versions.
+    //   2. Use the right valid_from for the snapshot — chained from
+    //      the last version's valid_until (or created_at if this is
+    //      the first version closing).
+    const priorResult = await client.query<InvoiceRow & { current_valid_from: Date }>(
+      `SELECT ei.id, ei.tenant_id, ei.external_vendor, ei.external_id,
+              ei.doc_number, ei.customer_id, ei.external_customer_id,
+              ei.txn_date::text AS txn_date, ei.due_date::text AS due_date,
+              ei.total_cents::text AS total_cents,
+              ei.balance_cents::text AS balance_cents,
+              ei.status, ei.vendor_updated_at, ei.raw,
+              COALESCE(
+                (SELECT MAX(valid_until)
+                   FROM external_invoice_header_versions
+                  WHERE invoice_id = ei.id),
+                ei.created_at
+              ) AS current_valid_from
+         FROM external_invoices ei
+        WHERE ei.external_vendor = $1 AND ei.external_id = $2`,
+      [args.externalVendor, args.externalId],
+    );
+    const prior = priorResult.rows[0];
 
-      if (prior && headerMaterialDiff(prior, args)) {
-        // Snapshot the prior state into header_versions before we
-        // overwrite it. valid_from chains from the last version's
-        // valid_until (or created_at on the first close); valid_until
-        // is now().
-        await client.query(
-          `INSERT INTO external_invoice_header_versions (
-              invoice_id, tenant_id,
-              doc_number, customer_id, external_customer_id,
-              txn_date, due_date, total_cents, balance_cents,
-              status, vendor_updated_at, raw,
-              valid_from, valid_until
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())`,
-          [
-            prior.id,
-            tenantId,
-            prior.doc_number,
-            prior.customer_id,
-            prior.external_customer_id,
-            prior.txn_date,
-            prior.due_date,
-            Number.parseInt(prior.total_cents, 10),
-            Number.parseInt(prior.balance_cents, 10),
-            prior.status,
-            prior.vendor_updated_at,
-            (prior as unknown as { raw: unknown }).raw,
-            prior.current_valid_from,
-          ],
-        );
-      }
-
-      const result = await client.query<InvoiceRow & { xmax: string }>(
-        `INSERT INTO external_invoices (
-            tenant_id, external_vendor, external_id, doc_number,
-            customer_id, external_customer_id,
+    if (prior && headerMaterialDiff(prior, args)) {
+      // Snapshot the prior state into header_versions before we
+      // overwrite it. valid_from chains from the last version's
+      // valid_until (or created_at on the first close); valid_until
+      // is now().
+      await client.query(
+        `INSERT INTO external_invoice_header_versions (
+            invoice_id, tenant_id,
+            doc_number, customer_id, external_customer_id,
             txn_date, due_date, total_cents, balance_cents,
-            status, vendor_updated_at, raw
+            status, vendor_updated_at, raw,
+            valid_from, valid_until
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-          ON CONFLICT (tenant_id, external_vendor, external_id)
-            DO UPDATE SET
-              doc_number = EXCLUDED.doc_number,
-              customer_id = EXCLUDED.customer_id,
-              external_customer_id = EXCLUDED.external_customer_id,
-              txn_date = EXCLUDED.txn_date,
-              due_date = EXCLUDED.due_date,
-              total_cents = EXCLUDED.total_cents,
-              balance_cents = EXCLUDED.balance_cents,
-              status = EXCLUDED.status,
-              vendor_updated_at = EXCLUDED.vendor_updated_at,
-              raw = EXCLUDED.raw
-          RETURNING id, tenant_id, external_vendor, external_id, doc_number,
-                    customer_id, external_customer_id,
-                    txn_date::text AS txn_date, due_date::text AS due_date,
-                    total_cents::text AS total_cents, balance_cents::text AS balance_cents,
-                    status, vendor_updated_at, xmax`,
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())`,
         [
+          prior.id,
           tenantId,
-          args.externalVendor,
-          args.externalId,
-          args.docNumber,
-          args.customerId,
-          args.externalCustomerId,
-          args.txnDate,
-          args.dueDate,
-          args.totalCents,
-          args.balanceCents,
-          args.status,
-          args.vendorUpdatedAt,
-          args.raw,
+          prior.doc_number,
+          prior.customer_id,
+          prior.external_customer_id,
+          prior.txn_date,
+          prior.due_date,
+          Number.parseInt(prior.total_cents, 10),
+          Number.parseInt(prior.balance_cents, 10),
+          prior.status,
+          prior.vendor_updated_at,
+          (prior as unknown as { raw: unknown }).raw,
+          prior.current_valid_from,
         ],
       );
-      const headerRow = result.rows[0];
-      if (!headerRow) throw new Error('upsert external_invoices returned no row');
-      const invoice = rowToInvoice(headerRow);
-      const action: UpsertInvoiceResult['action'] = headerRow.xmax === '0' ? 'inserted' : 'updated';
-
-      const lineCount = await reconcileLinesAdditively({
-        client,
-        tenantId,
-        invoiceId: invoice.id,
-        incoming: args.lines,
-      });
-
-      await client.query('COMMIT');
-      return { invoice, action, lineCount };
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw err;
     }
+
+    const result = await client.query<InvoiceRow & { xmax: string }>(
+      `INSERT INTO external_invoices (
+          tenant_id, external_vendor, external_id, doc_number,
+          customer_id, external_customer_id,
+          txn_date, due_date, total_cents, balance_cents,
+          status, vendor_updated_at, raw
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        ON CONFLICT (tenant_id, external_vendor, external_id)
+          DO UPDATE SET
+            doc_number = EXCLUDED.doc_number,
+            customer_id = EXCLUDED.customer_id,
+            external_customer_id = EXCLUDED.external_customer_id,
+            txn_date = EXCLUDED.txn_date,
+            due_date = EXCLUDED.due_date,
+            total_cents = EXCLUDED.total_cents,
+            balance_cents = EXCLUDED.balance_cents,
+            status = EXCLUDED.status,
+            vendor_updated_at = EXCLUDED.vendor_updated_at,
+            raw = EXCLUDED.raw
+        RETURNING id, tenant_id, external_vendor, external_id, doc_number,
+                  customer_id, external_customer_id,
+                  txn_date::text AS txn_date, due_date::text AS due_date,
+                  total_cents::text AS total_cents, balance_cents::text AS balance_cents,
+                  status, vendor_updated_at, xmax`,
+      [
+        tenantId,
+        args.externalVendor,
+        args.externalId,
+        args.docNumber,
+        args.customerId,
+        args.externalCustomerId,
+        args.txnDate,
+        args.dueDate,
+        args.totalCents,
+        args.balanceCents,
+        args.status,
+        args.vendorUpdatedAt,
+        args.raw,
+      ],
+    );
+    const headerRow = result.rows[0];
+    if (!headerRow) throw new Error('upsert external_invoices returned no row');
+    const invoice = rowToInvoice(headerRow);
+    const action: UpsertInvoiceResult['action'] = headerRow.xmax === '0' ? 'inserted' : 'updated';
+
+    const lineCount = await reconcileLinesAdditively({
+      client,
+      tenantId,
+      invoiceId: invoice.id,
+      incoming: args.lines,
+    });
+
+    return { invoice, action, lineCount };
   });
 }
 
@@ -308,7 +309,12 @@ function headerMaterialDiff(
   ) {
     return true;
   }
-  if (JSON.stringify(prior.raw ?? null) !== JSON.stringify(incoming.raw)) return true;
+  // Canonical compare: JSONB does not preserve key order, so a stored `raw`
+  // whose keys are ordered differently from the incoming payload must not be
+  // read as a change. canonicalJson sorts keys at every nesting level, so an
+  // unchanged (merely reordered) header does not snapshot a spurious version
+  // on every poll.
+  if (canonicalJson(prior.raw ?? null) !== canonicalJson(incoming.raw)) return true;
   return false;
 }
 
