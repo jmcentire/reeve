@@ -7,7 +7,10 @@
 // every response locally before evaluating the five-minute alarm window.
 
 import type { BatonTaintClient } from '../observability/baton/taint-client.js';
-import { observeBatonTaintViolations } from '../observability/baton/taint-violations.js';
+import {
+  BatonTaintPersistError,
+  observeBatonTaintViolations,
+} from '../observability/baton/taint-violations.js';
 import { foldObservations } from '../observability/stack-health/aggregator.js';
 import { countRecentBatonTaintViolations } from '../persistence/baton-taint-violations.js';
 import { countRecentViolations } from '../persistence/contract-violations.js';
@@ -81,13 +84,30 @@ export function registerDefaultAlarms(): void {
       if (!taintBatonClient) {
         return { value: Number.NaN, detail: 'taint-baton-client not registered' };
       }
-      const observation = await observeBatonTaintViolations({ client: taintBatonClient });
       const windowMs = 5 * 60_000;
-      const count = await countRecentBatonTaintViolations(windowMs);
-      return {
-        value: count,
-        detail: `windowMs=${windowMs} drained=${observation.recordedCount} source=${observation.drain.sourceUrl}`,
-      };
+      try {
+        const observation = await observeBatonTaintViolations({ client: taintBatonClient });
+        const count = await countRecentBatonTaintViolations(windowMs);
+        return {
+          value: count,
+          detail: `windowMs=${windowMs} drained=${observation.recordedCount} source=${observation.drain.sourceUrl}`,
+        };
+      } catch (err) {
+        if (err instanceof BatonTaintPersistError) {
+          // Drained-but-not-persisted: Baton's buffer is already cleared and the
+          // DB write failed, so the local sliding window would UNDERCOUNT and
+          // silently hide a real leak. The raw evidence is spilled to disk;
+          // page on the in-memory count so a lost leak is itself an alert
+          // (rather than the generic 'query_error' outcome, which never pages).
+          return {
+            value: err.drainedViolations,
+            detail: `drained-but-not-persisted drained=${err.drainedViolations} spill=${err.spillPath ?? 'FAILED'} source=${err.drain.sourceUrl}`,
+          };
+        }
+        // A genuine drain/query failure (network, malformed response) drained
+        // NOTHING, so nothing is lost — let the runner report query_error.
+        throw err;
+      }
     },
     predicate: (count) => Number.isFinite(count) && count > 0,
     action: { kind: 'page-operator' },

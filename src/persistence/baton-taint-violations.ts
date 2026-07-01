@@ -1,5 +1,9 @@
 // Durable record of Baton's destructive GET /taint drain responses.
 
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { BatonTaintDrain } from '../observability/baton/taint-client.js';
 import { getPool } from './pool.js';
 
@@ -46,6 +50,45 @@ export async function recordBatonTaintDrain(drain: BatonTaintDrain): Promise<num
   } finally {
     client.release();
   }
+}
+
+// Resolve the durable-spill directory. Read from process.env at CALL time
+// (not the cached loadEnv) so the destination is always current and
+// test-overridable — consistent with the alarms layer's other direct
+// process.env reads (runner.ts, declarations.ts). Defaults to a stable
+// per-host temp dir.
+export function batonTaintSpillDir(): string {
+  return process.env.REEVE_TAINT_SPILL_DIR ?? join(tmpdir(), 'reeve-taint-spill');
+}
+
+// Break-glass durable fallback for when recordBatonTaintDrain cannot commit.
+// Baton's GET /taint drain is DESTRUCTIVE — the in-memory buffer is already
+// cleared by the time we try to persist — so a failed DB write would erase the
+// ONLY copy of the leak evidence. Before propagating a persist failure the
+// caller spills the raw drained payload to a write-once forensic file on local
+// disk (survives a transient DB outage). Returns the file path so it can be
+// logged and surfaced on the page.
+export async function spillBatonTaintDrain(
+  drain: BatonTaintDrain,
+  reason: string,
+  dir: string = batonTaintSpillDir(),
+): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const file = join(dir, `taint-drain-${stamp}-${randomUUID()}.json`);
+  const record = {
+    spilledAt: new Date().toISOString(),
+    reason,
+    sourceUrl: drain.sourceUrl,
+    reportedCount: drain.reportedCount,
+    violationCount: drain.violations.length,
+    violations: drain.violations,
+    rawResponse: drain.rawResponse,
+  };
+  // 'wx' = create-exclusive: a unique write-once artifact that never truncates
+  // an existing file, so concurrent spills cannot corrupt one another.
+  await writeFile(file, `${JSON.stringify(record)}\n`, { encoding: 'utf8', flag: 'wx' });
+  return file;
 }
 
 export async function countRecentBatonTaintViolations(windowMs: number): Promise<number> {

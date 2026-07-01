@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { __resetInMemoryStore } from '@stack/witness';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryEmailSender } from '../../../src/adapters/email/memory.js';
@@ -112,6 +115,59 @@ describe('Baton taint observation', () => {
     );
     expect(evidence.rows[0]?.raw_response.count).toBe(1);
     expect(evidence.rows[0]?.raw_payload.fingerprint).toBe(sampleRawViolation.fingerprint);
+  });
+
+  it('spills the evidence and pages (not query_error) when the DB persist fails', async () => {
+    // A drain whose reportedCount is negative violates the
+    // baton_taint_drains CHECK (reported_count >= 0), so the real persist
+    // transaction ROLLBACKs — a deterministic stand-in for a transient DB
+    // failure that hits AFTER Baton's buffer has been drained.
+    class NegativeCountTaintClient implements BatonTaintClient {
+      readonly sourceUrl = 'https://baton-control.reeve.tools';
+      async drainTaintViolations(_signal: AbortSignal): Promise<BatonTaintDrain> {
+        const drain = buildDrain();
+        return { ...drain, reportedCount: -1, rawResponse: { count: -1, violations: [] } };
+      }
+    }
+
+    const spillDir = await mkdtemp(join(tmpdir(), 'reeve-taint-spill-int-'));
+    const priorSpillEnv = process.env.REEVE_TAINT_SPILL_DIR;
+    process.env.REEVE_TAINT_SPILL_DIR = spillDir;
+    try {
+      const emailSender = new MemoryEmailSender();
+      setAlarmPager(
+        createEmailAlarmPager({
+          emailSender,
+          recipients: ['founder@reeve.tools'],
+          senderAddress: 'Reeve <alerts@reeve.tools>',
+          baseUrl: 'https://staging.reeve.tools',
+        }),
+      );
+      setAlarmTaintBatonClient(new NegativeCountTaintClient());
+      registerDefaultAlarms();
+
+      const reports = await runAllAlarmsOnce();
+      const taint = reports.find((report) => report.alarmId === 'stack.taint_violation_observed');
+
+      // The lost leak PAGES rather than being swallowed as a generic query_error.
+      expect(taint?.outcome).toBe('fired');
+      expect(taint?.outcome).not.toBe('query_error');
+      expect(emailSender.sent).toHaveLength(1);
+      expect(emailSender.sent[0]?.subject).toContain('stack.taint_violation_observed');
+
+      // The DB write rolled back — the local window has nothing...
+      expect(await countRecentBatonTaintViolations(5 * 60_000)).toBe(0);
+
+      // ...but the RAW drained payload survives on durable disk.
+      const files = await readdir(spillDir);
+      expect(files).toHaveLength(1);
+      const spilled = JSON.parse(await readFile(join(spillDir, files[0] ?? ''), 'utf8'));
+      expect(spilled.violations[0].fingerprint).toBe(sampleRawViolation.fingerprint);
+    } finally {
+      if (priorSpillEnv === undefined) Reflect.deleteProperty(process.env, 'REEVE_TAINT_SPILL_DIR');
+      else process.env.REEVE_TAINT_SPILL_DIR = priorSpillEnv;
+      await rm(spillDir, { recursive: true, force: true });
+    }
   });
 
   it('pages when the default taint alarm records a violation', async () => {

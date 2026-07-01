@@ -24,7 +24,11 @@ export {
   type BatonTaintViolation,
   type HttpBatonTaintClientConfig,
 } from './taint-client.js';
-export { observeBatonTaintViolations, type TaintObservationResult } from './taint-violations.js';
+export {
+  BatonTaintPersistError,
+  observeBatonTaintViolations,
+  type TaintObservationResult,
+} from './taint-violations.js';
 export {
   BATON_EMIT_OP_KIND,
   __test_resetBatonEmitRegistration,

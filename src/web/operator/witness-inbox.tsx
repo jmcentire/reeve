@@ -34,12 +34,19 @@ export function witnessInboxRoutes(): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     const witness = getWitness();
-    const roles = [
-      auth.operator.role,
-      ...(isPlatformAdminEmail(auth.operator.email) ? [ALARM_PAGE_WITNESS_ROLE] : []),
-    ];
+    const isPlatformAdmin = isPlatformAdminEmail(auth.operator.email);
+    const roles = [auth.operator.role, ...(isPlatformAdmin ? [ALARM_PAGE_WITNESS_ROLE] : [])];
     const open = await witness.listOpen(roles);
-    return c.html(<WitnessInboxPage operatorName={auth.operator.displayName} decisions={open} />);
+    // SEQ5: witness_decisions is a GLOBAL (non-RLS) table and mirror.ts mirrors
+    // EVERY tenant's pending action into it, so listOpen(role) alone leaks other
+    // tenants' open decisions to any operator holding the role. Scope the normal
+    // per-operator inbox to the caller's tenant before rendering.
+    const scoped = scopeWitnessDecisions({
+      decisions: open,
+      tenantId: auth.tenantId,
+      isPlatformAdmin,
+    });
+    return c.html(<WitnessInboxPage operatorName={auth.operator.displayName} decisions={scoped} />);
   });
 
   app.post('/operator/witness/:id/acknowledge', async (c) => {
@@ -67,6 +74,37 @@ export function witnessInboxRoutes(): Hono {
   });
 
   return app;
+}
+
+// Tenant-scope the witness inbox (SEQ5). The normal per-operator inbox is
+// restricted to decisions belonging to the caller's own tenant. The ONE
+// deliberate cross-tenant path — platform-admin alarm pages — stays intact:
+// those decisions are platform-global (no tenant_id) and a platform admin must
+// see every tenant's page. Exported so the invariant is unit-testable.
+export function scopeWitnessDecisions(args: {
+  readonly decisions: ReadonlyArray<Decision>;
+  readonly tenantId: string;
+  readonly isPlatformAdmin: boolean;
+}): Decision[] {
+  return args.decisions.filter((decision) => {
+    if (decision.kind === ALARM_PAGE_WITNESS_KIND) {
+      // Platform-global alarm pages: the authorized cross-tenant case. Only a
+      // platform admin is ever handed ALARM_PAGE_WITNESS_ROLE (so only they
+      // receive this kind from listOpen); keep it visible to them regardless of
+      // tenant. Belt-and-suspenders: re-check the admin flag here.
+      return args.isPlatformAdmin;
+    }
+    // Every other decision (today: reeve.action.review) is tenant-scoped.
+    // mirror.ts writes the owning tenant into input.tenant_id.
+    return decisionTenantId(decision) === args.tenantId;
+  });
+}
+
+function decisionTenantId(decision: Decision): string | null {
+  const input = decision.input;
+  if (input === null || typeof input !== 'object') return null;
+  const value = (input as Record<string, unknown>).tenant_id;
+  return typeof value === 'string' ? value : null;
 }
 
 const WitnessInboxPage: FC<{
