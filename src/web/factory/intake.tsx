@@ -41,6 +41,7 @@ import {
 } from '../../persistence/factory-submissions.js';
 import { readSessionCookie } from '../auth/cookies.js';
 import { requireRole } from '../auth/middleware.js';
+import { Shell as PageShell } from '../design/shell.js';
 import { factoryCsrfToken, verifyFactoryCsrf } from './csrf.js';
 
 // Only the owner may drive the factory intake (who-is-user default).
@@ -349,18 +350,9 @@ const Shell: FC<{ readonly title: string; readonly children?: unknown }> = ({
   title,
   children,
 }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>{title}</title>
-      <meta name="robots" content="noindex,nofollow" />
-      <script src="https://cdn.tailwindcss.com" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-2xl p-6">{children as never}</main>
-    </body>
-  </html>
+  <PageShell title={title} htmx={false} head={<meta name="robots" content="noindex,nofollow" />}>
+    <main class="mx-auto max-w-2xl p-6">{children as never}</main>
+  </PageShell>
 );
 
 const ErrorBanner: FC<{ readonly message?: string | undefined }> = ({ message }) =>

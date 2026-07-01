@@ -28,6 +28,7 @@ import { mapApprenticePhaseToReevePhase } from '../../hypervisor/phase.js';
 import { logger } from '../../observability/logger.js';
 import { type VigilAnomaly, listVigilAnomalies } from '../../observability/vigil/client.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 type VigilSection =
   | { readonly status: 'ok'; readonly anomalies: readonly VigilAnomaly[] }
@@ -125,104 +126,96 @@ interface DashboardProps {
   readonly vigil: VigilSection;
 }
 
-const DashboardPage: FC<DashboardProps> = (props) => (
-  <html lang="en">
-    <head>
-      <meta charset="utf-8" />
-      <title>Reeve — Dashboard</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@1.9.10" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-3xl p-8">
-        <header class="mb-6 flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Good morning, {props.operatorName}.</h1>
-          <div
-            id="dashboard-bell"
-            hx-get="/operator/notifications/bell"
-            hx-trigger="load, every 30s"
-            hx-swap="innerHTML"
-          />
-        </header>
-        <p class="text-stone-600 mb-6">Here's how Reeve has been agreeing with you lately.</p>
+export const DashboardPage: FC<DashboardProps> = (props) => (
+  <Shell title="Reeve — Dashboard" htmx="1.9.10">
+    <main class="mx-auto max-w-3xl p-8">
+      <header class="mb-6 flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">Good morning, {props.operatorName}.</h1>
+        <div
+          id="dashboard-bell"
+          hx-get="/operator/notifications/bell"
+          hx-trigger="load, every 30s"
+          hx-swap="innerHTML"
+        />
+      </header>
+      <p class="text-stone-600 mb-6">Here's how Reeve has been agreeing with you lately.</p>
 
-        <SkillsTable skills={props.skills} apprenticeReachable={props.apprenticeReachable} />
+      <SkillsTable skills={props.skills} apprenticeReachable={props.apprenticeReachable} />
 
-        <RecentActivity stories={props.stories} />
+      <RecentActivity stories={props.stories} />
 
-        <Anomalies vigil={props.vigil} />
+      <Anomalies vigil={props.vigil} />
 
-        <div class="mt-8 flex gap-3">
+      <div class="mt-8 flex gap-3">
+        <a
+          href="/operator/review-queue"
+          class="bg-stone-900 text-white px-4 py-2 rounded text-sm font-medium hover:bg-stone-800"
+        >
+          Open the review queue
+        </a>
+        <a
+          href="/operator/tickets"
+          class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+        >
+          Tickets
+        </a>
+        <a
+          href="/operator/customers"
+          class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+        >
+          Customers
+        </a>
+        <a
+          href="/operator/audit-chain"
+          class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+        >
+          Audit chain
+        </a>
+        <a
+          href="/operator/settings"
+          class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+        >
+          Settings
+        </a>
+        <a
+          href="/operator/team"
+          class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+        >
+          Team
+        </a>
+        {props.operatorRole === 'owner' || props.operatorRole === 'bookkeeper' ? (
           <a
-            href="/operator/review-queue"
-            class="bg-stone-900 text-white px-4 py-2 rounded text-sm font-medium hover:bg-stone-800"
-          >
-            Open the review queue
-          </a>
-          <a
-            href="/operator/tickets"
+            href="/operator/analyst"
             class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
           >
-            Tickets
+            Analyst
           </a>
+        ) : null}
+        {props.operatorRole === 'owner' ? (
           <a
-            href="/operator/customers"
+            href="/operator/settings/public-profile"
             class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
           >
-            Customers
+            Public profile
           </a>
+        ) : null}
+        {props.operatorRole === 'owner' ? (
           <a
-            href="/operator/audit-chain"
+            href="/operator/integrations"
             class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
           >
-            Audit chain
+            Integrations
           </a>
-          <a
-            href="/operator/settings"
-            class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
-          >
-            Settings
-          </a>
-          <a
-            href="/operator/team"
-            class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
-          >
-            Team
-          </a>
-          {props.operatorRole === 'owner' || props.operatorRole === 'bookkeeper' ? (
-            <a
-              href="/operator/analyst"
-              class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
-            >
-              Analyst
-            </a>
-          ) : null}
-          {props.operatorRole === 'owner' ? (
-            <a
-              href="/operator/settings/public-profile"
-              class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
-            >
-              Public profile
-            </a>
-          ) : null}
-          {props.operatorRole === 'owner' ? (
-            <a
-              href="/operator/integrations"
-              class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
-            >
-              Integrations
-            </a>
-          ) : null}
-          <a
-            href="/operator/witness"
-            class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
-          >
-            Witness inbox
-          </a>
-        </div>
-      </main>
-    </body>
-  </html>
+        ) : null}
+        <a
+          href="/operator/witness"
+          class="bg-white border border-stone-300 text-stone-900 px-4 py-2 rounded text-sm font-medium hover:bg-stone-100"
+        >
+          Witness inbox
+        </a>
+      </div>
+    </main>
+  </Shell>
 );
 
 const SkillsTable: FC<{

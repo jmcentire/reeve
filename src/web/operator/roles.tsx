@@ -16,6 +16,7 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
+import { Shell } from '../design/shell.js';
 import '../../agents/logistics.js';
 import '../../agents/onboarder.js';
 import '../../agents/operator.js';
@@ -71,35 +72,26 @@ const RolesPage: FC<{
   operatorName: string;
   archetype: VerticalArchetype | null;
 }> = ({ roles, operatorName, archetype }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>Roles · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto max-w-4xl px-4 py-8">
-        <header class="flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Agent roles</h1>
-          <span class="text-sm text-stone-500">Signed in as {operatorName}</span>
-        </header>
-        {archetype ? <VerticalBanner archetype={archetype} /> : null}
-        <p class="mt-4 text-sm text-stone-600">
-          Each role declares three things: <span class="font-medium">tools</span> it can call to
-          read state, <span class="font-medium">actions</span> it can propose for your review, and{' '}
-          <span class="font-medium">constraints</span> that categorically limit it. Read actions
-          never change anything; write actions are gated by the hypervisor and queue for your
-          approval.
-        </p>
-        <div class="mt-6 space-y-6">
-          {roles.map((role) => (
-            <RoleCard key={role.id} role={role} />
-          ))}
-        </div>
-      </main>
-    </body>
-  </html>
+  <Shell title="Roles · Reeve" htmx={false} bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <main class="mx-auto max-w-4xl px-4 py-8">
+      <header class="flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">Agent roles</h1>
+        <span class="text-sm text-stone-500">Signed in as {operatorName}</span>
+      </header>
+      {archetype ? <VerticalBanner archetype={archetype} /> : null}
+      <p class="mt-4 text-sm text-stone-600">
+        Each role declares three things: <span class="font-medium">tools</span> it can call to read
+        state, <span class="font-medium">actions</span> it can propose for your review, and{' '}
+        <span class="font-medium">constraints</span> that categorically limit it. Read actions never
+        change anything; write actions are gated by the hypervisor and queue for your approval.
+      </p>
+      <div class="mt-6 space-y-6">
+        {roles.map((role) => (
+          <RoleCard key={role.id} role={role} />
+        ))}
+      </div>
+    </main>
+  </Shell>
 );
 
 // Banner block at the top of /operator/roles showing the tenant's

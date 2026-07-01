@@ -35,6 +35,7 @@ import {
   type TenantPublicProfile,
   getPublishedProfileBySlug,
 } from '../../persistence/tenant-public-profiles.js';
+import { Shell } from '../design/shell.js';
 import { type SubmitBookingArgs, submitBookingRequest } from './booking-submit.js';
 import { validateBookingForm } from './booking-validate.js';
 
@@ -304,7 +305,7 @@ interface BookingPageProps {
   readonly submitted?: SubmittedRedisplay;
 }
 
-const BookingPage: FC<BookingPageProps> = (props) => {
+export const BookingPage: FC<BookingPageProps> = (props) => {
   const errorMap = new Map<string, string>();
   for (const err of props.errors ?? []) {
     switch (err.kind) {
@@ -328,160 +329,159 @@ const BookingPage: FC<BookingPageProps> = (props) => {
   }
   const sub = props.submitted;
   return (
-    <html lang="en">
-      <head>
-        <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>Request a booking — {props.tenantName}</title>
-        <meta name="description" content={`Request a booking with ${props.tenantName}.`} />
-        <meta name="robots" content="noindex,nofollow" />
-        <link rel="canonical" href={`${props.baseUrl}/book/${props.slug}`} />
-        <script src="https://cdn.tailwindcss.com" />
-      </head>
-      <body class="bg-stone-50 text-stone-900 font-sans">
-        <main class="mx-auto max-w-xl p-6">
-          <header class="mb-6">
-            <h1 class="text-2xl font-semibold">Request a booking with {props.tenantName}</h1>
-            <p class="mt-1 text-sm text-stone-600">
-              {props.tenantName} reviews each request and gets back to you. Submitting this form
-              doesn't confirm a booking — it sends a request.
-            </p>
-          </header>
-          {errorMap.size > 0 ? (
-            <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">
-              Please fix the marked fields below.
-            </div>
-          ) : null}
-          <form method="post" action={`/book/${props.slug}`} class="space-y-4">
-            {/* Honeypot — keep label-less + hidden. Real browsers leave empty; bots fill it. */}
-            <div style="position: absolute; left: -9999px; opacity: 0;" aria-hidden="true">
-              <label>
-                Website
-                <input type="text" name="website" autocomplete="off" tabindex={-1} />
-              </label>
-            </div>
+    <Shell
+      title={`Request a booking — ${props.tenantName}`}
+      htmx={false}
+      head={
+        <>
+          <meta name="description" content={`Request a booking with ${props.tenantName}.`} />
+          <meta name="robots" content="noindex,nofollow" />
+          <link rel="canonical" href={`${props.baseUrl}/book/${props.slug}`} />
+        </>
+      }
+    >
+      <main class="mx-auto max-w-xl p-6">
+        <header class="mb-6">
+          <h1 class="text-2xl font-semibold">Request a booking with {props.tenantName}</h1>
+          <p class="mt-1 text-sm text-stone-600">
+            {props.tenantName} reviews each request and gets back to you. Submitting this form
+            doesn't confirm a booking — it sends a request.
+          </p>
+        </header>
+        {errorMap.size > 0 ? (
+          <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">
+            Please fix the marked fields below.
+          </div>
+        ) : null}
+        <form method="post" action={`/book/${props.slug}`} class="space-y-4">
+          {/* Honeypot — keep label-less + hidden. Real browsers leave empty; bots fill it. */}
+          <div style="position: absolute; left: -9999px; opacity: 0;" aria-hidden="true">
+            <label>
+              Website
+              <input type="text" name="website" autocomplete="off" tabindex={-1} />
+            </label>
+          </div>
+          <div>
+            <label class="block text-sm font-medium" for="service">
+              Service
+            </label>
+            <select
+              id="service"
+              name="service"
+              class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
+            >
+              <option value="">Other / not sure</option>
+              {props.services.map((s) => (
+                <option key={s.name} value={s.name} selected={sub?.service === s.name}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label class="block text-sm font-medium" for="preferred_window_text">
+              When works for you?
+            </label>
+            <input
+              id="preferred_window_text"
+              name="preferred_window_text"
+              value={sub?.preferredWindow ?? ''}
+              placeholder="Tue afternoon, this weekend, ASAP, …"
+              class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
+            />
+          </div>
+          <div>
+            <label class="block text-sm font-medium" for="name">
+              Your name
+            </label>
+            <input
+              id="name"
+              name="name"
+              required
+              value={sub?.name ?? ''}
+              class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
+            />
+            {errorMap.has('name') ? (
+              <p class="mt-1 text-xs text-red-700">{errorMap.get('name')}</p>
+            ) : null}
+          </div>
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <label class="block text-sm font-medium" for="service">
-                Service
-              </label>
-              <select
-                id="service"
-                name="service"
-                class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
-              >
-                <option value="">Other / not sure</option>
-                {props.services.map((s) => (
-                  <option key={s.name} value={s.name} selected={sub?.service === s.name}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label class="block text-sm font-medium" for="preferred_window_text">
-                When works for you?
+              <label class="block text-sm font-medium" for="email">
+                Email
               </label>
               <input
-                id="preferred_window_text"
-                name="preferred_window_text"
-                value={sub?.preferredWindow ?? ''}
-                placeholder="Tue afternoon, this weekend, ASAP, …"
+                id="email"
+                name="email"
+                type="email"
+                value={sub?.email ?? ''}
                 class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
               />
-            </div>
-            <div>
-              <label class="block text-sm font-medium" for="name">
-                Your name
-              </label>
-              <input
-                id="name"
-                name="name"
-                required
-                value={sub?.name ?? ''}
-                class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
-              />
-              {errorMap.has('name') ? (
-                <p class="mt-1 text-xs text-red-700">{errorMap.get('name')}</p>
+              {errorMap.has('email') ? (
+                <p class="mt-1 text-xs text-red-700">{errorMap.get('email')}</p>
               ) : null}
             </div>
-            <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div>
-                <label class="block text-sm font-medium" for="email">
-                  Email
-                </label>
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  value={sub?.email ?? ''}
-                  class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
-                />
-                {errorMap.has('email') ? (
-                  <p class="mt-1 text-xs text-red-700">{errorMap.get('email')}</p>
-                ) : null}
-              </div>
-              <div>
-                <label class="block text-sm font-medium" for="phone">
-                  Phone
-                </label>
-                <input
-                  id="phone"
-                  name="phone"
-                  value={sub?.phone ?? ''}
-                  class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
-                />
-                {errorMap.has('phone') ? (
-                  <p class="mt-1 text-xs text-red-700">{errorMap.get('phone')}</p>
-                ) : null}
-              </div>
-            </div>
-            <p class="text-xs text-stone-500">
-              At least one of email or phone is required so {props.tenantName} can reach you.
-            </p>
             <div>
-              <label class="block text-sm font-medium" for="notes">
-                Anything else we should know?
+              <label class="block text-sm font-medium" for="phone">
+                Phone
               </label>
-              <textarea
-                id="notes"
-                name="notes"
-                rows={4}
+              <input
+                id="phone"
+                name="phone"
+                value={sub?.phone ?? ''}
                 class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
-              >
-                {sub?.notes ?? ''}
-              </textarea>
+              />
+              {errorMap.has('phone') ? (
+                <p class="mt-1 text-xs text-red-700">{errorMap.get('phone')}</p>
+              ) : null}
             </div>
-            <button
-              type="submit"
-              class="rounded bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
+          </div>
+          <p class="text-xs text-stone-500">
+            At least one of email or phone is required so {props.tenantName} can reach you.
+          </p>
+          <div>
+            <label class="block text-sm font-medium" for="notes">
+              Anything else we should know?
+            </label>
+            <textarea
+              id="notes"
+              name="notes"
+              rows={4}
+              class="mt-1 w-full rounded border border-stone-300 bg-white px-2 py-1 text-sm"
             >
-              Send request
-            </button>
-          </form>
-          {props.contactPhone || props.contactEmail ? (
-            <footer class="mt-6 border-t border-stone-200 pt-4 text-sm text-stone-600">
-              <p>Prefer to reach out directly?</p>
-              <ul class="mt-2 space-y-1">
-                {props.contactPhone ? (
-                  <li>
-                    <a class="underline" href={`tel:${props.contactPhone}`}>
-                      {props.contactPhone}
-                    </a>
-                  </li>
-                ) : null}
-                {props.contactEmail ? (
-                  <li>
-                    <a class="underline" href={`mailto:${props.contactEmail}`}>
-                      {props.contactEmail}
-                    </a>
-                  </li>
-                ) : null}
-              </ul>
-            </footer>
-          ) : null}
-        </main>
-      </body>
-    </html>
+              {sub?.notes ?? ''}
+            </textarea>
+          </div>
+          <button
+            type="submit"
+            class="rounded bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
+          >
+            Send request
+          </button>
+        </form>
+        {props.contactPhone || props.contactEmail ? (
+          <footer class="mt-6 border-t border-stone-200 pt-4 text-sm text-stone-600">
+            <p>Prefer to reach out directly?</p>
+            <ul class="mt-2 space-y-1">
+              {props.contactPhone ? (
+                <li>
+                  <a class="underline" href={`tel:${props.contactPhone}`}>
+                    {props.contactPhone}
+                  </a>
+                </li>
+              ) : null}
+              {props.contactEmail ? (
+                <li>
+                  <a class="underline" href={`mailto:${props.contactEmail}`}>
+                    {props.contactEmail}
+                  </a>
+                </li>
+              ) : null}
+            </ul>
+          </footer>
+        ) : null}
+      </main>
+    </Shell>
   );
 };
 
@@ -493,43 +493,39 @@ const ThanksPage: FC<{
 }> = ({ slug, tenantName, contactPhone, contactEmail }) => {
   void slug;
   return (
-    <html lang="en">
-      <head>
-        <meta charSet="utf-8" />
-        <title>Request received — {tenantName}</title>
-        <meta name="robots" content="noindex,nofollow" />
-        <script src="https://cdn.tailwindcss.com" />
-      </head>
-      <body class="bg-stone-50 text-stone-900 font-sans">
-        <main class="mx-auto max-w-xl p-8">
-          <h1 class="text-2xl font-semibold">Thanks — your request is in.</h1>
-          <p class="mt-3 text-sm text-stone-700">
-            {tenantName} typically gets back to booking requests within a couple business days. If
-            you need something more urgent, reach out directly:
-          </p>
-          {contactPhone || contactEmail ? (
-            <ul class="mt-3 space-y-1 text-sm">
-              {contactPhone ? (
-                <li>
-                  Call{' '}
-                  <a class="underline" href={`tel:${contactPhone}`}>
-                    {contactPhone}
-                  </a>
-                </li>
-              ) : null}
-              {contactEmail ? (
-                <li>
-                  Email{' '}
-                  <a class="underline" href={`mailto:${contactEmail}`}>
-                    {contactEmail}
-                  </a>
-                </li>
-              ) : null}
-            </ul>
-          ) : null}
-        </main>
-      </body>
-    </html>
+    <Shell
+      title={`Request received — ${tenantName}`}
+      htmx={false}
+      head={<meta name="robots" content="noindex,nofollow" />}
+    >
+      <main class="mx-auto max-w-xl p-8">
+        <h1 class="text-2xl font-semibold">Thanks — your request is in.</h1>
+        <p class="mt-3 text-sm text-stone-700">
+          {tenantName} typically gets back to booking requests within a couple business days. If you
+          need something more urgent, reach out directly:
+        </p>
+        {contactPhone || contactEmail ? (
+          <ul class="mt-3 space-y-1 text-sm">
+            {contactPhone ? (
+              <li>
+                Call{' '}
+                <a class="underline" href={`tel:${contactPhone}`}>
+                  {contactPhone}
+                </a>
+              </li>
+            ) : null}
+            {contactEmail ? (
+              <li>
+                Email{' '}
+                <a class="underline" href={`mailto:${contactEmail}`}>
+                  {contactEmail}
+                </a>
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
+      </main>
+    </Shell>
   );
 };
 

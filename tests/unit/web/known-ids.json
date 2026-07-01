@@ -1,0 +1,47 @@
+{
+  "_comment": "FROZEN Phase-0 fixture (design-system plan 05). Enumerates every htmx swap-target id and every form-field id across the server-rendered web surface (src/web). The design-shell Phase-1 refactor moves each page's body content VERBATIM into the shared <Shell>, so every id below MUST still be present afterwards. known-ids.test.ts fails if any disappears from source — this is the hard zero-pixel guard, because htmx behavior depends on these ids not changing.",
+  "hxTargets": [
+    "#analyses-thread",
+    "#chain-status",
+    "#chat-thread",
+    "#delete-result",
+    "#inbox-section",
+    "#onboarding-shell",
+    "#public-profile-form",
+    "#team-section",
+    "#tenant-rows",
+    "#voice-profile-section"
+  ],
+  "elementIds": [
+    "analyses-thread",
+    "chain-status",
+    "chat-thread",
+    "dashboard-bell",
+    "delete-result",
+    "inbox-section",
+    "notification-prefs-section",
+    "onboarding-shell",
+    "public-profile-form",
+    "queue-list",
+    "team-section",
+    "tenant-rows",
+    "voice-profile-section"
+  ],
+  "formFieldIds": [
+    "contact_email",
+    "contact_phone",
+    "description",
+    "email",
+    "faqs",
+    "hours_text",
+    "name",
+    "notes",
+    "phone",
+    "preferred_window_text",
+    "service",
+    "services",
+    "slug",
+    "tagline"
+  ],
+  "dynamicIdHelpers": ["cardId(", "ticketCardId(", "rowId(", "cellId"]
+}

@@ -244,6 +244,25 @@ module.exports = {
       to: { path: '^src/adapters/', dependencyTypesNot: ['type-only'] },
     },
     {
+      name: 'design-pure-presentation',
+      comment:
+        'src/web/design/** is the governed styling namespace (the shared Shell ' +
+        'now; tokens/contracts/rules in later phases of plan 05). It is pure ' +
+        'presentation over domain types and may runtime-import ONLY domain/ and ' +
+        'other design/ modules (plus external framework types like hono/jsx). It ' +
+        'must NEVER runtime-import adapters|agents|jobs|persistence|hypervisor|' +
+        'signet|apprentice|factory, nor any OTHER web/ module — the Shell is the ' +
+        'ROOT that pages import, not the reverse. Type-only edges are ' +
+        'compile-erased and permitted.',
+      severity: 'error',
+      from: { path: '^src/web/design/' },
+      to: {
+        path: '^src/',
+        pathNot: '^src/(domain|web/design)/',
+        dependencyTypesNot: ['type-only'],
+      },
+    },
+    {
       name: 'factory-not-web',
       comment:
         'factory/ is the software-factory control plane (plan 06): jobs-like / ' +

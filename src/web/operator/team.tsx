@@ -45,6 +45,7 @@ import {
 import { getTenantById } from '../../persistence/tenants.js';
 import { sendInviteEmail } from '../auth/invite-email.js';
 import { requireRole } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 export interface TeamRoutesConfig {
   readonly emailSender: EmailSender;
@@ -449,31 +450,23 @@ interface TeamSectionProps {
   readonly banner?: { success?: string; error?: string };
 }
 
-const TeamPage: FC<Omit<TeamSectionProps, 'banner'>> = (props) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <title>Team · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@1.9.10" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-3xl p-8">
-        <header class="mb-6 flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Team</h1>
-          <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-            ← dashboard
-          </a>
-        </header>
-        <p class="mb-6 text-sm text-stone-600">
-          Invite teammates and manage their roles. Only the tenant owner sees this page.
-        </p>
-        <section id="team-section">
-          <TeamSection {...props} />
-        </section>
-      </main>
-    </body>
-  </html>
+export const TeamPage: FC<Omit<TeamSectionProps, 'banner'>> = (props) => (
+  <Shell title="Team · Reeve" htmx="1.9.10">
+    <main class="mx-auto max-w-3xl p-8">
+      <header class="mb-6 flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">Team</h1>
+        <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
+          ← dashboard
+        </a>
+      </header>
+      <p class="mb-6 text-sm text-stone-600">
+        Invite teammates and manage their roles. Only the tenant owner sees this page.
+      </p>
+      <section id="team-section">
+        <TeamSection {...props} />
+      </section>
+    </main>
+  </Shell>
 );
 
 const TeamSection: FC<TeamSectionProps> = ({ operators, invites, currentOperatorId, banner }) => {

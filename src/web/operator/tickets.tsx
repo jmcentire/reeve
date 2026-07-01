@@ -27,6 +27,7 @@ import {
   updateTicketStatus,
 } from '../../persistence/tickets.js';
 import { requireAuth, requireRole } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 // Tickets are operator work items (follow-ups, reminders, parts orders).
 // Creating and mutating them is a work-shaped action, so the mutation
@@ -210,77 +211,68 @@ function formatDate(d: Date | null): string {
 
 // ---- Components ----
 
-const TicketsPage: FC<{
+export const TicketsPage: FC<{
   tickets: readonly Ticket[];
   operatorName: string;
   operatorRole: OperatorRole;
   currentFilter: TicketStatus | null;
 }> = ({ tickets, operatorName, operatorRole, currentFilter }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>Tickets · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@2.0.3" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto max-w-4xl px-4 py-8">
-        <header class="flex items-baseline justify-between">
-          <div>
-            <h1 class="text-2xl font-semibold">Tickets</h1>
-            <p class="mt-1 text-sm text-stone-600">
-              Follow-ups, reminders, and parts orders. Things that aren't a draftable reply but
-              still need your attention.
-            </p>
-          </div>
-          <span class="text-sm text-stone-500">
-            Signed in as {operatorName} · {operatorRole.replace('_', ' ')}
-          </span>
-        </header>
-
-        <div class="mt-6 flex items-center gap-3">
-          <FilterLink filter={null} current={currentFilter} label="All" />
-          <FilterLink filter="open" current={currentFilter} label="Open" />
-          <FilterLink filter="in_progress" current={currentFilter} label="In progress" />
-          <FilterLink filter="done" current={currentFilter} label="Done" />
-          <FilterLink filter="cancelled" current={currentFilter} label="Cancelled" />
-          <span class="ml-auto">
-            <a
-              href="/operator/tickets/new"
-              class="inline-block rounded-md bg-stone-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-stone-800"
-            >
-              New ticket
-            </a>
-          </span>
-        </div>
-
-        {tickets.length === 0 ? (
-          <p class="mt-8 text-center text-sm italic text-stone-500">
-            No tickets {currentFilter ? `with status "${statusLabel(currentFilter)}"` : 'yet'}.
+  <Shell title="Tickets · Reeve" htmx="2.0.3" bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <main class="mx-auto max-w-4xl px-4 py-8">
+      <header class="flex items-baseline justify-between">
+        <div>
+          <h1 class="text-2xl font-semibold">Tickets</h1>
+          <p class="mt-1 text-sm text-stone-600">
+            Follow-ups, reminders, and parts orders. Things that aren't a draftable reply but still
+            need your attention.
           </p>
-        ) : (
-          <ul class="mt-6 flex flex-col gap-3">
-            {tickets.map((t) => (
-              <li key={t.id} id={ticketCardId(t.id)}>
-                <TicketCard ticket={t} role={operatorRole} />
-              </li>
-            ))}
-          </ul>
-        )}
+        </div>
+        <span class="text-sm text-stone-500">
+          Signed in as {operatorName} · {operatorRole.replace('_', ' ')}
+        </span>
+      </header>
 
-        <p class="mt-8 text-xs text-stone-500">
-          <a href="/operator/dashboard" class="hover:underline">
-            ← Dashboard
+      <div class="mt-6 flex items-center gap-3">
+        <FilterLink filter={null} current={currentFilter} label="All" />
+        <FilterLink filter="open" current={currentFilter} label="Open" />
+        <FilterLink filter="in_progress" current={currentFilter} label="In progress" />
+        <FilterLink filter="done" current={currentFilter} label="Done" />
+        <FilterLink filter="cancelled" current={currentFilter} label="Cancelled" />
+        <span class="ml-auto">
+          <a
+            href="/operator/tickets/new"
+            class="inline-block rounded-md bg-stone-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-stone-800"
+          >
+            New ticket
           </a>
-          {' · '}
-          <a href="/operator/review-queue" class="hover:underline">
-            Review queue
-          </a>
+        </span>
+      </div>
+
+      {tickets.length === 0 ? (
+        <p class="mt-8 text-center text-sm italic text-stone-500">
+          No tickets {currentFilter ? `with status "${statusLabel(currentFilter)}"` : 'yet'}.
         </p>
-      </main>
-    </body>
-  </html>
+      ) : (
+        <ul class="mt-6 flex flex-col gap-3">
+          {tickets.map((t) => (
+            <li key={t.id} id={ticketCardId(t.id)}>
+              <TicketCard ticket={t} role={operatorRole} />
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <p class="mt-8 text-xs text-stone-500">
+        <a href="/operator/dashboard" class="hover:underline">
+          ← Dashboard
+        </a>
+        {' · '}
+        <a href="/operator/review-queue" class="hover:underline">
+          Review queue
+        </a>
+      </p>
+    </main>
+  </Shell>
 );
 
 const FilterLink: FC<{
@@ -390,79 +382,71 @@ const CancelButton: FC<{ ticketId: TicketId }> = ({ ticketId }) => (
 );
 
 const NewTicketPage: FC<{ operatorName: string }> = ({ operatorName }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>New ticket · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto max-w-2xl px-4 py-8">
-        <header class="flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">New ticket</h1>
-          <span class="text-sm text-stone-500">{operatorName}</span>
-        </header>
-        <form action="/operator/tickets" method="post" class="mt-6 flex flex-col gap-4">
+  <Shell title="New ticket · Reeve" htmx={false} bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <main class="mx-auto max-w-2xl px-4 py-8">
+      <header class="flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">New ticket</h1>
+        <span class="text-sm text-stone-500">{operatorName}</span>
+      </header>
+      <form action="/operator/tickets" method="post" class="mt-6 flex flex-col gap-4">
+        <label class="flex flex-col gap-1">
+          <span class="text-sm font-medium text-stone-700">Title</span>
+          <input
+            type="text"
+            name="title"
+            required
+            maxLength={200}
+            class="rounded-md border border-stone-300 px-3 py-2 text-base"
+            placeholder="Follow up with Bob about water-heater warranty"
+          />
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="text-sm font-medium text-stone-700">Description</span>
+          <textarea
+            name="description"
+            rows={4}
+            class="rounded-md border border-stone-300 px-3 py-2 text-sm"
+            placeholder="Optional context: customer name, prior conversation, what to check, who to call."
+          />
+        </label>
+        <div class="grid grid-cols-2 gap-4">
           <label class="flex flex-col gap-1">
-            <span class="text-sm font-medium text-stone-700">Title</span>
+            <span class="text-sm font-medium text-stone-700">Priority</span>
+            <select name="priority" class="rounded-md border border-stone-300 px-3 py-2 text-sm">
+              <option value="low">Low</option>
+              <option value="medium" selected>
+                Medium
+              </option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="text-sm font-medium text-stone-700">Due date</span>
             <input
-              type="text"
-              name="title"
-              required
-              maxLength={200}
-              class="rounded-md border border-stone-300 px-3 py-2 text-base"
-              placeholder="Follow up with Bob about water-heater warranty"
-            />
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="text-sm font-medium text-stone-700">Description</span>
-            <textarea
-              name="description"
-              rows={4}
+              type="date"
+              name="due_date"
               class="rounded-md border border-stone-300 px-3 py-2 text-sm"
-              placeholder="Optional context: customer name, prior conversation, what to check, who to call."
             />
           </label>
-          <div class="grid grid-cols-2 gap-4">
-            <label class="flex flex-col gap-1">
-              <span class="text-sm font-medium text-stone-700">Priority</span>
-              <select name="priority" class="rounded-md border border-stone-300 px-3 py-2 text-sm">
-                <option value="low">Low</option>
-                <option value="medium" selected>
-                  Medium
-                </option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </select>
-            </label>
-            <label class="flex flex-col gap-1">
-              <span class="text-sm font-medium text-stone-700">Due date</span>
-              <input
-                type="date"
-                name="due_date"
-                class="rounded-md border border-stone-300 px-3 py-2 text-sm"
-              />
-            </label>
-          </div>
-          <div class="flex items-center gap-2">
-            <button
-              type="submit"
-              class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
-            >
-              Create ticket
-            </button>
-            <a
-              href="/operator/tickets"
-              class="rounded-md border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
-            >
-              Cancel
-            </a>
-          </div>
-        </form>
-      </main>
-    </body>
-  </html>
+        </div>
+        <div class="flex items-center gap-2">
+          <button
+            type="submit"
+            class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
+          >
+            Create ticket
+          </button>
+          <a
+            href="/operator/tickets"
+            class="rounded-md border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+          >
+            Cancel
+          </a>
+        </div>
+      </form>
+    </main>
+  </Shell>
 );
 
 const TicketDetailPage: FC<{
@@ -470,78 +454,73 @@ const TicketDetailPage: FC<{
   operatorName: string;
   operatorRole: OperatorRole;
 }> = ({ ticket, operatorName, operatorRole }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>{ticket.title} · Tickets · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@2.0.3" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto max-w-3xl px-4 py-8">
-        <p class="text-xs text-stone-500">
-          <a href="/operator/tickets" class="hover:underline">
-            ← Tickets
-          </a>
-          {' · '}
-          {operatorName} · {operatorRole.replace('_', ' ')}
-        </p>
-        <div class="mt-3" id={ticketCardId(ticket.id)}>
-          <TicketCard ticket={ticket} role={operatorRole} />
-        </div>
+  <Shell
+    title={`${ticket.title} · Tickets · Reeve`}
+    htmx="2.0.3"
+    bodyClass="bg-stone-50 text-stone-900 antialiased"
+  >
+    <main class="mx-auto max-w-3xl px-4 py-8">
+      <p class="text-xs text-stone-500">
+        <a href="/operator/tickets" class="hover:underline">
+          ← Tickets
+        </a>
+        {' · '}
+        {operatorName} · {operatorRole.replace('_', ' ')}
+      </p>
+      <div class="mt-3" id={ticketCardId(ticket.id)}>
+        <TicketCard ticket={ticket} role={operatorRole} />
+      </div>
 
-        <section class="mt-6 grid grid-cols-2 gap-4 rounded-lg border border-stone-200 bg-white p-4 text-sm">
-          <div>
+      <section class="mt-6 grid grid-cols-2 gap-4 rounded-lg border border-stone-200 bg-white p-4 text-sm">
+        <div>
+          <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+            Created
+          </span>
+          <span class="text-stone-900">
+            {ticket.createdAt.toISOString().slice(0, 16).replace('T', ' ')}
+          </span>
+        </div>
+        <div>
+          <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+            Updated
+          </span>
+          <span class="text-stone-900">
+            {ticket.updatedAt.toISOString().slice(0, 16).replace('T', ' ')}
+          </span>
+        </div>
+        <div>
+          <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+            Owner
+          </span>
+          <span class="text-stone-900">{ticket.ownerId ?? 'unassigned'}</span>
+        </div>
+        <div>
+          <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
+            Customer
+          </span>
+          <span class="text-stone-900">{ticket.customerId ?? '—'}</span>
+        </div>
+        {ticket.completedAt ? (
+          <div class="col-span-2">
             <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
-              Created
+              Completed
             </span>
             <span class="text-stone-900">
-              {ticket.createdAt.toISOString().slice(0, 16).replace('T', ' ')}
+              {ticket.completedAt.toISOString().slice(0, 16).replace('T', ' ')}
             </span>
           </div>
-          <div>
+        ) : null}
+        {ticket.cancellationReason ? (
+          <div class="col-span-2">
             <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
-              Updated
+              Cancellation reason
             </span>
-            <span class="text-stone-900">
-              {ticket.updatedAt.toISOString().slice(0, 16).replace('T', ' ')}
-            </span>
+            <span class="text-stone-900">{ticket.cancellationReason}</span>
           </div>
-          <div>
-            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
-              Owner
-            </span>
-            <span class="text-stone-900">{ticket.ownerId ?? 'unassigned'}</span>
-          </div>
-          <div>
-            <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
-              Customer
-            </span>
-            <span class="text-stone-900">{ticket.customerId ?? '—'}</span>
-          </div>
-          {ticket.completedAt ? (
-            <div class="col-span-2">
-              <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
-                Completed
-              </span>
-              <span class="text-stone-900">
-                {ticket.completedAt.toISOString().slice(0, 16).replace('T', ' ')}
-              </span>
-            </div>
-          ) : null}
-          {ticket.cancellationReason ? (
-            <div class="col-span-2">
-              <span class="block text-xs font-medium uppercase tracking-wide text-stone-500">
-                Cancellation reason
-              </span>
-              <span class="text-stone-900">{ticket.cancellationReason}</span>
-            </div>
-          ) : null}
-        </section>
-      </main>
-    </body>
-  </html>
+        ) : null}
+      </section>
+    </main>
+  </Shell>
 );
 
 const NotFoundFragment: FC = () => (

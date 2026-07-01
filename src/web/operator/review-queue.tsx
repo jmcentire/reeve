@@ -27,6 +27,7 @@ import {
 } from '../../persistence/actions.js';
 import { activatePricingModelFromAction } from '../../persistence/pricing-models.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 export function reviewQueueRoutes(): Hono {
   const app = new Hono();
@@ -188,43 +189,38 @@ export function reviewQueueRoutes(): Hono {
   return app;
 }
 
-const ReviewQueuePage: FC<{
+export const ReviewQueuePage: FC<{
   actions: readonly Action[];
   operatorName: string;
   operatorRole: OperatorRole;
   viewerOperatorId: OperatorId;
 }> = ({ actions, operatorName, operatorRole, viewerOperatorId }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <title>Review queue · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@2.0.3" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 antialiased">
-      <main class="mx-auto max-w-3xl px-4 py-8">
-        <header class="flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Review queue</h1>
-          <span class="text-sm text-stone-500">
-            Signed in as {operatorName} · {operatorRole.replace('_', ' ')}
-          </span>
-        </header>
-        <p class="mt-1 text-sm text-stone-600">
-          {actions.length === 0
-            ? 'Nothing pending in your queue.'
-            : `${actions.length} pending action${actions.length === 1 ? '' : 's'}.`}
-        </p>
-        <ul class="mt-6 flex flex-col gap-3" id="queue-list">
-          {actions.map((a) => (
-            <li key={a.id} id={cardId(a.id)}>
-              <ActionCard action={a} role={operatorRole} viewerOperatorId={viewerOperatorId} />
-            </li>
-          ))}
-        </ul>
-      </main>
-    </body>
-  </html>
+  <Shell
+    title="Review queue · Reeve"
+    htmx="2.0.3"
+    bodyClass="bg-stone-50 text-stone-900 antialiased"
+  >
+    <main class="mx-auto max-w-3xl px-4 py-8">
+      <header class="flex items-baseline justify-between">
+        <h1 class="text-2xl font-semibold">Review queue</h1>
+        <span class="text-sm text-stone-500">
+          Signed in as {operatorName} · {operatorRole.replace('_', ' ')}
+        </span>
+      </header>
+      <p class="mt-1 text-sm text-stone-600">
+        {actions.length === 0
+          ? 'Nothing pending in your queue.'
+          : `${actions.length} pending action${actions.length === 1 ? '' : 's'}.`}
+      </p>
+      <ul class="mt-6 flex flex-col gap-3" id="queue-list">
+        {actions.map((a) => (
+          <li key={a.id} id={cardId(a.id)}>
+            <ActionCard action={a} role={operatorRole} viewerOperatorId={viewerOperatorId} />
+          </li>
+        ))}
+      </ul>
+    </main>
+  </Shell>
 );
 
 const ActionCard: FC<{

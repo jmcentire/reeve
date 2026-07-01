@@ -18,6 +18,7 @@ import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
 import { verifyEventChain } from '../../persistence/event-chain.js';
 import { requireAuth } from '../auth/middleware.js';
+import { Shell } from '../design/shell.js';
 
 export function auditChainRoutes(): Hono {
   const app = new Hono();
@@ -55,38 +56,30 @@ const NotPermitted: FC = () => (
 );
 
 const ChainPage: FC<{ readonly operatorName: string }> = ({ operatorName }) => (
-  <html lang="en">
-    <head>
-      <meta charSet="utf-8" />
-      <title>Audit chain · Reeve</title>
-      <script src="https://cdn.tailwindcss.com" />
-      <script src="https://unpkg.com/htmx.org@1.9.10" />
-    </head>
-    <body class="bg-stone-50 text-stone-900 font-sans">
-      <main class="mx-auto max-w-2xl p-8">
-        <h1 class="text-2xl font-semibold">Audit chain</h1>
-        <p class="mt-1 text-sm text-stone-600">
-          Signed in as {operatorName}. Every event written to the audit log records the SHA-256 hash
-          of its predecessor and its own hash. The verifier walks the chain and recomputes; any
-          mismatch flags tampering.
-        </p>
-        <div class="mt-6">
-          <button
-            type="button"
-            class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
-            hx-post="/operator/audit-chain/verify"
-            hx-target="#chain-status"
-            hx-swap="innerHTML"
-          >
-            Verify audit chain
-          </button>
-        </div>
-        <section id="chain-status" class="mt-6">
-          <p class="text-sm text-stone-500">No verification run yet.</p>
-        </section>
-      </main>
-    </body>
-  </html>
+  <Shell title="Audit chain · Reeve" htmx="1.9.10">
+    <main class="mx-auto max-w-2xl p-8">
+      <h1 class="text-2xl font-semibold">Audit chain</h1>
+      <p class="mt-1 text-sm text-stone-600">
+        Signed in as {operatorName}. Every event written to the audit log records the SHA-256 hash
+        of its predecessor and its own hash. The verifier walks the chain and recomputes; any
+        mismatch flags tampering.
+      </p>
+      <div class="mt-6">
+        <button
+          type="button"
+          class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
+          hx-post="/operator/audit-chain/verify"
+          hx-target="#chain-status"
+          hx-swap="innerHTML"
+        >
+          Verify audit chain
+        </button>
+      </div>
+      <section id="chain-status" class="mt-6">
+        <p class="text-sm text-stone-500">No verification run yet.</p>
+      </section>
+    </main>
+  </Shell>
 );
 
 const ChainStatus: FC<{
