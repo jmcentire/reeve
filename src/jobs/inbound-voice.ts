@@ -21,6 +21,7 @@
 // Live conversation (Sprint 3f) lands a sibling orchestrator and a
 // different state machine.
 
+import { readCappedBytes, ssrfSafeFetch } from '../adapters/net/ssrf-safe-fetch.js';
 import type {
   InboundVoiceCallInitiated,
   InboundVoiceRecordingSaved,
@@ -43,6 +44,11 @@ import {
   recordCallInitiated,
 } from '../persistence/voice-calls.js';
 import type { ObjectStorage } from '../storage/r2.js';
+
+// Hard cap on a downloaded voicemail recording. Voicemails are short;
+// this bounds memory and rejects an absurdly large body (throwing
+// ResponseTooLargeError) rather than silently truncating audio.
+const MAX_RECORDING_BYTES = 50 * 1024 * 1024;
 
 export interface VoicemailGreetingProvider {
   // Returns the greeting text the adapter should TTS when the voicemail
@@ -128,7 +134,6 @@ export async function ingestRecordingSaved(
   args: IngestRecordingSavedArgs,
 ): Promise<IngestRecordingSavedResult> {
   const { tenantId, event } = args;
-  const fetchImpl = args.fetchImpl ?? fetch;
 
   const existing = await findVoiceCall(tenantId, event.callId);
   if (!existing) {
@@ -149,13 +154,24 @@ export async function ingestRecordingSaved(
   // recordings without auth from a one-time URL embedded in the
   // webhook; for production we'd want a longer-running fetch with
   // retry, but v0 voicemails are small.
-  const response = await fetchImpl(event.recordingUrl);
+  //
+  // The recording URL is external input (webhook payload), so download it
+  // through the SSRF-safe fetch: scheme allowlist + DNS range-deny +
+  // manual redirect re-validation (a 3xx to an internal host is rejected,
+  // not followed), and stream the body under a hard byte cap instead of
+  // buffering an unbounded arrayBuffer. Production (no injected transport)
+  // uses the pinned node:http(s) path with the real-DNS guard on; only a
+  // test that injects a transport forwards skipDnsGuard, so the DNS guard is
+  // NEVER disabled in production regardless of transport injection.
+  const response = await ssrfSafeFetch(event.recordingUrl, {
+    ...(args.fetchImpl ? { fetchImpl: args.fetchImpl, skipDnsGuard: true } : {}),
+  });
   if (!response.ok) {
     throw new Error(
       `inbound voice: failed to fetch recording (HTTP ${response.status}) from Telnyx`,
     );
   }
-  const buf = new Uint8Array(await response.arrayBuffer());
+  const buf = await readCappedBytes(response, MAX_RECORDING_BYTES);
   const stored = await args.storage.putRecording({
     tenantId,
     customerId: existing.customerId,

@@ -126,6 +126,90 @@ describe('renderJsonLd', () => {
     const parsed = JSON.parse(ld) as Record<string, unknown>;
     expect(parsed.openingHours).toBe('Mon-Fri 8-5');
   });
+
+  // The JSON-LD is embedded verbatim in an inline <script> via
+  // dangerouslySetInnerHTML. A field carrying a </script> breakout must
+  // not survive as literal HTML in the emitted string. (DeepSec SEQ6.)
+  it('escapes a </script> breakout so no literal </script> survives', () => {
+    const payload = '</script><script>alert(1)</script>';
+    const profile = makeProfile({ tagline: payload });
+    const ld = renderJsonLd({
+      profile,
+      tenantName: "Bob's Plumbing",
+      ...EMPTY_CONTACT,
+      baseUrl: BASE,
+    });
+    // No character that can start/close an HTML tag remains literal.
+    expect(ld).not.toContain('</script>');
+    expect(ld).not.toContain('<');
+    expect(ld).not.toContain('>');
+    // The escape sequences are present instead.
+    expect(ld).toContain('\\u003c');
+    expect(ld).toContain('\\u003e');
+    // …and it still parses back to the original object.
+    const parsed = JSON.parse(ld) as Record<string, unknown>;
+    expect(parsed.description).toBe(payload);
+  });
+
+  it('escapes raw <, &, and U+2028 in operator fields', () => {
+    const tagline = 'a < b & c';
+    const description = 'line1 line2';
+    const profile = makeProfile({ tagline, description });
+    const ld = renderJsonLd({
+      profile,
+      tenantName: '<Acme> & Co',
+      ...EMPTY_CONTACT,
+      baseUrl: BASE,
+    });
+    // No unescaped script-context-significant characters remain.
+    expect(ld).not.toContain('<');
+    expect(ld).not.toContain('>');
+    expect(ld).not.toContain('&');
+    // Raw line/paragraph separators must not remain literal — they are
+    // illegal raw inside a JS string and can break inline scripts.
+    expect(ld).not.toContain(' ');
+    expect(ld).not.toContain(' ');
+    expect(ld).toContain('\\u2028');
+    expect(ld).toContain('\\u0026');
+    // Round-trips to the exact input values.
+    const parsed = JSON.parse(ld) as Record<string, unknown>;
+    expect(parsed.name).toBe('<Acme> & Co');
+    expect(parsed.description).toBe(tagline);
+    expect(parsed.disambiguatingDescription).toBe(description);
+  });
+
+  it('escaped output parses as JSON deep-equal to the pre-escape object', () => {
+    const profile = makeProfile({
+      tagline: 'A & B < C > D   E   F',
+      description: '</script> injection & <img src=x>',
+      services: [{ name: 'Svc <1>', description: 'desc & more' }],
+      faqs: [{ question: 'Q<?>', answer: 'A & </script>' }],
+    });
+    const inputs = {
+      profile,
+      tenantName: 'Name <&>',
+      hoursText: 'Mon <9-5> & Sat',
+      contactEmail: null,
+      contactPhone: null,
+      baseUrl: BASE,
+    };
+    const ld = renderJsonLd(inputs);
+    // Reconstruct the same object the function stringifies, un-escaped,
+    // and confirm JSON.parse of the escaped output equals it.
+    const raw = ld
+      .replace(/\\u003c/g, '<')
+      .replace(/\\u003e/g, '>')
+      .replace(/\\u0026/g, '&')
+      .replace(/\\u2028/g, ' ')
+      .replace(/\\u2029/g, ' ');
+    expect(JSON.parse(ld)).toEqual(JSON.parse(raw));
+    // No literal breakout characters remain in the served string.
+    expect(ld).not.toContain('<');
+    expect(ld).not.toContain('>');
+    expect(ld).not.toContain('&');
+    expect(ld).not.toContain(' ');
+    expect(ld).not.toContain(' ');
+  });
 });
 
 describe('renderLlmsTxt', () => {

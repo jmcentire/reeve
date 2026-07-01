@@ -9,7 +9,7 @@ import type { PaymentsConnect } from '../../adapters/payments/interface.js';
 import { logger } from '../../observability/logger.js';
 import { appendAuthEvent } from '../../persistence/auth-events.js';
 import type { SignetClient } from '../../signet/interface.js';
-import { requireAuth } from './middleware.js';
+import { requireRole } from './middleware.js';
 
 export interface StripeRoutesConfig {
   readonly paymentsConnect: PaymentsConnect;
@@ -23,8 +23,12 @@ const CONNECTED_ACCOUNT_KEY = 'connected_account_id';
 export function stripeRoutes(config: StripeRoutesConfig): Hono {
   const app = new Hono();
 
+  // Stripe Connect onboarding wires the tenant's legal merchant-of-record
+  // banking account. That is an owner-only decision (the same principle
+  // operator-authority.ts encodes for policy changes), so every route in
+  // the flow is gated to owner.
   app.post('/auth/stripe/connect', async (c) => {
-    const auth = requireAuth(c);
+    const auth = requireRole(c, ['owner']);
     if (auth instanceof Response) return auth;
 
     let connectedAccountId: string;
@@ -67,7 +71,7 @@ export function stripeRoutes(config: StripeRoutesConfig): Hono {
   });
 
   app.get('/auth/stripe/refresh', async (c) => {
-    const auth = requireAuth(c);
+    const auth = requireRole(c, ['owner']);
     if (auth instanceof Response) return auth;
 
     const stored = await config.signet.get(auth.tenantId, VENDOR, CONNECTED_ACCOUNT_KEY);
@@ -83,7 +87,7 @@ export function stripeRoutes(config: StripeRoutesConfig): Hono {
   });
 
   app.get('/auth/stripe/return', async (c) => {
-    const auth = requireAuth(c);
+    const auth = requireRole(c, ['owner']);
     if (auth instanceof Response) return auth;
 
     const stored = await config.signet.get(auth.tenantId, VENDOR, CONNECTED_ACCOUNT_KEY);

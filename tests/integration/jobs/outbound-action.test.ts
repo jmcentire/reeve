@@ -40,6 +40,7 @@ import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
   createTestTenant,
+  linkedConversationFor,
   registerTestHooks,
 } from '../_helpers/db-test-fixtures.js';
 
@@ -121,13 +122,23 @@ async function approvedAction(
     email: `op-${Math.random().toString(36).slice(2, 6)}@example.com`,
     displayName: 'Op',
   });
+  // SEQ7 fail-closed: an email reply must be linked to the customer whose
+  // address it targets. Establish that linkage from the effective recipient
+  // unless the caller supplied its own conversationId.
+  let conversationId = args.conversationId;
+  if (!conversationId) {
+    const effectiveTo = (args.payloadFinal?.to ?? args.payload.to) as unknown;
+    if (typeof effectiveTo === 'string' && effectiveTo.includes('@')) {
+      conversationId = await linkedConversationFor(tenantId as never, effectiveTo);
+    }
+  }
   const action = await createAction(tenantId as never, {
     proposedBy: 'receptionist',
     actionType: 'send_email_reply',
     reviewClass: 'standard',
     confidence: 0.8,
     payload: args.payload,
-    ...(args.conversationId ? { conversationId: args.conversationId as never } : {}),
+    ...(conversationId ? { conversationId: conversationId as never } : {}),
   });
   await decideAction(tenantId as never, action.id, {
     disposition: args.payloadFinal ? 'edited' : 'approved',
@@ -358,13 +369,16 @@ describe('shipOutboundActions', () => {
       'send_payment_reminder',
     ] as const;
     for (const actionType of aliasTypes) {
+      const recipient = `${actionType}@cust.example`;
+      const conversationId = await linkedConversationFor(tenant.id, recipient);
       const action = await createAction(tenant.id, {
         proposedBy: 'receptionist',
         actionType,
         reviewClass: 'standard',
         confidence: 0.9,
+        conversationId: conversationId as never,
         payload: {
-          to: `${actionType}@cust.example`,
+          to: recipient,
           subject: `Subject for ${actionType}`,
           body: 'Body of the message.',
         },

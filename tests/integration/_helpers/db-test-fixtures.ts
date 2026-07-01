@@ -13,6 +13,8 @@ import { afterEach, beforeAll, beforeEach } from 'vitest';
 import type { Tenant, TenantId } from '../../../src/domain/types.js';
 import { tenantId as toTenantId } from '../../../src/domain/types.js';
 import { installStackAdapters } from '../../../src/observability/stack-adapters.js';
+import { createConversation } from '../../../src/persistence/conversations.js';
+import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
 import { closePool, getPool } from '../../../src/persistence/pool.js';
 import { createTenant } from '../../../src/persistence/tenants.js';
 import { getSignet } from '../../../src/signet/stub.js';
@@ -95,6 +97,18 @@ export async function provisionSendCapabilities(tenantId: TenantId): Promise<voi
     credentialKey: 'sender_number',
     value: '+15555550100',
   });
+}
+
+// Establish the customer linkage a customer-facing email reply requires: a
+// customer on record for `email` plus a conversation tying the action to that
+// customer. Returns the conversationId to set on the action. The outbound
+// shipper's SEQ7 recipient check now FAILS CLOSED for an email action with no
+// customer linkage, so email ship-success fixtures must call this and set the
+// returned id as the action's conversationId.
+export async function linkedConversationFor(tenantId: TenantId, email: string): Promise<string> {
+  const customer = await findOrCreateCustomerByEmail(tenantId, email);
+  const conv = await createConversation(tenantId, { customerId: customer.customerId });
+  return conv.id;
 }
 
 // Tables with a `tenant_id` column we'll wipe between tests. Discovered

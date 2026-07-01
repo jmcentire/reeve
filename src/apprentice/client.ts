@@ -104,6 +104,11 @@ class HttpApprenticeClient implements ApprenticeClient {
         method,
         headers,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        // Never follow a redirect on a credential-bearing request: the
+        // X-Api-Key header would otherwise be replayed to the redirect
+        // target (SSRF / credential-exfiltration). A 3xx from apprentice
+        // is a misconfiguration; surface it as an error instead.
+        redirect: 'error',
         signal: controller.signal,
       });
     } catch (err) {

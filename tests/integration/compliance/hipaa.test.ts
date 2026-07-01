@@ -36,6 +36,7 @@ import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
   createTestTenant,
+  linkedConversationFor,
   registerTestHooks,
 } from '../_helpers/db-test-fixtures.js';
 
@@ -90,12 +91,21 @@ async function approvedAction(
     email: `op-${Math.random().toString(36).slice(2, 8)}@example.com`,
     displayName: 'Op',
   });
+  // SEQ7 fail-closed: an email reply must be linked to the customer whose
+  // address it targets, or the recipient check refuses the send BEFORE the
+  // HIPAA PHI gate under test can fire. (SMS uses no email recipient check.)
+  const emailTo = args.payload.to;
+  const emailLinkage =
+    args.actionType === 'send_email_reply' && typeof emailTo === 'string' && emailTo.includes('@')
+      ? { conversationId: (await linkedConversationFor(tenantId as never, emailTo)) as never }
+      : {};
   const action = await createAction(tenantId as never, {
     proposedBy: 'receptionist',
     actionType: args.actionType,
     reviewClass: 'standard',
     confidence: 0.85,
     payload: args.payload,
+    ...emailLinkage,
   });
   await decideAction(tenantId as never, action.id, {
     disposition: 'approved',

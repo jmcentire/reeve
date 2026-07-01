@@ -17,10 +17,21 @@
 //   - TLS pinning. Out of scope for v0.5; hostname matches go to
 //     whatever IP DNS resolves to.
 
+import { isBlockedHostname } from '../domain/net-guard.js';
 import type { TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
 import { appendEvent } from '../persistence/events.js';
 import { getLoadedPlugin } from './loader.js';
+
+// Plugins run in-process, so egress is enforced at the function-call
+// boundary. This module imports the PURE net-guard classifier from
+// domain/ (not the adapters SSRF fetch wrapper) and runs its own manual
+// redirect loop, because the allowlist check is plugin-specific: a
+// generic SSRF-safe fetch permits any public host, which would defeat
+// the manifest's egress allowlist. Each hop re-checks the allowlist AND
+// the internal-address guard.
+const MAX_EGRESS_REDIRECTS = 5;
+const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
 export class EgressDeniedError extends Error {
   constructor(
@@ -59,9 +70,9 @@ export async function pluginFetch(args: PluginFetchArgs): Promise<Response> {
     throw new EgressDeniedError(pluginId, '<unknown>', `plugin '${pluginId}' is not loaded`);
   }
 
-  let host: string;
+  let currentUrl: URL;
   try {
-    host = new URL(url).hostname;
+    currentUrl = new URL(url);
   } catch {
     await emit(tenantId, args, 'plugin.egress_blocked', {
       url,
@@ -70,34 +81,85 @@ export async function pluginFetch(args: PluginFetchArgs): Promise<Response> {
     throw new EgressDeniedError(pluginId, '<unparseable>', `URL '${url}' is malformed`);
   }
 
-  if (!plugin.manifest.egress.includes(host)) {
-    await emit(tenantId, args, 'plugin.egress_blocked', {
-      url,
-      host,
-      reason: 'host not in manifest allowlist',
-    });
-    throw new EgressDeniedError(pluginId, host, "host not declared in manifest's egress");
-  }
+  for (let hop = 0; ; hop++) {
+    const host = currentUrl.hostname;
+    const target = currentUrl.toString();
 
-  let response: Response;
-  try {
-    response = await fetch(url, init);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    await emit(tenantId, args, 'plugin.egress_failed', {
-      url,
-      host,
-      reason: msg,
-    });
-    throw err;
-  }
+    // Allowlist gate — re-checked on EVERY hop so a redirect cannot walk
+    // the request off the manifest's declared egress (SEQ8).
+    if (!plugin.manifest.egress.includes(host)) {
+      const reason =
+        hop === 0 ? 'host not in manifest allowlist' : 'redirect host not in manifest allowlist';
+      await emit(tenantId, args, 'plugin.egress_blocked', { url: target, host, reason });
+      throw new EgressDeniedError(
+        pluginId,
+        host,
+        hop === 0
+          ? "host not declared in manifest's egress"
+          : "redirect target not declared in manifest's egress",
+      );
+    }
 
-  await emit(tenantId, args, 'plugin.egress_called', {
-    url,
-    host,
-    status: response.status,
-  });
-  return response;
+    // SSRF gate — even an allowlisted host must not be an internal
+    // address / metadata name (a manifest could list an internal target,
+    // or a redirect Location could be a literal internal IP).
+    if (isBlockedHostname(host)) {
+      await emit(tenantId, args, 'plugin.egress_blocked', {
+        url: target,
+        host,
+        reason: 'host resolves to a blocked internal address',
+      });
+      throw new EgressDeniedError(pluginId, host, `host '${host}' is a blocked internal address`);
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(target, { ...init, redirect: 'manual' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await emit(tenantId, args, 'plugin.egress_failed', { url: target, host, reason: msg });
+      throw err;
+    }
+
+    if (!REDIRECT_STATUSES.has(response.status)) {
+      await emit(tenantId, args, 'plugin.egress_called', {
+        url: target,
+        host,
+        status: response.status,
+      });
+      return response;
+    }
+
+    // A redirect: re-validate the Location before following it.
+    const location = response.headers.get('location');
+    await response.body?.cancel().catch(() => undefined);
+    if (!location) {
+      await emit(tenantId, args, 'plugin.egress_called', {
+        url: target,
+        host,
+        status: response.status,
+      });
+      return response;
+    }
+    if (hop >= MAX_EGRESS_REDIRECTS) {
+      await emit(tenantId, args, 'plugin.egress_blocked', {
+        url: target,
+        host,
+        reason: 'too many redirects',
+      });
+      throw new EgressDeniedError(pluginId, host, 'too many redirects');
+    }
+    try {
+      currentUrl = new URL(location, currentUrl);
+    } catch {
+      await emit(tenantId, args, 'plugin.egress_blocked', {
+        url: target,
+        host,
+        reason: 'malformed redirect location',
+      });
+      throw new EgressDeniedError(pluginId, host, `malformed redirect location '${location}'`);
+    }
+  }
 }
 
 async function emit(

@@ -64,6 +64,7 @@ import {
   rescheduleBooking,
 } from '../persistence/bookings.js';
 import { getConversationById } from '../persistence/conversations.js';
+import { findCustomerByEmail } from '../persistence/customer-emails.js';
 import { appendEvent } from '../persistence/events.js';
 import { createCapsuleFromAccessRequestAction } from '../persistence/operator-context-capsules.js';
 import { getOperatorById } from '../persistence/operators.js';
@@ -586,14 +587,20 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
       const isPolicyViolation = err instanceof PolicyViolationError;
       const isCapabilityDenial = err instanceof CapabilityDeniedError;
       const isDecisionRejection = err instanceof ShipTimeDecisionRejectedError;
-      const expected = isPolicyViolation || isCapabilityDenial || isDecisionRejection;
+      // SEQ7: a recipient mismatch is expected containment (a redirected
+      // reply was blocked before dispatch), not a shipper bug — log at info.
+      const isRecipientMismatch = err instanceof RecipientMismatchError;
+      const expected =
+        isPolicyViolation || isCapabilityDenial || isDecisionRejection || isRecipientMismatch;
       const logLine = isPolicyViolation
         ? 'outbound shipper: policy denied at ship time'
         : isCapabilityDenial
           ? 'outbound shipper: signet capability denied at ship time'
           : isDecisionRejection
             ? 'outbound shipper: ship-time decision gate rejected'
-            : 'outbound shipper: action failed';
+            : isRecipientMismatch
+              ? 'outbound shipper: recipient does not match conversation customer'
+              : 'outbound shipper: action failed';
       if (expected) {
         logger.info({ actionId: action.id, tenantId: action.tenantId, err: msg }, logLine);
       } else {
@@ -1572,6 +1579,95 @@ async function shipAccessRequest(action: Action): Promise<void> {
   await markActionShipped(action.tenantId as TenantId, action.id, capsule.id);
 }
 
+// SEQ7: a customer-facing email whose recipient does not belong to the
+// customer/conversation the action is for. The reply recipient is derived
+// server-side at propose time from the verified inbound sender; this is the
+// ship-time backstop against a tampered or operator-edited payload_final that
+// redirects the reply to an attacker-chosen address (data exfiltration /
+// phishing). Like the capability/policy denials this is expected containment
+// behavior, not a shipper bug — it blocks the ship (no vendor call) and marks
+// the action failed with the mismatch as the reason.
+export class RecipientMismatchError extends Error {
+  constructor(reason: string) {
+    super(`recipient does not match conversation customer — ${reason}`);
+    this.name = 'RecipientMismatchError';
+  }
+}
+
+// Resolve the customer an outbound reply is for: the action's customerId
+// wins, else the conversation's customer. Null when neither is present.
+async function resolveActionCustomerId(action: Action): Promise<CustomerId | null> {
+  if (action.customerId) return action.customerId;
+  if (action.conversationId) {
+    const conv = await getConversationById(action.tenantId as TenantId, action.conversationId);
+    return conv?.customerId ?? null;
+  }
+  return null;
+}
+
+// SEQ7 ship-time recipient check. Ensures an outbound reply goes to an address
+// on record for the customer this action is for — never an arbitrary value a
+// compromised draft (or an edited payload_final) might carry. Returns the
+// verified customerId so the caller can vet cc/bcc against the same identity.
+//
+// FAIL CLOSED (SEQ7): every action type that reaches shipEmailReply is
+// customer-facing (send_email_reply + the send_* aliases) and, in production,
+// always carries a customerId/conversationId whose verified inbound sender is
+// on record in customer_emails. An action with NO customer linkage therefore
+// means the linkage was lost or tampered with — refuse the send rather than
+// dispatch to an unverified recipient. (Previously the no-linkage case
+// early-returned, allowing an unverified `to`.)
+async function assertRecipientBelongsToCustomer(action: Action, to: string): Promise<CustomerId> {
+  const tenantId = action.tenantId as TenantId;
+  const expectedCustomerId = await resolveActionCustomerId(action);
+  if (!expectedCustomerId) {
+    throw new RecipientMismatchError(
+      `action ${action.id} (${action.actionType}) has no customer linkage; refusing to send to unverified recipient ${to}`,
+    );
+  }
+  const match = await findCustomerByEmail(tenantId, to);
+  if (!match || match.customerId !== expectedCustomerId) {
+    throw new RecipientMismatchError(
+      match
+        ? `action ${action.id} is for customer ${expectedCustomerId} but recipient ${to} belongs to customer ${match.customerId}`
+        : `action ${action.id} is for customer ${expectedCustomerId} but recipient ${to} is not an address on record for that customer`,
+    );
+  }
+  return expectedCustomerId;
+}
+
+// SEQ (cc exfiltration): cc/bcc are not legitimate model- or operator-added
+// fields on a customer reply — the reply is addressed to the customer. Keep
+// only cc addresses that ALSO belong to the action's customer (the same
+// identity check as the primary recipient); drop the rest so a tampered
+// payload_final cannot fan the drafted reply out to an attacker-chosen
+// address even when `to` matches. Dropped addresses are logged for audit.
+async function filterCcToCustomer(
+  action: Action,
+  expectedCustomerId: CustomerId,
+  cc: readonly string[] | undefined,
+): Promise<readonly string[]> {
+  if (!cc || cc.length === 0) return [];
+  const tenantId = action.tenantId as TenantId;
+  const kept: string[] = [];
+  const dropped: string[] = [];
+  for (const addr of cc) {
+    const match = await findCustomerByEmail(tenantId, addr);
+    if (match && match.customerId === expectedCustomerId) {
+      kept.push(addr);
+    } else {
+      dropped.push(addr);
+    }
+  }
+  if (dropped.length > 0) {
+    logger.warn(
+      { actionId: action.id, tenantId, actionType: action.actionType, droppedCc: dropped },
+      'outbound shipper: dropped cc recipients not on record for the action customer (cc exfiltration guard)',
+    );
+  }
+  return kept;
+}
+
 async function shipEmailReply(
   action: Action,
   sender: TenantEmailSender,
@@ -1595,9 +1691,22 @@ async function shipEmailReply(
     );
   }
 
+  // SEQ7: verify the recipient belongs to the action's customer BEFORE any
+  // vendor dispatch. Throws RecipientMismatchError (→ block, no send) when the
+  // recipient was redirected away from the person the conversation is with, or
+  // when the action has no customer linkage to verify against (fail closed).
+  const expectedCustomerId = await assertRecipientBelongsToCustomer(action, to);
+
+  // SEQ (cc exfiltration): vet every cc against the SAME customer identity and
+  // drop any that do not belong to the action's customer, so a tampered
+  // payload_final cannot exfiltrate the reply to an attacker via cc even
+  // though `to` matches. Surviving cc addresses all belong to the customer.
+  const cc = await filterCcToCustomer(action, expectedCustomerId, payload.cc);
+
   // Same shared ship-time gate set the SMS path uses. For email the
   // TCPA gate is a no-op (TCPA covers telephony); only HIPAA checks
-  // the subject + body for PHI.
+  // the subject + body for PHI. cc adds no new content surface — every
+  // surviving cc recipient receives exactly this gated subject + body.
   const tenantId = action.tenantId as TenantId;
   const gateOutcome = await evaluateShipTimeGates({
     tenantId,
@@ -1626,7 +1735,7 @@ async function shipEmailReply(
     to,
     subject,
     bodyText: body,
-    ...(payload.cc && payload.cc.length > 0 ? { cc: payload.cc } : {}),
+    ...(cc.length > 0 ? { cc } : {}),
     ...(externalThreadId !== undefined ? { externalThreadId } : {}),
   };
 

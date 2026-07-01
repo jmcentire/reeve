@@ -20,7 +20,7 @@ import { logger } from '../../observability/logger.js';
 import { deleteCustomerData, exportCustomerData } from '../../persistence/customer-compliance.js';
 import { withTenant } from '../../persistence/tenant-context.js';
 import type { ObjectStorage } from '../../storage/r2.js';
-import { requireAuth } from '../auth/middleware.js';
+import { requireRole } from '../auth/middleware.js';
 
 export interface CustomerRoutesArgs {
   readonly storage: ObjectStorage;
@@ -30,7 +30,8 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
   const app = new Hono();
 
   app.get('/operator/customers/:id', async (c) => {
-    const auth = requireAuth(c);
+    // Owner-only compliance gateway (RESTRICTED_OP: PII export + delete).
+    const auth = requireRole(c, ['owner']);
     if (auth instanceof Response) return auth;
     const raw = c.req.param('id');
     if (!isUuid(raw)) return c.html(<NotFoundPage />, 404);
@@ -43,7 +44,8 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
   });
 
   app.get('/operator/customers/:id/export', async (c) => {
-    const auth = requireAuth(c);
+    // Owner-only compliance gateway (RESTRICTED_OP: PII export + delete).
+    const auth = requireRole(c, ['owner']);
     if (auth instanceof Response) return auth;
     const raw = c.req.param('id');
     if (!isUuid(raw)) return c.json({ error: 'customer not found' }, 404);
@@ -60,7 +62,8 @@ export function customerRoutes(args: CustomerRoutesArgs): Hono {
   });
 
   app.post('/operator/customers/:id/delete', async (c) => {
-    const auth = requireAuth(c);
+    // Owner-only compliance gateway (RESTRICTED_OP: PII export + delete).
+    const auth = requireRole(c, ['owner']);
     if (auth instanceof Response) return auth;
     const raw = c.req.param('id');
     if (!isUuid(raw)) return c.html(<ErrorFragment message="Customer not found." />, 404);

@@ -23,6 +23,7 @@ import type {
   ScrapeResult,
   ScrapedPage,
 } from '../../domain/web-scrape.js';
+import { readCappedText, ssrfSafeFetch } from '../net/ssrf-safe-fetch.js';
 
 // Re-export the pure types from domain/ so existing importers of the
 // adapter (which historically owned these types) keep working. The
@@ -60,7 +61,6 @@ export async function scrapeWebsite(args: ScrapeArgs): Promise<ScrapeResult> {
   const maxPages = args.maxPages ?? DEFAULT_MAX_PAGES;
   const maxBytes = args.maxBytesPerPage ?? DEFAULT_MAX_BYTES_PER_PAGE;
   const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const fetchImpl = args.fetchImpl ?? fetch;
   const userAgent = args.userAgent ?? DEFAULT_USER_AGENT;
 
   const startUrl = normalizeUrl(args.startUrl);
@@ -68,8 +68,20 @@ export async function scrapeWebsite(args: ScrapeArgs): Promise<ScrapeResult> {
   const pages: ScrapedPage[] = [];
   const errors: ScrapeError[] = [];
 
+  // Production (no injected transport) uses ssrfSafeFetch's pinned
+  // node:http(s) path with the real-DNS guard on. Only a caller that injects
+  // its own transport (tests/dev) forwards fetchImpl + skipDnsGuard, so no
+  // real DNS is attempted there. The DNS guard is NEVER disabled in
+  // production, regardless of transport injection.
+  const deps: FetchPageDeps = {
+    ...(args.fetchImpl ? { fetchImpl: args.fetchImpl } : {}),
+    userAgent,
+    timeoutMs,
+    maxBytes,
+  };
+
   // Step 1: fetch the start page.
-  const startPage = await fetchPage(startUrl, { fetchImpl, userAgent, timeoutMs, maxBytes });
+  const startPage = await fetchPage(startUrl, deps);
   if (startPage.kind === 'ok') {
     pages.push(startPage.page);
     visited.add(startUrl);
@@ -86,7 +98,7 @@ export async function scrapeWebsite(args: ScrapeArgs): Promise<ScrapeResult> {
   // Step 3: fetch each candidate. Sequential — small N, polite rate.
   for (const url of candidates) {
     if (pages.length >= maxPages) break;
-    const result = await fetchPage(url, { fetchImpl, userAgent, timeoutMs, maxBytes });
+    const result = await fetchPage(url, deps);
     if (result.kind === 'ok') {
       pages.push(result.page);
       visited.add(url);
@@ -99,7 +111,10 @@ export async function scrapeWebsite(args: ScrapeArgs): Promise<ScrapeResult> {
 }
 
 interface FetchPageDeps {
-  readonly fetchImpl: typeof fetch;
+  // Injected transport (tests/dev). Absent → ssrfSafeFetch's pinned
+  // production path with the real-DNS guard. Present → skipDnsGuard is
+  // forwarded so no real DNS is attempted.
+  readonly fetchImpl?: typeof fetch;
   readonly userAgent: string;
   readonly timeoutMs: number;
   readonly maxBytes: number;
@@ -113,12 +128,18 @@ async function fetchPage(url: string, deps: FetchPageDeps): Promise<FetchPageRes
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), deps.timeoutMs);
   try {
-    const response = await deps.fetchImpl(url, {
+    // SSRF-safe fetch: scheme allowlist, DNS range-deny, and manual
+    // redirect re-validation (a 3xx to an internal host is rejected, not
+    // followed). Throws SsrfBlockedError on a blocked target, which the
+    // catch below turns into a per-URL error so the crawl continues.
+    const response = await ssrfSafeFetch(url, {
+      ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl, skipDnsGuard: true } : {}),
       signal: controller.signal,
-      redirect: 'follow',
-      headers: {
-        'user-agent': deps.userAgent,
-        accept: 'text/html,application/xhtml+xml',
+      init: {
+        headers: {
+          'user-agent': deps.userAgent,
+          accept: 'text/html,application/xhtml+xml',
+        },
       },
     });
 
@@ -131,9 +152,9 @@ async function fetchPage(url: string, deps: FetchPageDeps): Promise<FetchPageRes
       return { kind: 'err', error: `non-html content-type: ${contentType || 'unknown'}` };
     }
 
-    // Bound the read so a 50MB page doesn't crater us.
-    const raw = await response.text();
-    const html = raw.length > deps.maxBytes ? raw.slice(0, deps.maxBytes) : raw;
+    // Stream the body with a hard byte cap instead of buffering the whole
+    // response then slicing — a 50MB page never lands in memory.
+    const html = await readCappedText(response, deps.maxBytes, { onExceed: 'truncate' });
     const title = extractTitle(html);
     const text = htmlToText(html);
     return {

@@ -207,8 +207,14 @@ export async function setOperatorRole(
     throw new CannotPromoteToOwnerError();
   }
   return withTenant(tenantId, async (client) => {
+    // Lock the target row FOR UPDATE before reading its role. Without the
+    // lock a concurrent transferOwnership could promote this operator to
+    // owner between our read (sees non-owner → guard passes) and our write
+    // (demotes it), silently leaving the tenant with zero active owners.
+    // The lock serialises us behind any in-flight transfer so the role we
+    // read is the role we write against.
     const current = await client.query<OperatorRow>(
-      `SELECT ${OPERATOR_COLUMNS} FROM operators WHERE id = $1`,
+      `SELECT ${OPERATOR_COLUMNS} FROM operators WHERE id = $1 FOR UPDATE`,
       [operatorId],
     );
     const currentRow = current.rows[0];
@@ -216,14 +222,20 @@ export async function setOperatorRole(
     if (currentRow.role === 'owner') {
       throw new CannotChangeOwnerRoleError();
     }
+    // Self-guarding UPDATE: `role <> 'owner'` re-checks the invariant at
+    // write time. Redundant while we hold FOR UPDATE, but it keeps the
+    // owner from ever being demoted here even if the lock is relaxed.
     const result = await client.query<OperatorRow>(
       `UPDATE operators SET role = $1
         WHERE id = $2
+          AND role <> 'owner'
         RETURNING ${OPERATOR_COLUMNS}`,
       [newRole, operatorId],
     );
     const row = result.rows[0];
-    if (!row) throw new OperatorNotFoundError(operatorId);
+    // The row exists (confirmed under the lock above), so a no-row result
+    // can only mean it became owner: refuse rather than pretend success.
+    if (!row) throw new CannotChangeOwnerRoleError();
     return rowToOperator(row);
   });
 }
@@ -239,8 +251,14 @@ export async function deactivateOperator(
   operatorId: OperatorId,
 ): Promise<Operator> {
   return withTenant(tenantId, async (client) => {
+    // Lock the target row FOR UPDATE before the owner-protection guard.
+    // A concurrent transferOwnership can promote this operator to owner
+    // between our read and our write; taking the lock serialises us behind
+    // it so we observe (and guard against) the post-transfer role rather
+    // than a stale non-owner snapshot — the interleave that would archive
+    // a freshly-promoted owner and leave the tenant with zero owners.
     const current = await client.query<OperatorRow>(
-      `SELECT ${OPERATOR_COLUMNS} FROM operators WHERE id = $1`,
+      `SELECT ${OPERATOR_COLUMNS} FROM operators WHERE id = $1 FOR UPDATE`,
       [operatorId],
     );
     const currentRow = current.rows[0];
@@ -261,14 +279,32 @@ export async function deactivateOperator(
         throw new CannotDeactivateSoleOwnerError();
       }
     }
+    // Self-guarding UPDATE: archive only when this is NOT the sole active
+    // owner. The guard is evaluated atomically against committed state, so
+    // even if the pre-check above raced, the write itself will not remove
+    // the last active owner of the tenant.
     const result = await client.query<OperatorRow>(
-      `UPDATE operators SET status = 'archived'
-        WHERE id = $1
+      `UPDATE operators AS o
+          SET status = 'archived'
+        WHERE o.id = $1
+          AND (
+            o.role <> 'owner'
+            OR o.status <> 'active'
+            OR EXISTS (
+              SELECT 1 FROM operators o2
+               WHERE o2.role = 'owner'
+                 AND o2.status = 'active'
+                 AND o2.id <> o.id
+            )
+          )
         RETURNING ${OPERATOR_COLUMNS}`,
       [operatorId],
     );
     const row = result.rows[0];
-    if (!row) throw new OperatorNotFoundError(operatorId);
+    // The row exists and is not archived (confirmed under the lock above),
+    // so a no-row result can only mean the self-guard tripped: it is the
+    // sole active owner.
+    if (!row) throw new CannotDeactivateSoleOwnerError();
     return rowToOperator(row);
   });
 }

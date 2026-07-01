@@ -450,7 +450,14 @@ async function persistEmailProposal(
   toolInput: Readonly<Record<string, unknown>>,
   turn: { text: string | null; usage: { inputTokens: number; outputTokens: number } },
 ): Promise<ReceptionistRunResult> {
-  const to = readString(toolInput.to) ?? input.inboundFromAddress;
+  // SEQ7: the reply recipient is derived SERVER-SIDE from the verified
+  // inbound sender, never from the model's tool input. A reply goes to the
+  // person who wrote in; honoring a model-proposed `to` would let a crafted
+  // customer message (untrusted input) redirect the reply to an
+  // attacker-controlled address (data exfiltration / phishing). The model's
+  // proposed recipient is recorded for audit but never shipped.
+  const to = input.inboundFromAddress;
+  const modelProposedTo = readString(toolInput.to);
   const subject = readString(toolInput.subject);
   const body = readString(toolInput.body);
   const reasoning = readString(toolInput.reasoning) ?? '';
@@ -492,6 +499,9 @@ async function persistEmailProposal(
       hypervisor_reason: decision.reason,
       agent_reasoning: reasoning,
       agent_text: turn.text,
+      // SEQ7 audit: what the model wanted the recipient to be (may reveal a
+      // prompt-injection attempt) vs. the server-derived address we shipped.
+      model_proposed_recipient: modelProposedTo,
       tokens_in: turn.usage.inputTokens,
       tokens_out: turn.usage.outputTokens,
     },
@@ -509,7 +519,11 @@ async function persistSmsProposal(
   toolInput: Readonly<Record<string, unknown>>,
   turn: { text: string | null; usage: { inputTokens: number; outputTokens: number } },
 ): Promise<ReceptionistRunResult> {
-  const to = readString(toolInput.to) ?? input.inboundFromAddress;
+  // SEQ7: recipient is the verified inbound sender (E.164), never the
+  // model-proposed `to`. Same rationale as the email path — a reply goes to
+  // whoever texted in, not an address the model was talked into choosing.
+  const to = input.inboundFromAddress;
+  const modelProposedTo = readString(toolInput.to);
   const body = readString(toolInput.body);
   const reasoning = readString(toolInput.reasoning) ?? '';
 
@@ -546,6 +560,8 @@ async function persistSmsProposal(
       hypervisor_reason: decision.reason,
       agent_reasoning: reasoning,
       agent_text: turn.text,
+      // SEQ7 audit: model-proposed recipient vs. the server-derived address.
+      model_proposed_recipient: modelProposedTo,
       tokens_in: turn.usage.inputTokens,
       tokens_out: turn.usage.outputTokens,
     },

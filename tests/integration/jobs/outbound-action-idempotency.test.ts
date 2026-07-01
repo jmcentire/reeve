@@ -42,6 +42,7 @@ import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
   createTestTenant,
+  linkedConversationFor,
   registerTestHooks,
 } from '../_helpers/db-test-fixtures.js';
 
@@ -122,12 +123,19 @@ async function approvedEmailAction(
     email: `op-${Math.random().toString(36).slice(2, 7)}@example.com`,
     displayName: 'Op',
   });
+  // SEQ7 fail-closed: link the action to the customer whose address it targets.
+  const to = payload.to;
+  const linkage =
+    typeof to === 'string' && to.includes('@')
+      ? { conversationId: (await linkedConversationFor(tenantId, to)) as never }
+      : {};
   const action = await createAction(tenantId, {
     proposedBy: 'receptionist',
     actionType: 'send_email_reply',
     reviewClass: 'standard',
     confidence: 0.8,
     payload,
+    ...linkage,
   });
   await decideAction(tenantId, action.id, { disposition: 'approved', operatorId: operator.id });
   return mustBeDefined(await getActionById(tenantId, action.id));

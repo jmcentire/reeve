@@ -10,7 +10,10 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
-import type { OperatorId, OperatorRole } from '../../domain/types.js';
+import type { OperatorRole } from '../../domain/types.js';
+import { operatorId as toOperatorId } from '../../domain/types.js';
+import { isUuid } from '../../domain/uuid.js';
+import { getOperatorById } from '../../persistence/operators.js';
 import {
   type Ticket,
   type TicketId,
@@ -23,7 +26,14 @@ import {
   ticketId as toTicketId,
   updateTicketStatus,
 } from '../../persistence/tickets.js';
-import { requireAuth } from '../auth/middleware.js';
+import { requireAuth, requireRole } from '../auth/middleware.js';
+
+// Tickets are operator work items (follow-ups, reminders, parts orders).
+// Creating and mutating them is a work-shaped action, so the mutation
+// routes are gated to the work-action roles from operator-authority.ts
+// (owner / journeyman / apprentice). read_only proposes nothing and
+// bookkeeper handles money, not customer-facing work, so both are 403'd.
+const TICKET_MUTATION_ROLES: readonly OperatorRole[] = ['owner', 'journeyman', 'apprentice'];
 
 export function ticketsRoutes(): Hono {
   const app = new Hono();
@@ -55,7 +65,7 @@ export function ticketsRoutes(): Hono {
 
   // POST /operator/tickets — create.
   app.post('/operator/tickets', async (c) => {
-    const auth = requireAuth(c);
+    const auth = requireRole(c, TICKET_MUTATION_ROLES);
     if (auth instanceof Response) return auth;
     const form = await c.req.formData();
     const title = readString(form.get('title'));
@@ -98,7 +108,7 @@ export function ticketsRoutes(): Hono {
 
   // POST /operator/tickets/:id/status — change status (HTMX swap).
   app.post('/operator/tickets/:id/status', async (c) => {
-    const auth = requireAuth(c);
+    const auth = requireRole(c, TICKET_MUTATION_ROLES);
     if (auth instanceof Response) return auth;
     const id = toTicketId(c.req.param('id'));
     const form = await c.req.formData();
@@ -122,15 +132,29 @@ export function ticketsRoutes(): Hono {
 
   // POST /operator/tickets/:id/assign — assign owner (HTMX swap).
   app.post('/operator/tickets/:id/assign', async (c) => {
-    const auth = requireAuth(c);
+    const auth = requireRole(c, TICKET_MUTATION_ROLES);
     if (auth instanceof Response) return auth;
     const id = toTicketId(c.req.param('id'));
     const form = await c.req.formData();
-    const ownerId = readString(form.get('owner_id')) as OperatorId | undefined;
-    if (!ownerId) {
+    const ownerIdRaw = readString(form.get('owner_id'));
+    if (!ownerIdRaw) {
       // "Assign to me" path when owner_id is omitted.
       const updated = await assignTicket(auth.tenantId, id, auth.operator.id);
       return c.html(<TicketCard ticket={updated} role={auth.operator.role} />);
+    }
+    // Validate the target operator id: reject malformed ids and — critically
+    // — ids that do not resolve to an operator in THIS tenant. assignTicket's
+    // UPDATE would otherwise write an arbitrary owner_id (an FK to operators
+    // is not RLS-scoped), letting a caller point a ticket at a foreign-tenant
+    // operator. getOperatorById is tenant-scoped via withTenant/RLS, so a
+    // foreign id resolves to null and is refused here.
+    if (!isUuid(ownerIdRaw)) {
+      return c.html(<ErrorFragment message="Invalid operator id." />, 400);
+    }
+    const ownerId = toOperatorId(ownerIdRaw);
+    const target = await getOperatorById(auth.tenantId, ownerId);
+    if (!target) {
+      return c.html(<ErrorFragment message="Operator not found on this tenant." />, 404);
     }
     const updated = await assignTicket(auth.tenantId, id, ownerId);
     return c.html(<TicketCard ticket={updated} role={auth.operator.role} />);
