@@ -21,7 +21,50 @@ import {
 } from './privilege-context.js';
 import type { OperatorRole } from './types.js';
 
-export type ActionCategory = 'work' | 'financial' | 'policy' | 'restricted_op' | 'data_access';
+// 'unclassified' is the FAIL-CLOSED category for any action type this build
+// does not recognize as first-party and no plugin has registered a category
+// for. It is visible/decidable to the owner only (read_only may view but
+// never decide) and is NOT in any of apprentice/journeyman/bookkeeper's
+// sets. This makes actionCategoryFor fail SAFE — symmetric with the
+// hypervisor's UNKNOWN_ACTION_REVIEW_CLASS='sensitive'. Before this, an
+// unrecognized (e.g. plugin-contributed, possibly money-moving) action type
+// fell to 'work', the MOST permissive category, so an apprentice could view
+// and approve it (GAP-3 authorization-isolation fail-open, DeepSec
+// 5db51833fa48).
+export type ActionCategory =
+  | 'work'
+  | 'financial'
+  | 'policy'
+  | 'restricted_op'
+  | 'data_access'
+  | 'unclassified';
+
+// The fail-closed default, exported so the intent is nameable at call sites
+// and tests.
+export const UNCLASSIFIED_ACTION_CATEGORY: ActionCategory = 'unclassified';
+
+// First-party action types by category. These sets are the authoritative
+// enumeration; FIRST_PARTY_ACTION_CATEGORIES below composes them into the
+// resolution map. Adding a first-party action type means adding it to the
+// right set here (or, for a plugin, calling registerActionCategory).
+const WORK_ACTION_TYPES: ReadonlySet<string> = new Set([
+  'send_email_reply',
+  'send_sms_reply',
+  'send_appointment_confirmation',
+  'send_faq_reply',
+  'book_appointment',
+  'reschedule_appointment',
+  'cancel_appointment',
+  'propose_supply_pickup_run',
+  // Synthetic "a human should look" action; work-shaped (any doer role can
+  // raise it) but always sensitive review-class.
+  'flag_for_human_review',
+  // Public-web booking request — untrusted, sensitive review class, but a
+  // work-category item the scheduling roles triage.
+  'request_appointment',
+  // Downstream projection of an already-governed booking into the FSM.
+  'sync_booking_to_fsm',
+]);
 
 const FINANCIAL_ACTION_TYPES: ReadonlySet<string> = new Set([
   'issue_refund',
@@ -41,16 +84,77 @@ const RESTRICTED_OP_ACTION_TYPES: ReadonlySet<string> = new Set([
   'grant_capability',
 ]);
 
-// Maps an action_type to its category. Unknown types fall back to 'work'
-// — the default category for agent-proposed work actions. Plugin-added
-// action types should register their own category in a v1 plugin SDK;
-// until then, the safe fallback is the most permissive category.
+// Authoritative first-party action_type → category map. This is the
+// "registry" for first-party types — the direct analogue of
+// DEFAULT_REVIEW_CLASS in hypervisor/review-classes.ts. EVERY first-party
+// action type resolves here, never via the fail-closed fallback. Composed
+// from the sets above so the enumeration stays single-sourced; a type
+// accidentally placed in two sets is a loud module-load crash (a first-party
+// mis-categorization bug we want to fail on, not silently resolve).
+const FIRST_PARTY_ACTION_CATEGORIES: ReadonlyMap<string, ActionCategory> = (() => {
+  const map = new Map<string, ActionCategory>();
+  const seed = (types: ReadonlySet<string>, category: ActionCategory): void => {
+    for (const type of types) {
+      if (map.has(type)) {
+        throw new Error(
+          `operator-authority: first-party action type '${type}' is assigned to more than one category`,
+        );
+      }
+      map.set(type, category);
+    }
+  };
+  seed(WORK_ACTION_TYPES, 'work');
+  seed(FINANCIAL_ACTION_TYPES, 'financial');
+  seed(POLICY_ACTION_TYPES, 'policy');
+  seed(DATA_ACCESS_ACTION_TYPES, 'data_access');
+  seed(RESTRICTED_OP_ACTION_TYPES, 'restricted_op');
+  return map;
+})();
+
+// Plugin-contributed category overlay (GAP-3). Parallel to the review-class
+// overlay: first-party categories live in the static map above (checked
+// first), plugins register here. Kept OUT of the first-party map so the
+// test-reset hook can clear plugin state without wiping first-party
+// categories — important because the test runner shares module state across
+// files (vitest isolate:false).
+const actionCategoryOverlay = new Map<string, ActionCategory>();
+
+// Register a plugin-contributed action type's category. Throws on a
+// first-party-reserved collision OR an overlay duplicate (GAP-4 collision
+// guard, mirroring the low-level registries): a plugin silently claiming a
+// core category, or two plugins claiming the same action type, is
+// capability-shadowing and must fail loudly at load time.
+export function registerActionCategory(actionType: string, category: ActionCategory): void {
+  if (FIRST_PARTY_ACTION_CATEGORIES.has(actionType)) {
+    throw new Error(
+      `operator-authority: action type '${actionType}' is a reserved first-party type; its category cannot be overridden`,
+    );
+  }
+  if (actionCategoryOverlay.has(actionType)) {
+    throw new Error(
+      `operator-authority: category for action type '${actionType}' already registered`,
+    );
+  }
+  actionCategoryOverlay.set(actionType, category);
+}
+
+// Exported for tests that want to reset plugin-registered categories.
+// Clears ONLY the overlay; first-party categories are static and survive.
+export function __test_clearActionCategoryOverlay(): void {
+  actionCategoryOverlay.clear();
+}
+
+// Maps an action_type to its category. First-party types resolve from the
+// static registry; plugin-contributed types from the overlay; anything else
+// falls back to the FAIL-CLOSED 'unclassified' category (owner-only). This
+// is symmetric with defaultReviewClassFor's 'sensitive' fallback: an action
+// type reeve doesn't recognize is never treated as low-sensitivity 'work'.
 export function actionCategoryFor(actionType: string): ActionCategory {
-  if (FINANCIAL_ACTION_TYPES.has(actionType)) return 'financial';
-  if (POLICY_ACTION_TYPES.has(actionType)) return 'policy';
-  if (DATA_ACCESS_ACTION_TYPES.has(actionType)) return 'data_access';
-  if (RESTRICTED_OP_ACTION_TYPES.has(actionType)) return 'restricted_op';
-  return 'work';
+  const firstParty = FIRST_PARTY_ACTION_CATEGORIES.get(actionType);
+  if (firstParty !== undefined) return firstParty;
+  const overlay = actionCategoryOverlay.get(actionType);
+  if (overlay !== undefined) return overlay;
+  return UNCLASSIFIED_ACTION_CATEGORY;
 }
 
 // Roles that propose work-shaped actions: send messages, schedule jobs,
@@ -127,7 +231,10 @@ export function actionCategoriesVisibleToRole(role: OperatorRole): readonly Acti
   switch (role) {
     case 'owner':
     case 'read_only':
-      return ['work', 'financial', 'policy', 'restricted_op', 'data_access'];
+      // Owner and read_only are the only roles that see 'unclassified'
+      // (an un-categorized / plugin-contributed action). read_only may
+      // view but canDecideOnCategory still forbids it from deciding.
+      return ['work', 'financial', 'policy', 'restricted_op', 'data_access', 'unclassified'];
     case 'journeyman':
       return ['work', 'data_access'];
     case 'apprentice':
