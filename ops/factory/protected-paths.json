@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "_doc": "Additive-only surface registry for factory-produced modules (plan 06 Phase 0; WSF SOFTWARE-FACTORY-PLAYBOOK §3.7). A module PR may touch ONLY its own additive surface; every other path is a core-file touch and fails check-additive-only. `allowed_surface` templates are substituted per-module: <pluginDir> = the module's plugin directory (plugins/<namespace-with-dots-as-hyphens>), <migrationPrefix> = the namespace with dots replaced by underscores (mirrors first-party <prefix>_<name>.sql migration naming), <namespace> = the raw namespace id. `hard_protected` is the never-touch core denylist, matched case-insensitively as defense-in-depth (the module's own namespaced db/migrations file is the ONE carved-out overlap).",
+  "allowed_surface": ["<pluginDir>/**", "db/migrations/<migrationPrefix>_*.sql"],
+  "hard_protected": [
+    "src/**",
+    "tests/**",
+    "docs/**",
+    "ops/**",
+    "scripts/**",
+    "db/schema.sql",
+    "db/migrations/**",
+    "Makefile",
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "tsconfig.build.json",
+    "biome.json",
+    "vitest.config.ts",
+    ".dependency-cruiser.cjs",
+    "Dockerfile",
+    "docker-compose.yml",
+    "fly.staging.toml",
+    "fly.production.toml",
+    "CLAUDE.md",
+    "REVIEW.md",
+    ".githooks/**",
+    ".github/**"
+  ]
+}

@@ -244,6 +244,33 @@ module.exports = {
       to: { path: '^src/adapters/', dependencyTypesNot: ['type-only'] },
     },
     {
+      name: 'factory-not-web',
+      comment:
+        'factory/ is the software-factory control plane (plan 06): jobs-like / ' +
+        'meta-plane. It runtime-imports domain|persistence|jobs|adapters but ' +
+        'NEVER web/ — the web-facing factory surface (web/factory/) depends on ' +
+        'factory/, not the reverse. (A type-only edge is compile-erased and ' +
+        'permitted; this forbids a value/runtime import.)',
+      severity: 'error',
+      from: { path: '^src/factory/' },
+      to: { path: '^src/web/', dependencyTypesNot: ['type-only'] },
+    },
+    {
+      name: 'lower-layers-no-factory',
+      comment:
+        'The lower layers (domain|adapters|persistence|signet|apprentice|' +
+        'agents|hypervisor) must NEVER runtime-import factory/. factory/ sits ' +
+        'at the top of the stack (jobs-like control plane); only jobs/ and the ' +
+        'web/factory/ surface reach into it. This keeps the meta-plane from ' +
+        'leaking back into pure/infra layers (same containment style as the ' +
+        'other per-layer rules).',
+      severity: 'error',
+      from: {
+        path: '^src/(domain|adapters|persistence|signet|apprentice|agents|hypervisor)/',
+      },
+      to: { path: '^src/factory/', dependencyTypesNot: ['type-only'] },
+    },
+    {
       name: 'seed-generators-no-direct-pool',
       comment:
         'src/seed/generators/** must reach the DB ONLY through the TargetResolver ' +

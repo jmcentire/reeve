@@ -22,6 +22,7 @@
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "lint:timestamps": "tsx ops/scripts/check-no-literal-timestamps.ts",
+    "check:additive-only": "tsx ops/scripts/check-additive-only.ts",
     "depcruise": "depcruise src --config .dependency-cruiser.cjs",
     "type-check": "tsc --noEmit",
     "audit:prod": "npm audit --omit=dev",
