@@ -105,6 +105,14 @@ Receipt block:
 - [x] Run a Neon restore drill using `ops/runbooks/backup-restore.md`.
 - [x] Run a staging secret rotation drill using `ops/runbooks/secret-rotation.md`:
       `ADMIN_INJECT_TOKEN` set/verified/unset and route disappearance confirmed.
+- [ ] Reeve alarm page: trigger a real `page-operator` alarm after this release,
+      receive the Resend message, open `/operator/witness`, and acknowledge
+      the durable Witness decision. Record the receipt in
+      `ops/release-evidence.json`.
+- [ ] Baton taint page: inject a staging canary through an authenticated Baton
+      adapter, confirm `GET /taint` is captured in Reeve's
+      `baton_taint_drains`, and acknowledge the resulting page. Record the
+      receipt in `ops/release-evidence.json`.
 
 ## Real Integration Walkthroughs
 
@@ -136,6 +144,8 @@ Receipt block:
 - [ ] Confirm pager route and status page.
 - [ ] Confirm backup schedule and restore evidence.
 - [ ] Confirm DPA signed before live customer data flows.
+- [ ] Complete `ops/release-evidence.json` for the exact release commit, then
+      run `make check-release-evidence`.
 - [ ] Founder signs off that production can accept design-partner traffic.
 
 ## 30-Day Design Partner Gate

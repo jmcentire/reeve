@@ -40,3 +40,6 @@ src/src_*/
 # gitignored src/src_* paths, so they're equally working-scratch.
 tests/smoke/
 tests/src_*/
+
+# DeepSec scanner workspace (reproducible via `npx deepsec init`; findings are large, tool-generated)
+.deepsec/

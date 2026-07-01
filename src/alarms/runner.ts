@@ -1,11 +1,18 @@
-// Runner. For each alarm: aegis-wrap the query, evaluate predicate,
-// dispatch action if tripped (state-based: suppress while currently
-// firing; re-fire only after clear + cooldown). Sim-vetted V1.
+// Runner. For each alarm: aegis-wrap the query, evaluate predicate, and
+// dispatch an action. Page actions retain a durable id so a failed send can
+// retry on the next scheduler cycle without duplicating the external page.
 
+import { randomUUID } from 'node:crypto';
 import { BudgetExceededError } from '@stack/aegis';
 import { withResourceBudget } from '@stack/aegis';
 import { logger } from '../observability/logger.js';
-import { isCurrentlyFiring, tryClaimFire, tryMarkCleared } from '../persistence/alarm-state.js';
+import {
+  getActiveAlarm,
+  isCurrentlyFiring,
+  markAlarmPageDelivered,
+  tryClaimFire,
+  tryMarkCleared,
+} from '../persistence/alarm-state.js';
 import { dispatchAction } from './dispatch.js';
 import { listAlarms } from './registry.js';
 import type { AlarmDefinition, AlarmRunReport } from './types.js';
@@ -50,7 +57,7 @@ async function runOne(def: AlarmDefinition): Promise<AlarmRunReport> {
       alarmId: def.id,
       value: Number.NaN,
       tripped: false,
-      outcome: 'query_timeout',
+      outcome: isTimeout ? 'query_timeout' : 'query_error',
       elapsedMs,
       ...(err instanceof Error ? { error: err.message } : {}),
     };
@@ -60,17 +67,35 @@ async function runOne(def: AlarmDefinition): Promise<AlarmRunReport> {
   const elapsedMs = performance.now() - t0;
 
   if (tripped) {
-    const won = await tryClaimFire({
+    const claim = await tryClaimFire({
       alarmId: def.id,
       cooldownMs: def.cooldownMs,
       observedValue: detail ? `${value} (${detail})` : String(value),
       firedBy: getRunnerId(),
+      ...(def.action.kind === 'page-operator' ? { pageOperationId: randomUUID() } : {}),
     });
-    if (won) {
-      await dispatchAction(def, value, detail);
-      return { alarmId: def.id, value, tripped, outcome: 'fired', elapsedMs };
+    if (claim) {
+      return dispatchClaimedAlarm(def, value, detail, elapsedMs, claim.pageOperationId, 'fired');
     }
-    // Couldn't claim — either currently firing or in cooldown.
+
+    const active = await getActiveAlarm(def.id);
+    if (
+      active &&
+      def.action.kind === 'page-operator' &&
+      active.pageOperationId &&
+      !active.pageDeliveredAt
+    ) {
+      return dispatchClaimedAlarm(
+        def,
+        value,
+        detail,
+        elapsedMs,
+        active.pageOperationId,
+        'delivery_retried',
+      );
+    }
+
+    // Couldn't claim - either currently firing or in cooldown.
     const stillFiring = await isCurrentlyFiring(def.id);
     return {
       alarmId: def.id,
@@ -81,7 +106,7 @@ async function runOne(def: AlarmDefinition): Promise<AlarmRunReport> {
     };
   }
 
-  // Predicate false — clear if previously firing.
+  // Predicate false - clear if previously firing.
   const cleared = await tryMarkCleared(def.id);
   return {
     alarmId: def.id,
@@ -92,13 +117,54 @@ async function runOne(def: AlarmDefinition): Promise<AlarmRunReport> {
   };
 }
 
+async function dispatchClaimedAlarm(
+  def: AlarmDefinition,
+  value: number,
+  detail: string | undefined,
+  elapsedMs: number,
+  pageOperationId: string | null,
+  successOutcome: 'fired' | 'delivery_retried',
+): Promise<AlarmRunReport> {
+  try {
+    await dispatchAction(def, value, detail, pageOperationId ?? undefined);
+    if (def.action.kind === 'page-operator') {
+      if (!pageOperationId) {
+        throw new Error(`alarms: missing page operation id for ${def.id}`);
+      }
+      const marked = await markAlarmPageDelivered({
+        alarmId: def.id,
+        pageOperationId,
+      });
+      if (!marked) {
+        throw new Error(`alarms: page delivery state lost ownership for ${def.id}`);
+      }
+    }
+    return { alarmId: def.id, value, tripped: true, outcome: successOutcome, elapsedMs };
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    logger.error({ alarmId: def.id, error, pageOperationId }, 'alarms.dispatch_failed');
+    return {
+      alarmId: def.id,
+      value,
+      tripped: true,
+      outcome: 'dispatch_failed',
+      elapsedMs,
+      error,
+    };
+  }
+}
+
 export async function runAllAlarmsOnce(): Promise<readonly AlarmRunReport[]> {
   const reports: AlarmRunReport[] = [];
   for (const def of listAlarms()) {
     const r = await runOne(def);
     reports.push(r);
-    if (r.outcome === 'fired') {
-      logger.warn({ alarmId: def.id, value: r.value, elapsedMs: r.elapsedMs }, 'alarms.fired');
+    if (
+      r.outcome === 'fired' ||
+      r.outcome === 'delivery_retried' ||
+      r.outcome === 'dispatch_failed'
+    ) {
+      logger.warn({ alarmId: def.id, value: r.value, elapsedMs: r.elapsedMs }, 'alarms.notable');
     }
   }
   return reports;

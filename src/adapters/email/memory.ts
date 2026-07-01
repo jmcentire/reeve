@@ -5,13 +5,19 @@ import type { EmailMessage, EmailSender } from './interface.js';
 
 export class MemoryEmailSender implements EmailSender {
   readonly sent: EmailMessage[] = [];
+  readonly #idempotencyKeys = new Set<string>();
 
   async send(msg: EmailMessage): Promise<void> {
+    if (msg.idempotencyKey) {
+      if (this.#idempotencyKeys.has(msg.idempotencyKey)) return;
+      this.#idempotencyKeys.add(msg.idempotencyKey);
+    }
     this.sent.push(msg);
   }
 
   reset(): void {
     this.sent.length = 0;
+    this.#idempotencyKeys.clear();
   }
 
   // Convenience: find the most recent message to a particular recipient.

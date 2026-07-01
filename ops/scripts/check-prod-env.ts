@@ -227,7 +227,47 @@ function runChecks(env: NodeJS.ProcessEnv): readonly CheckResult[] {
     );
   }
 
-  // 9. R2 storage required in prod for voice recordings.
+  // 9. page-operator alarms are operational controls, not log hints. A
+  // deploy without an explicit platform-admin recipient cannot claim a
+  // working escalation path.
+  if (isProd || isStaging) {
+    const recipients = (env.REEVE_PLATFORM_ADMIN_EMAILS ?? '')
+      .split(',')
+      .map((email) => email.trim())
+      .filter(Boolean);
+    checks.push(
+      recipients.length > 0
+        ? {
+            name: 'REEVE_PLATFORM_ADMIN_EMAILS',
+            status: 'pass',
+            detail: `${recipients.length} page recipient${recipients.length === 1 ? '' : 's'}`,
+          }
+        : {
+            name: 'REEVE_PLATFORM_ADMIN_EMAILS',
+            status: 'fail',
+            detail: 'unset or empty; page-operator alarms have no recipient',
+          },
+    );
+  }
+
+  // 10. Baton taint control is required in deployed environments. The
+  // endpoint drains Baton's in-memory violation buffer, so an absent client
+  // would turn a declared page alarm into a permanently unknown signal.
+  if (isProd || isStaging) {
+    for (const key of ['BATON_REEVE_CONTROL_URL', 'BATON_REEVE_CONTROL_API_KEY']) {
+      checks.push(
+        env[key]
+          ? { name: key, status: 'pass' }
+          : {
+              name: key,
+              status: 'fail',
+              detail: 'unset; Baton TaintScanner violations cannot be observed or paged',
+            },
+      );
+    }
+  }
+
+  // 11. R2 storage required in prod for voice recordings.
   if (isProd) {
     for (const key of ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_ENDPOINT']) {
       checks.push(
@@ -242,7 +282,7 @@ function runChecks(env: NodeJS.ProcessEnv): readonly CheckResult[] {
     }
   }
 
-  // 10. OAuth providers — Google is required for the email/calendar
+  // 12. OAuth providers — Google is required for the email/calendar
   // surface; Intuit is optional until QBO_ENV=production.
   if (isProd) {
     checks.push(
@@ -256,7 +296,7 @@ function runChecks(env: NodeJS.ProcessEnv): readonly CheckResult[] {
     );
   }
 
-  // 11. ADMIN_INJECT_TOKEN must be unset in production. The inject
+  // 13. ADMIN_INJECT_TOKEN must be unset in production. The inject
   // harness is for staging rehearsal only; if a token is present in a
   // prod deploy, server.ts refuses to register the routes — but we
   // want the operator to know loudly so the secret gets unset rather

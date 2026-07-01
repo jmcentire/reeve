@@ -20,13 +20,16 @@ export class ResendEmailSender implements EmailSender {
   }
 
   async send(msg: EmailMessage): Promise<void> {
-    const { error } = await this.client.emails.send({
-      from: msg.from ?? this.defaultFrom,
-      to: msg.to,
-      subject: msg.subject,
-      text: msg.text,
-      ...(msg.html ? { html: msg.html } : {}),
-    });
+    const { error } = await this.client.emails.send(
+      {
+        from: msg.from ?? this.defaultFrom,
+        to: msg.to,
+        subject: msg.subject,
+        text: msg.text,
+        ...(msg.html ? { html: msg.html } : {}),
+      },
+      ...(msg.idempotencyKey ? [{ idempotencyKey: msg.idempotencyKey }] : []),
+    );
     if (error) {
       throw new Error(`resend send failed: ${error.message ?? 'unknown error'}`);
     }

@@ -18,6 +18,14 @@ export {
 export { HttpBatonClient, type HttpBatonClientConfig } from './http-client.js';
 export { MemoryBatonClient, type MemoryBatonMode } from './memory-client.js';
 export {
+  HttpBatonTaintClient,
+  type BatonTaintClient,
+  type BatonTaintDrain,
+  type BatonTaintViolation,
+  type HttpBatonTaintClientConfig,
+} from './taint-client.js';
+export { observeBatonTaintViolations, type TaintObservationResult } from './taint-violations.js';
+export {
   BATON_EMIT_OP_KIND,
   __test_resetBatonEmitRegistration,
   emitToBaton,

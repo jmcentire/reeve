@@ -41,7 +41,19 @@ export type AlarmRunReport = {
   // 'cleared' = predicate flipped to false; cleared_at set
   // 'noop' = predicate false and not previously firing
   // 'query_timeout' = aegis budget exhausted; meta-signal
-  readonly outcome: 'fired' | 'suppressed' | 'cooldown' | 'cleared' | 'noop' | 'query_timeout';
+  // 'query_error' = query failed before the budget elapsed
+  // 'delivery_retried' = a prior page failed before delivery confirmation
+  // 'dispatch_failed' = alarm state is durable but its action still needs retry
+  readonly outcome:
+    | 'fired'
+    | 'delivery_retried'
+    | 'dispatch_failed'
+    | 'suppressed'
+    | 'cooldown'
+    | 'cleared'
+    | 'noop'
+    | 'query_timeout'
+    | 'query_error';
   readonly elapsedMs: number;
   readonly error?: string;
 };

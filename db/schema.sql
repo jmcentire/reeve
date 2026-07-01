@@ -230,7 +230,9 @@ CREATE TABLE public.alarm_state (
     fired_at timestamp with time zone DEFAULT now() NOT NULL,
     cleared_at timestamp with time zone,
     last_observed_value text,
-    last_fired_by text
+    last_fired_by text,
+    page_operation_id uuid,
+    page_delivered_at timestamp with time zone
 );
 
 
@@ -250,6 +252,42 @@ CREATE TABLE public.auth_events (
     user_agent text,
     payload jsonb DEFAULT '{}'::jsonb NOT NULL,
     occurred_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: baton_taint_drains; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.baton_taint_drains (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    source_url text NOT NULL,
+    reported_count integer NOT NULL,
+    raw_response jsonb NOT NULL,
+    observed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT baton_taint_drains_reported_count_check CHECK ((reported_count >= 0))
+);
+
+
+--
+-- Name: baton_taint_violations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.baton_taint_violations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    drain_id uuid NOT NULL,
+    fingerprint text NOT NULL,
+    category text NOT NULL,
+    seed_node text NOT NULL,
+    observed_node text NOT NULL,
+    observed_in text NOT NULL,
+    allowed_nodes text[] NOT NULL,
+    baton_timestamp text,
+    trace_id text,
+    severity text NOT NULL,
+    raw_payload jsonb NOT NULL,
+    observed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT baton_taint_violations_observed_in_check CHECK ((observed_in = ANY (ARRAY['request'::text, 'response'::text])))
 );
 
 
@@ -1172,7 +1210,7 @@ ALTER TABLE ONLY public.platform_billing_subscriptions FORCE ROW LEVEL SECURITY;
 -- Name: TABLE platform_billing_subscriptions; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.platform_billing_subscriptions IS 'PLATFORM subscription billing: tenant <-> Stripe customer/subscription mapping (one platform Stripe account, NOT Connect). The direct Stripe webhook route resolves tenant_id from a Stripe id here.';
+COMMENT ON TABLE public.platform_billing_subscriptions IS 'PLATFORM subscription billing: tenant <-> Stripe customer/subscription mapping (one platform Stripe account, NOT Connect). The Herald webhook drain resolves tenant_id from a Stripe id here.';
 
 
 --
@@ -1296,6 +1334,7 @@ ALTER TABLE ONLY public.signet_vault_stub FORCE ROW LEVEL SECURITY;
 CREATE TABLE public.stripe_webhook_events (
     stripe_event_id text NOT NULL,
     event_type text NOT NULL,
+    herald_message_id text,
     stripe_object_id text,
     processed_at timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -1503,7 +1542,7 @@ COMMENT ON COLUMN public.tenants.provisioning_state IS 'SaaS provisioning core: 
 -- Name: COLUMN tenants.billing_state; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.tenants.billing_state IS 'SaaS provisioning core (STUB): financial standing. none|trialing|active|past_due|canceled. Set by the real Stripe webhook slice; mirrors Stripe subscription statuses.';
+COMMENT ON COLUMN public.tenants.billing_state IS 'SaaS provisioning core (STUB): financial standing. none|trialing|active|past_due|canceled. Set by the real Stripe/Herald slice; mirrors Stripe subscription statuses.';
 
 
 --
@@ -1698,6 +1737,22 @@ ALTER TABLE ONLY public.alarm_state
 
 ALTER TABLE ONLY public.auth_events
     ADD CONSTRAINT auth_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: baton_taint_drains baton_taint_drains_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.baton_taint_drains
+    ADD CONSTRAINT baton_taint_drains_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: baton_taint_violations baton_taint_violations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.baton_taint_violations
+    ADD CONSTRAINT baton_taint_violations_pkey PRIMARY KEY (id);
 
 
 --
@@ -2354,6 +2409,13 @@ CREATE INDEX actions_shippable_idx ON public.actions USING btree (tenant_id, cre
 
 
 --
+-- Name: actions_sync_booking_to_fsm_unique; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX actions_sync_booking_to_fsm_unique ON public.actions USING btree (tenant_id, action_type, ((payload ->> 'bookingId'::text))) WHERE ((action_type = 'sync_booking_to_fsm'::text) AND (payload ? 'bookingId'::text));
+
+
+--
 -- Name: actions_tenant_disposition_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2400,6 +2462,13 @@ CREATE INDEX auth_events_event_type_idx ON public.auth_events USING btree (event
 --
 
 CREATE INDEX auth_events_operator_idx ON public.auth_events USING btree (operator_id, occurred_at DESC) WHERE (operator_id IS NOT NULL);
+
+
+--
+-- Name: baton_taint_violations_observed_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX baton_taint_violations_observed_at_idx ON public.baton_taint_violations USING btree (observed_at DESC);
 
 
 --
@@ -3492,6 +3561,14 @@ ALTER TABLE ONLY public.auth_events
 
 ALTER TABLE ONLY public.auth_events
     ADD CONSTRAINT auth_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+
+--
+-- Name: baton_taint_violations baton_taint_violations_drain_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.baton_taint_violations
+    ADD CONSTRAINT baton_taint_violations_drain_id_fkey FOREIGN KEY (drain_id) REFERENCES public.baton_taint_drains(id) ON DELETE CASCADE;
 
 
 --
@@ -5009,4 +5086,7 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260613102802'),
     ('20260613104031'),
     ('20260613121248'),
-    ('20260613150000');
+    ('20260613150000'),
+    ('20260614040000'),
+    ('20260616230000'),
+    ('20260616231000');

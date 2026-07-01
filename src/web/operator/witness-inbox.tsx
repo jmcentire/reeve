@@ -9,10 +9,12 @@
 // also use witness, those decisions surface here too. Today the
 // only kind is reeve.action.review (mirrored from createAction).
 
-import { createWitness } from '@stack/witness';
+import { createWitness, getStore } from '@stack/witness';
 import type { Decision } from '@stack/witness';
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
+import { ALARM_PAGE_WITNESS_KIND, ALARM_PAGE_WITNESS_ROLE } from '../../alarms/page-operator.js';
+import { isPlatformAdminEmail } from '../admin/platform-admin.js';
 import { requireAuth } from '../auth/middleware.js';
 
 let cachedWitness: ReturnType<typeof createWitness> | undefined;
@@ -32,8 +34,36 @@ export function witnessInboxRoutes(): Hono {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     const witness = getWitness();
-    const open = await witness.listOpen([auth.operator.role]);
+    const roles = [
+      auth.operator.role,
+      ...(isPlatformAdminEmail(auth.operator.email) ? [ALARM_PAGE_WITNESS_ROLE] : []),
+    ];
+    const open = await witness.listOpen(roles);
     return c.html(<WitnessInboxPage operatorName={auth.operator.displayName} decisions={open} />);
+  });
+
+  app.post('/operator/witness/:id/acknowledge', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    if (!isPlatformAdminEmail(auth.operator.email)) return c.json({ error: 'not_found' }, 404);
+
+    const decision = await getStore().get(c.req.param('id'));
+    if (
+      !decision ||
+      decision.kind !== ALARM_PAGE_WITNESS_KIND ||
+      !decision.authorizedRoles.includes(ALARM_PAGE_WITNESS_ROLE)
+    ) {
+      return c.json({ error: 'not_found' }, 404);
+    }
+
+    const witness = getWitness();
+    await witness.answer({
+      decisionId: decision.id,
+      operator: auth.operator.id,
+      answer: { decision: 'approved', acknowledgement: true },
+      rationale: 'alarm acknowledged from Reeve Witness inbox',
+    });
+    return c.redirect('/operator/witness');
   });
 
   return app;
@@ -115,6 +145,16 @@ const DecisionCard: FC<{ readonly decision: Decision }> = ({ decision }) => {
             Open in review queue →
           </a>
         </div>
+      ) : null}
+      {decision.kind === ALARM_PAGE_WITNESS_KIND ? (
+        <form method="post" action={`/operator/witness/${decision.id}/acknowledge`} class="mt-3">
+          <button
+            type="submit"
+            class="rounded bg-red-700 px-3 py-1.5 text-sm font-medium text-white"
+          >
+            Acknowledge alarm
+          </button>
+        </form>
       ) : null}
     </li>
   );

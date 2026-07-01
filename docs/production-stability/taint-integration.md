@@ -64,9 +64,13 @@ leaks.
    When it sees a fingerprint that didn't originate from the boundary's
    declared seed_node, it emits a `TaintViolation`.
 
-4. **TaintViolation event channel**. Violations land in Baton's event
-   stream. Reeve's slice-6 alarm `stack.taint_violation` (TODO: add
-   when Baton confirms event format) listens and pages.
+4. **TaintViolation control drain**. Each Baton adapter exposes authenticated
+   `GET /taint`; it drains the adapter's in-memory violation buffer. Reeve's
+   `HttpBatonTaintClient` captures that response, writes the raw batch and
+   each violation into `baton_taint_drains` / `baton_taint_violations`, then
+   evaluates `stack.taint_violation_observed` against the local five-minute
+   window. Any nonzero count creates a durable Witness page for the
+   platform-admin recipients.
 
 ## Workflow: adding a new field with classification
 
@@ -89,7 +93,8 @@ leaks.
 3. Baton's TaintScanner watches the response + downstream flows.
 4. If a fingerprint appears in a node it shouldn't (e.g., a different
    tenant's outbound email), TaintViolation fires.
-5. Operator reviews the violation; either it's a real bug (file PR) or
+5. Reeve drains and preserves the violation, then pages the platform-admin
+   recipient. The operator reviews the Witness decision; either it's a real bug (file PR) or
    a test miscalibration (suppress + adjust scan rule).
 
 ## What's NOT in V1
@@ -102,10 +107,11 @@ leaks.
   inject canaries (cost + privacy concerns). Real-data scans rely on
   Ledger's classification annotations to know what to mask, not on
   fingerprints.
-- **No automatic alarm wiring.** When Baton emits TaintViolation
-  events, Reeve should listen. That's a follow-up: register an alarm
-  whose query reads from a `baton.taint_violations.observed` event
-  count.
+- **No event-stream subscription.** Reeve uses the current Baton adapter
+  control contract (`GET /taint`) instead of a push feed. The endpoint is
+  destructive, so `BATON_REEVE_CONTROL_URL` and
+  `BATON_REEVE_CONTROL_API_KEY` are required for staging and production.
+  The release validator rejects a deployed environment without them.
 
 ## Open questions
 

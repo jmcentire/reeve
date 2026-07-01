@@ -120,17 +120,18 @@ decision.
 ## C. Stack integration gaps
 
 ### C1. Baton ↔ Reeve TaintViolation alarm wiring
-- Baton has `TaintViolation` events
-  (`~/Code/baton/src/baton/taint.py`). Reeve doesn't yet listen.
-- Tasks:
-  - Confirm Baton's TaintViolation event format.
-  - Add `taint_violations_observed` table in Reeve OR query Baton's
-    API for recent violations.
-  - Register a slice-6 alarm in Reeve:
-    `stack.taint_violation_observed`. Predicate: count(violations in
-    last 5 min) > 0. Action: page-operator.
-  - Update `docs/production-stability/taint-integration.md` to mark
-    this as wired.
+- [x] Baton exposes `GET /taint` on each authenticated adapter-control server.
+  The endpoint drains its in-memory `TaintViolation` buffer.
+- [x] Reeve's `HttpBatonTaintClient` reads that endpoint, records each raw
+  response in `baton_taint_drains` and each violation in
+  `baton_taint_violations`, then evaluates a local five-minute window.
+- [x] `stack.taint_violation_observed` pages on any nonzero count through
+  the durable Witness/operator-page path.
+- [x] Staging/production startup and `check-prod-env` reject a missing
+  `BATON_REEVE_CONTROL_URL` or `BATON_REEVE_CONTROL_API_KEY`.
+- [ ] A real staging canary injection and acknowledged page receipt remain
+  external deployment evidence; do not treat the local integration tests as
+  proof that a deployed Baton adapter is wired.
 
 ### C2. `make ledger-publish` automation
 - Today: Reeve operator manually copies `ledger-schemas/*.yaml` →
