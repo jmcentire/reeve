@@ -9,6 +9,10 @@ export interface EmailMessage {
   readonly subject: string;
   readonly text: string;
   readonly html?: string;
+  // Stable provider-side dedupe key for retryable operational mail. Resend
+  // sends this as Idempotency-Key, so a process crash after dispatch can retry
+  // without delivering the same page twice.
+  readonly idempotencyKey?: string;
 }
 
 export interface EmailSender {

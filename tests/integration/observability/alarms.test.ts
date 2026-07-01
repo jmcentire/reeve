@@ -13,13 +13,19 @@
 //   7. dispatch with action 'emit-baton' calls the configured client.
 
 import { __test_clearContractRegistry } from '@stack/covenant';
+import { __resetInMemoryStore, getStore } from '@stack/witness';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { MemoryEmailSender } from '../../../src/adapters/email/memory.js';
 import {
+  ALARM_PAGE_WITNESS_KIND,
   __test_clearAlarmRegistry,
   __test_resetAlarmBatonClient,
+  __test_resetAlarmPager,
+  createEmailAlarmPager,
   registerAlarm,
   runAllAlarmsOnce,
   setAlarmBatonClient,
+  setAlarmPager,
 } from '../../../src/alarms/index.js';
 import {
   MemoryBatonClient,
@@ -36,6 +42,8 @@ registerTestHooks();
 beforeEach(async () => {
   __test_clearAlarmRegistry();
   __test_resetAlarmBatonClient();
+  __test_resetAlarmPager();
+  __resetInMemoryStore();
   __test_clearOperationRegistry();
   __test_clearContractRegistry();
   __test_resetBatonEmitRegistration();
@@ -163,4 +171,84 @@ describe('runAllAlarmsOnce — query timeout', () => {
     const reports = await runAllAlarmsOnce();
     expect(reports[0]?.outcome).toBe('query_timeout');
   }, 15_000);
+});
+
+describe('runAllAlarmsOnce — page-operator', () => {
+  it('creates one durable Witness decision and pages each configured recipient', async () => {
+    const emailSender = new MemoryEmailSender();
+    setAlarmPager(
+      createEmailAlarmPager({
+        emailSender,
+        recipients: ['founder@reeve.tools'],
+        senderAddress: 'Reeve <alerts@reeve.tools>',
+        baseUrl: 'https://staging.reeve.tools',
+      }),
+    );
+    registerAlarm({
+      id: 'test.page',
+      description: 'test page delivery',
+      query: async () => ({ value: 1, detail: 'synthetic breach' }),
+      predicate: (value) => value > 0,
+      action: { kind: 'page-operator' },
+      cooldownMs: 60_000,
+    });
+
+    const first = await runAllAlarmsOnce();
+    expect(first[0]?.outcome).toBe('fired');
+    expect(emailSender.sent).toHaveLength(1);
+    expect(emailSender.sent[0]?.to).toBe('founder@reeve.tools');
+    expect(emailSender.sent[0]?.idempotencyKey).toBeTruthy();
+
+    const decisions = await getStore().query({ kind: ALARM_PAGE_WITNESS_KIND });
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]?.input).toMatchObject({
+      alarm_id: 'test.page',
+      detail: 'synthetic breach',
+    });
+
+    const second = await runAllAlarmsOnce();
+    expect(second[0]?.outcome).toBe('suppressed');
+    expect(emailSender.sent).toHaveLength(1);
+  });
+
+  it('retries an undelivered page with the same durable Witness decision', async () => {
+    class FlakyEmailSender extends MemoryEmailSender {
+      attempts = 0;
+
+      override async send(message: Parameters<MemoryEmailSender['send']>[0]): Promise<void> {
+        this.attempts += 1;
+        if (this.attempts === 1) throw new Error('temporary email provider outage');
+        await super.send(message);
+      }
+    }
+
+    const emailSender = new FlakyEmailSender();
+    setAlarmPager(
+      createEmailAlarmPager({
+        emailSender,
+        recipients: ['founder@reeve.tools'],
+        senderAddress: 'Reeve <alerts@reeve.tools>',
+        baseUrl: 'https://staging.reeve.tools',
+      }),
+    );
+    registerAlarm({
+      id: 'test.page_retry',
+      description: 'test page retry',
+      query: async () => ({ value: 1 }),
+      predicate: () => true,
+      action: { kind: 'page-operator' },
+      cooldownMs: 60_000,
+    });
+
+    const first = await runAllAlarmsOnce();
+    expect(first[0]?.outcome).toBe('dispatch_failed');
+
+    const retry = await runAllAlarmsOnce();
+    expect(retry[0]?.outcome).toBe('delivery_retried');
+    expect(emailSender.attempts).toBe(2);
+    expect(emailSender.sent).toHaveLength(1);
+
+    const decisions = await getStore().query({ kind: ALARM_PAGE_WITNESS_KIND });
+    expect(decisions).toHaveLength(1);
+  });
 });

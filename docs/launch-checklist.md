@@ -116,6 +116,8 @@ Resend requires SPF + DKIM + DMARC on `reeve.tools` for outbound email to land. 
   - `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_ENDPOINT`
   - `SIGNET_STUB_ENCRYPTION_KEY` (16+ random bytes; rotate after the first 90 days)
   - `SENTRY_REEVE_DSN`
+  - `REEVE_PLATFORM_ADMIN_EMAILS`
+  - `BATON_REEVE_CONTROL_URL`, `BATON_REEVE_CONTROL_API_KEY`
   - `ADMIN_INJECT_TOKEN` MUST NOT be set in production (rehearsal happens against staging only; check-prod-env.ts fails when this is set in prod)
 - [ ] **R2 bucket**: create `reeve-recordings-prod`. Per-tenant prefix is the customer-keyed path; see `src/storage/r2.ts`.
 - [ ] **Paging channel**: pick one and confirm it pages your phone reliably.

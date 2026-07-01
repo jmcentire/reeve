@@ -14,6 +14,9 @@ const minimalProdEnv = {
   AUTH_DATABASE_URL: 'postgres://reeve_auth:pw@db.neon.example/reeve?sslmode=require',
   ANTHROPIC_API_KEY: 'sk-ant-api03-xxxxxxxxxxxxxxxxxxxxx',
   RESEND_REEVE_API_KEY: 're_live_xxxxxxx',
+  REEVE_PLATFORM_ADMIN_EMAILS: 'founder@reeve.tools',
+  BATON_REEVE_CONTROL_URL: 'https://baton-control.reeve.tools',
+  BATON_REEVE_CONTROL_API_KEY: 'baton-control-token',
   REEVE_BASE_URL: 'https://app.reeve.tools',
   SIGNET_STUB_ENCRYPTION_KEY: 'a'.repeat(48),
   TELNYX_REEVE_API_KEY: 'KEY01...',
@@ -158,5 +161,30 @@ describe('runChecks', () => {
     (env as Record<string, string | undefined>).R2_BUCKET = undefined;
     const checks = runChecks(env as NodeJS.ProcessEnv);
     expect(checks.find((c) => c.name === 'R2_BUCKET')?.status).toBe('fail');
+  });
+
+  it('fails without a platform-admin page recipient in staging or production', () => {
+    const env = { ...minimalProdEnv };
+    (env as Record<string, string | undefined>).REEVE_PLATFORM_ADMIN_EMAILS = undefined;
+    const prodChecks = runChecks(env as NodeJS.ProcessEnv);
+    expect(prodChecks.find((c) => c.name === 'REEVE_PLATFORM_ADMIN_EMAILS')?.status).toBe('fail');
+
+    const stagingChecks = runChecks({ ...env, NODE_ENV: 'staging' } as NodeJS.ProcessEnv);
+    expect(stagingChecks.find((c) => c.name === 'REEVE_PLATFORM_ADMIN_EMAILS')?.status).toBe(
+      'fail',
+    );
+  });
+
+  it('fails without Baton taint control credentials in staging or production', () => {
+    const env = { ...minimalProdEnv };
+    (env as Record<string, string | undefined>).BATON_REEVE_CONTROL_URL = undefined;
+    (env as Record<string, string | undefined>).BATON_REEVE_CONTROL_API_KEY = undefined;
+
+    const prodChecks = runChecks(env as NodeJS.ProcessEnv);
+    expect(prodChecks.find((c) => c.name === 'BATON_REEVE_CONTROL_URL')?.status).toBe('fail');
+    expect(prodChecks.find((c) => c.name === 'BATON_REEVE_CONTROL_API_KEY')?.status).toBe('fail');
+
+    const stagingChecks = runChecks({ ...env, NODE_ENV: 'staging' } as NodeJS.ProcessEnv);
+    expect(stagingChecks.find((c) => c.name === 'BATON_REEVE_CONTROL_URL')?.status).toBe('fail');
   });
 });

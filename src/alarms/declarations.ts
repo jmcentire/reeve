@@ -3,33 +3,31 @@
 //   - component health unreachable (stack-health integration)
 //   - taint violation observed (Baton TaintScanner integration)
 //
-// The taint alarm is inert until Baton ships the /v1/taint/violations
-// endpoint. Reeve's TaintAwareBatonClient checks for the method; if
-// missing, fetchRecentTaintViolations returns null and the alarm's
-// query returns NaN. The predicate treats NaN as "no signal yet"
-// (noop, not a false zero). The alarm springs to life the moment
-// Baton wires the endpoint and Reeve's client implementation gains
-// the listRecentTaintViolations method.
+// Baton's GET /taint endpoint drains its in-memory buffer. Reeve persists
+// every response locally before evaluating the five-minute alarm window.
 
+import type { BatonTaintClient } from '../observability/baton/taint-client.js';
 import {
-  type TaintAwareBatonClient,
-  fetchRecentTaintViolations,
+  BatonTaintPersistError,
+  observeBatonTaintViolations,
 } from '../observability/baton/taint-violations.js';
 import { foldObservations } from '../observability/stack-health/aggregator.js';
+import { countRecentBatonTaintViolations } from '../persistence/baton-taint-violations.js';
 import { countRecentViolations } from '../persistence/contract-violations.js';
 import { readLatestObservations } from '../persistence/stack-health.js';
 import { registerAlarm } from './registry.js';
 
 let registered = false;
-let taintAwareBatonClient: TaintAwareBatonClient | null = null;
+let taintBatonClient: BatonTaintClient | null = null;
 
-// Set at server startup. The taint alarm reads from this on each query.
-export function setAlarmTaintBatonClient(client: TaintAwareBatonClient | null): void {
-  taintAwareBatonClient = client;
+// Set at process startup. The taint alarm drains and records through this
+// client on each scheduled evaluation.
+export function setAlarmTaintBatonClient(client: BatonTaintClient | null): void {
+  taintBatonClient = client;
 }
 
 export function __test_resetTaintBatonClient(): void {
-  taintAwareBatonClient = null;
+  taintBatonClient = null;
 }
 
 export function registerDefaultAlarms(): void {
@@ -75,32 +73,41 @@ export function registerDefaultAlarms(): void {
     cooldownMs: 5 * 60_000,
   });
 
-  // Alarm: Baton's TaintScanner observed a fingerprint leak. Inert
-  // until Baton ships /v1/taint/violations and the registered client
-  // gains listRecentTaintViolations. Until then the query returns NaN
-  // and predicate is false (noop).
+  // Alarm: Baton's TaintScanner observed a fingerprint leak. The control
+  // endpoint drains on read, so preserve the response first and page on the
+  // local five-minute count.
   registerAlarm({
     id: 'stack.taint_violation_observed',
     description:
       "Baton's TaintScanner detected a fingerprint leak across a boundary it shouldn't (Reeve egress, cross-tenant, etc). Pages on any nonzero count.",
     query: async () => {
-      if (!taintAwareBatonClient) {
-        // Client not yet registered — alarm hasn't been wired by
-        // server startup. Return NaN to no-op the predicate.
+      if (!taintBatonClient) {
         return { value: Number.NaN, detail: 'taint-baton-client not registered' };
       }
-      const result = await fetchRecentTaintViolations({
-        client: taintAwareBatonClient,
-        windowMs: 5 * 60_000,
-      });
-      if (!result) {
-        // Baton hasn't shipped the endpoint yet.
-        return { value: Number.NaN, detail: 'baton.listRecentTaintViolations not implemented' };
+      const windowMs = 5 * 60_000;
+      try {
+        const observation = await observeBatonTaintViolations({ client: taintBatonClient });
+        const count = await countRecentBatonTaintViolations(windowMs);
+        return {
+          value: count,
+          detail: `windowMs=${windowMs} drained=${observation.recordedCount} source=${observation.drain.sourceUrl}`,
+        };
+      } catch (err) {
+        if (err instanceof BatonTaintPersistError) {
+          // Drained-but-not-persisted: Baton's buffer is already cleared and the
+          // DB write failed, so the local sliding window would UNDERCOUNT and
+          // silently hide a real leak. The raw evidence is spilled to disk;
+          // page on the in-memory count so a lost leak is itself an alert
+          // (rather than the generic 'query_error' outcome, which never pages).
+          return {
+            value: err.drainedViolations,
+            detail: `drained-but-not-persisted drained=${err.drainedViolations} spill=${err.spillPath ?? 'FAILED'} source=${err.drain.sourceUrl}`,
+          };
+        }
+        // A genuine drain/query failure (network, malformed response) drained
+        // NOTHING, so nothing is lost — let the runner report query_error.
+        throw err;
       }
-      return {
-        value: result.count,
-        detail: `windowMs=${result.windowMs} batonNow=${result.batonNow}`,
-      };
     },
     predicate: (count) => Number.isFinite(count) && count > 0,
     action: { kind: 'page-operator' },

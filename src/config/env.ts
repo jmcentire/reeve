@@ -176,6 +176,13 @@ const envSchema = z.object({
   // secrets when the upstream service is deployed; the integration
   // lights up automatically.
   //
+  // BATON: adapter-control endpoint that exposes GET /taint. That endpoint
+  // drains Baton's in-memory taint buffer, so Reeve records every response in
+  // Postgres before its alarm reads the local sliding window. Required in
+  // staging/production by check-prod-env and alarm runtime configuration.
+  BATON_REEVE_CONTROL_URL: z.string().url().optional(),
+  BATON_REEVE_CONTROL_API_KEY: z.string().optional(),
+  //
   // VIGIL: anomaly forensic + dismiss API. Operator dashboard fetches
   //   /v1/anomalies?tenant_id=... to surface drift. See ~/Code/vigil.
   VIGIL_HTTP_URL: z.string().url().optional(),

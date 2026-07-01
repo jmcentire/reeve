@@ -5,15 +5,17 @@ This is the current source of truth for whether Reeve is ready to claim
 deployment receipt, a vendor-console artifact, or a written sign-off that can
 be pointed at.
 
-**Snapshot:** 2026-06-14
+**Snapshot:** 2026-06-16
 **Current branch:** `main` (verify with `git rev-parse --short HEAD`)
 **Open PRs:** none; #65 (`codex/hcp-unknown-outcome-quarantine`) merged as
       `d18a13f` at 2026-06-14T04:17:16Z.
-**Current local evidence:** `make verify` passed; `make test-integration`
-passed 126 files / 955 tests; `make test-e2e` passed 20 files / 124 tests;
-`make deploy-staging` ran the pre-deploy gate and reported `safe-to-deploy`;
-staging Fly release v41 is healthy with current runtime-affecting app commit
-`d18a13f` (docs-only receipt commits follow on main).
+**Current local evidence:** `make verify` passed 61 files / 594 tests;
+`make test-integration` passed 127 files / 959 tests; `make test-e2e` passed
+20 files / 124 tests; `make pre-deploy` passed its code and dependency-audit
+gates. `make check-release-evidence` intentionally blocks production until
+the candidate commit has live page, taint, custody, and legal receipts.
+Staging Fly release v41 remains the last recorded deployed receipt for runtime
+commit `d18a13f`; this worktree has not been deployed.
 
 **Deployment constraint:** do not deploy Reeve to MEA's GCP account. Reeve-owned
 Fly staging (`reeve-staging`) is the approved manual-validation target.
@@ -159,12 +161,13 @@ Production remains unchecked until founder approval.
       `/health/ready` is separated correctly.
 - [x] `make pre-deploy`, `check-prod-env`, smoke docs, containment matrix,
       cascade map, SLOs, failure-mode map, and runbooks exist in this repo.
-- [x] `npm audit --omit=dev` reports zero production dependency vulnerabilities.
+- [x] Dependency audit is enforced by `make audit-prod` and included in
+      `make pre-deploy`. On 2026-06-16, `npm audit` and
+      `npm audit --omit=dev` both returned zero vulnerabilities after updating
+      `@sentry/node` to `10.58.0`, which resolves OpenTelemetry Core `2.8.0`.
 - [x] Dev-toolchain audit is clean: `vitest@4.1.8` pulls fixed
-      `vite@8.0.16` / `esbuild@0.28.1`; `npm audit` and
-      `npm audit --omit=dev` both report zero vulnerabilities. Vitest 4 config
-      migration is recorded in `vitest.config.ts`, and unit/integration/e2e
-      passed after the upgrade.
+      `vite@8.0.16` / `esbuild@0.28.1`. Vitest 4 config migration is recorded
+      in `vitest.config.ts`, and unit/integration/e2e passed after the upgrade.
 - [x] BetterStack staging monitor exists: monitor `4341814` checks
       `GET https://staging.reeve.tools/health/ready` every 180s. Incident
       `977854500` started on injected 503s at `2026-06-14T02:35:00Z` and
@@ -202,6 +205,12 @@ Production remains unchecked until founder approval.
       the current image.
 - [ ] Remote CI / branch protection is intentionally absent for one developer,
       but this must be revisited before a larger team or external audit.
+- [ ] Production deploy is mechanically blocked by
+      `ops/release-evidence.json` until the candidate commit records an
+      acknowledged Reeve page delivery, a Baton taint-canary page, the
+      accepted/replaced Signet custody boundary, and legal/design-partner
+      authorization. The same manifest has a separate 30-day gate before an
+      enterprise-maturity claim (`make check-enterprise-evidence`).
 
 ## Gate 7: Compliance And Legal
 

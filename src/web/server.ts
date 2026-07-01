@@ -16,7 +16,11 @@ import { StripeConnectAdapter } from '../adapters/payments/stripe-connect.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
 import { TelnyxAdapter } from '../adapters/telephony/telnyx.js';
 import type { AgentTransport } from '../agents/runtime.js';
-import { registerDefaultAlarms } from '../alarms/index.js';
+import {
+  configureAlarmPagerFromEnv,
+  configureAlarmTaintClientFromEnv,
+  registerDefaultAlarms,
+} from '../alarms/index.js';
 import { registerDefaultCanaryThresholds } from '../canary/index.js';
 import { loadEnv } from '../config/env.js';
 import { getReeveVersion } from '../config/version.js';
@@ -475,6 +479,8 @@ export const app = buildApp();
 
 function registerOperationalDefaults(): void {
   installStackAdapters();
+  configureAlarmPagerFromEnv();
+  configureAlarmTaintClientFromEnv();
   registerBatonEventContract();
   registerDefaultCanaryThresholds();
   registerDefaultAlarms();

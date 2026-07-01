@@ -14,6 +14,12 @@ import type { EmailSender } from '../adapters/email/interface.js';
 import { ResendEmailSender } from '../adapters/email/resend.js';
 import { AnthropicTransport } from '../adapters/llm/anthropic.js';
 import { GoogleOauthProvider } from '../adapters/oauth/google.js';
+import {
+  configureAlarmPagerFromEnv,
+  configureAlarmTaintClientFromEnv,
+  registerDefaultAlarms,
+  runAllAlarmsOnce,
+} from '../alarms/index.js';
 import { loadEnv } from '../config/env.js';
 import {
   type NotificationPublisher,
@@ -21,6 +27,7 @@ import {
 } from '../notifications/publisher.js';
 import { logger } from '../observability/logger.js';
 import { reconcileStaleOperations } from '../observability/operations/index.js';
+import { installStackAdapters } from '../observability/stack-adapters.js';
 import { getSignet } from '../signet/stub.js';
 import { reconcileAllActiveTenantsSecurityState } from './credential-health.js';
 import { draftPendingMessages } from './draft-inbound.js';
@@ -67,6 +74,7 @@ const CREDENTIAL_HEALTH_CRON = '*/30 * * * *'; // every 30 minutes
 // shipper's best-effort proposeFsmSyncAction failed to create.
 const BOOKING_SYNC_CYCLE_NAME = 'reeve.reconcile-booking-fsm-sync';
 const BOOKING_SYNC_CRON = '*/5 * * * *'; // every 5 minutes
+const ALARM_CYCLE_NAME = 'reeve.run-alarms';
 const DEFAULT_CRON = '* * * * *'; // every minute
 // Morning summary fires at the top of each quarter hour. Tenant-local
 // 6 AM lands in the 06:00–06:14 window for everyone, regardless of
@@ -102,6 +110,8 @@ export interface StartSchedulerOptions {
   readonly credentialHealthCron?: string;
   // GAP-F-003: override the booking-FSM-sync reconcile cron (tests).
   readonly bookingSyncCron?: string;
+  // Override the alarm-evaluation cron (tests). Default: every minute.
+  readonly alarmCron?: string;
 }
 
 export async function startScheduler(options: StartSchedulerOptions = {}): Promise<void> {
@@ -124,6 +134,13 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     env.GCP_REEVE_OAUTH_CLIENT_ID && env.GCP_REEVE_OAUTH_CLIENT_SECRET,
   );
   const hasAnthropic = Boolean(env.ANTHROPIC_API_KEY);
+
+  // The poller owns active alarm evaluation. It must wire the same durable
+  // Witness store and external page delivery that web startup uses.
+  installStackAdapters();
+  configureAlarmPagerFromEnv();
+  configureAlarmTaintClientFromEnv();
+  registerDefaultAlarms();
 
   boss = new PgBoss(env.DATABASE_URL);
   boss.on('error', (err) => {
@@ -257,6 +274,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await ensureQueue(CHAIN_VERIFY_CYCLE_NAME);
   await ensureQueue(CREDENTIAL_HEALTH_CYCLE_NAME);
   await ensureQueue(BOOKING_SYNC_CYCLE_NAME);
+  await ensureQueue(ALARM_CYCLE_NAME);
 
   await boss.work(MORNING_SUMMARY_CYCLE_NAME, async () => {
     const start = Date.now();
@@ -388,6 +406,19 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     }
   });
 
+  await boss.work(ALARM_CYCLE_NAME, async () => {
+    const reports = await runAllAlarmsOnce();
+    const notable = reports.filter(
+      (report) =>
+        report.outcome === 'fired' ||
+        report.outcome === 'delivery_retried' ||
+        report.outcome === 'dispatch_failed',
+    );
+    if (notable.length > 0) {
+      logger.warn({ reports: notable }, 'alarm cycle produced notable outcomes');
+    }
+  });
+
   const gmailCron = options.gmailCron ?? DEFAULT_CRON;
   const calendarCron = options.calendarCron ?? DEFAULT_CRON;
   const outboundCron = options.outboundCron ?? DEFAULT_CRON;
@@ -398,6 +429,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const chainVerifyCron = options.chainVerifyCron ?? CHAIN_VERIFY_CRON;
   const credentialHealthCron = options.credentialHealthCron ?? CREDENTIAL_HEALTH_CRON;
   const bookingSyncCron = options.bookingSyncCron ?? BOOKING_SYNC_CRON;
+  const alarmCron = options.alarmCron ?? DEFAULT_CRON;
   if (hasGoogleOauth) {
     await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
     await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
@@ -413,6 +445,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await boss.schedule(CHAIN_VERIFY_CYCLE_NAME, chainVerifyCron);
   await boss.schedule(CREDENTIAL_HEALTH_CYCLE_NAME, credentialHealthCron);
   await boss.schedule(BOOKING_SYNC_CYCLE_NAME, bookingSyncCron);
+  await boss.schedule(ALARM_CYCLE_NAME, alarmCron);
 
   // GAP-F-014: also reconcile ONCE on startup. A crash that left
   // in_flight rows shouldn't wait a full cron interval for recovery; the
@@ -443,6 +476,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
       tesseraAttestCron: TESSERA_ATTEST_CRON,
       reconcileCron,
       chainVerifyCron,
+      alarmCron,
       googleCyclesArmed: hasGoogleOauth,
       agentCyclesArmed: hasAnthropic,
     },

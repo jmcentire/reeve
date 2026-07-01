@@ -1,13 +1,13 @@
 // Action dispatcher. Maps AlarmAction to concrete behavior.
 // Sim-vetted: log-only is the default; emit-baton ties to slice 3;
-// page-operator is currently a stub for the witness component (slice
-// 8+ when witness lands).
+// page-operator persists a Witness decision and delivers external mail.
 
 import { randomUUID } from 'node:crypto';
 import { emitToBaton } from '../observability/baton/emit.js';
 import type { BatonClient } from '../observability/baton/types.js';
 import { CURRENT_BATON_SCHEMA_VERSION } from '../observability/baton/types.js';
 import { logger } from '../observability/logger.js';
+import { pageOperator } from './page-operator.js';
 import type { AlarmDefinition } from './types.js';
 
 // Dispatch hook — production sets this to a real BatonClient. Tests
@@ -26,6 +26,7 @@ export async function dispatchAction(
   def: AlarmDefinition,
   value: number,
   detail: string | undefined,
+  pageOperationId?: string,
 ): Promise<void> {
   switch (def.action.kind) {
     case 'log-only':
@@ -74,11 +75,16 @@ export async function dispatchAction(
       return;
     }
     case 'page-operator': {
-      // V1 stub — surfaces in logs and (future) witness component.
-      logger.error(
-        { alarmId: def.id, description: def.description, value, detail },
-        'alarms.dispatch.page_operator',
-      );
+      if (!pageOperationId) {
+        throw new Error(`alarms: page-operator requires a durable operation id for ${def.id}`);
+      }
+      await pageOperator({
+        operationId: pageOperationId,
+        alarmId: def.id,
+        description: def.description,
+        value,
+        ...(detail ? { detail } : {}),
+      });
       return;
     }
   }

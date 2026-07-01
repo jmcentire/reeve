@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "release_commit": "SET_ON_RELEASE_CANDIDATE",
+  "gates": [
+    {
+      "id": "staging_page_operator_delivery",
+      "required_for": ["production", "enterprise_claim"],
+      "status": "pending",
+      "allow_accepted": false,
+      "owner": "founder",
+      "reviewed_at": null,
+      "evidence": []
+    },
+    {
+      "id": "staging_baton_taint_canary",
+      "required_for": ["production", "enterprise_claim"],
+      "status": "pending",
+      "allow_accepted": false,
+      "owner": "founder",
+      "reviewed_at": null,
+      "evidence": []
+    },
+    {
+      "id": "signet_v0_custody_boundary",
+      "required_for": ["production", "enterprise_claim"],
+      "status": "pending",
+      "allow_accepted": true,
+      "owner": "founder",
+      "reviewed_at": null,
+      "evidence": []
+    },
+    {
+      "id": "legal_and_design_partner_authorization",
+      "required_for": ["production", "enterprise_claim"],
+      "status": "pending",
+      "allow_accepted": false,
+      "owner": "founder",
+      "reviewed_at": null,
+      "evidence": []
+    },
+    {
+      "id": "thirty_day_operational_evidence",
+      "required_for": ["enterprise_claim"],
+      "status": "pending",
+      "allow_accepted": false,
+      "owner": "founder",
+      "reviewed_at": null,
+      "evidence": []
+    }
+  ]
+}
