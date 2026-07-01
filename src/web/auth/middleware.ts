@@ -10,7 +10,6 @@ import type { Operator, OperatorRole, Tenant } from '../../domain/types.js';
 import { logger } from '../../observability/logger.js';
 import { getOperatorById } from '../../persistence/operators.js';
 import { type OperatorSession, validateSession } from '../../persistence/sessions.js';
-import { withTenant } from '../../persistence/tenant-context.js';
 import { readSessionCookie } from './cookies.js';
 
 export interface AuthContext {
@@ -31,11 +30,12 @@ export async function sessionMiddleware(c: Context, next: Next): Promise<void> {
   if (token) {
     const session = await validateSession(token);
     if (session) {
-      const operator = await withTenant(session.tenantId, async (client) => {
-        const result = await getOperatorById(session.tenantId, session.operatorId);
-        void client;
-        return result;
-      });
+      // getOperatorById sets its own tenant context (withTenant). Wrapping it
+      // in a second withTenant here opened a redundant outer transaction and
+      // held TWO pool connections per authenticated request — a max:10-pool
+      // deadlock on the hot path under concurrency (DeepSec SEQ3). Call it
+      // directly; the GUC lifetime stays bound to its own transaction.
+      const operator = await getOperatorById(session.tenantId, session.operatorId);
       if (operator) {
         c.set('auth', { session, operator, tenantId: session.tenantId });
       } else {

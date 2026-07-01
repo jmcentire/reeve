@@ -3,12 +3,13 @@
 // flow, and exercises the fail-closed gate + the lifecycle mutations
 // against real Postgres.
 //
-// The platform-admin gate keys off the authenticated operator's email
-// against REEVE_PLATFORM_ADMIN_EMAILS (set in tests/setup-env.ts to
-// 'platform-admin@reeve.test'). So:
-//   - an operator who signed up with that exact email IS a platform admin;
-//   - an operator who signed up with a random email is NOT, and must get
-//     a 404 from /admin (the console's existence is not disclosed);
+// The platform-admin gate checks a SERVER-PROVISIONED platform_admins row
+// (DeepSec SEQ1) — authority is no longer a self-asserted email match. The
+// fixture signs up the founder (ADMIN_EMAIL) and then provisions that operator
+// into platform_admins via the privileged pool, exactly as ops would. So:
+//   - the provisioned founder IS a platform admin;
+//   - an operator who signed up with a random email (never provisioned) is
+//     NOT, and must get a 404 from /admin (the console's existence is hidden);
 //   - an unauthenticated request redirects to /login.
 
 import pg from 'pg';
@@ -61,6 +62,20 @@ async function seedSafeSystemMode(): Promise<void> {
   );
 }
 
+// Provision an operator (by its globally-unique email) as a platform admin,
+// using the privileged seed pool — mirrors ops/scripts/grant-platform-admin.
+// Authority is a server-provisioned platform_admins row (DeepSec SEQ1), so the
+// fixture must grant it explicitly rather than relying on an email match.
+async function provisionPlatformAdmin(email: string): Promise<void> {
+  if (!seedPool) throw new Error('seedPool not initialized');
+  await seedPool.query(
+    `INSERT INTO platform_admins (operator_id, granted_by, note)
+       SELECT id, 'super-admin-e2e', 'e2e fixture' FROM operators WHERE email = $1
+     ON CONFLICT (operator_id) DO NOTHING`,
+    [email],
+  );
+}
+
 beforeAll(async () => {
   emailSender = new MemoryEmailSender();
   const flows = createAuthFlows({ emailSender, baseUrl: BASE });
@@ -69,6 +84,9 @@ beforeAll(async () => {
   adminBusinessName = `Founder Co ${Math.random().toString(36).slice(2, 8)}`;
   const admin = await signUpAndAuthenticate('founder', ADMIN_EMAIL, adminBusinessName);
   adminCookie = admin.cookie;
+  // Authority is a provisioned platform_admins row now (not an email match):
+  // grant it to the founder operator out-of-band, as ops would.
+  await provisionPlatformAdmin(ADMIN_EMAIL);
 });
 
 // Re-seed before each test so a long run can't let the singleton age past
