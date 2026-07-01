@@ -120,8 +120,11 @@ const ProfilePage: FC<ProfilePageProps> = ({
         />
         <script src="https://cdn.tailwindcss.com" />
         {/* dangerouslySetInnerHTML keeps the JSON-LD literal — Hono's JSX
-            escapes children by default, which would corrupt the schema. */}
-        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: jsonLd is server-built from typed tenant fields, not user input */}
+            escapes children by default, which would corrupt the schema.
+            jsonLd is script-context-escaped by renderJsonLd (< > & U+2028
+            U+2029 are emitted as \\uXXXX), so operator-authored fields
+            cannot break out of this inline <script> element. */}
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: jsonLd is script-context-escaped by renderJsonLd; operator fields cannot break out of the <script> */}
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd }} />
       </head>
       <body class="bg-stone-50 text-stone-900 font-sans">

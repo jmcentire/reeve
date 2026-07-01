@@ -11,8 +11,12 @@
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
 import { emitDecisionFeedback } from '../../apprentice/index.js';
-import { canDecideOnAction, canViewActionForRole } from '../../domain/operator-authority.js';
-import type { OperatorRole } from '../../domain/types.js';
+import {
+  actionCategoryFor,
+  canDecideOnAction,
+  canViewActionForRole,
+} from '../../domain/operator-authority.js';
+import type { OperatorId, OperatorRole } from '../../domain/types.js';
 import {
   type Action,
   type ActionId,
@@ -40,6 +44,7 @@ export function reviewQueueRoutes(): Hono {
         actions={pending}
         operatorName={auth.operator.displayName}
         operatorRole={auth.operator.role}
+        viewerOperatorId={auth.operator.id}
       />,
     );
   });
@@ -50,10 +55,17 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const action = await getActionById(auth.tenantId, id);
     if (!action) return c.html(<NotFoundFragment />, 404);
-    if (!isVisibleToRole(action, auth.operator.role)) {
+    if (!isVisibleToRole(action, auth.operator.role, auth.operator.id)) {
       return c.html(<NotFoundFragment />, 404);
     }
-    return c.html(<ActionCard action={action} role={auth.operator.role} expanded />);
+    return c.html(
+      <ActionCard
+        action={action}
+        role={auth.operator.role}
+        viewerOperatorId={auth.operator.id}
+        expanded
+      />,
+    );
   });
 
   app.get('/operator/actions/:id/edit-form', async (c) => {
@@ -62,7 +74,7 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const action = await getActionById(auth.tenantId, id);
     if (!action) return c.html(<NotFoundFragment />, 404);
-    if (!canDecide(action, auth.operator.role)) {
+    if (!canDecide(action, auth.operator.role, auth.operator.id)) {
       return c.html(<ErrorFragment message="Your role cannot edit this action." />, 403);
     }
     return c.html(<EditFormCard action={action} />);
@@ -79,7 +91,7 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const existing = await getActionById(auth.tenantId, id);
     if (!existing) return c.html(<NotFoundFragment />, 404);
-    if (!canDecide(existing, auth.operator.role)) {
+    if (!canDecide(existing, auth.operator.role, auth.operator.id)) {
       return c.html(<ErrorFragment message="Your role cannot approve this action." />, 403);
     }
     try {
@@ -102,7 +114,7 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const existing = await getActionById(auth.tenantId, id);
     if (!existing) return c.html(<NotFoundFragment />, 404);
-    if (!canDecide(existing, auth.operator.role)) {
+    if (!canDecide(existing, auth.operator.role, auth.operator.id)) {
       return c.html(<ErrorFragment message="Your role cannot reject this action." />, 403);
     }
     try {
@@ -134,7 +146,7 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const existing = await getActionById(auth.tenantId, id);
     if (!existing) return c.html(<NotFoundFragment />, 404);
-    if (!canDecide(existing, auth.operator.role)) {
+    if (!canDecide(existing, auth.operator.role, auth.operator.id)) {
       return c.html(<ErrorFragment message="Your role cannot edit this action." />, 403);
     }
     const form = await c.req.formData();
@@ -180,7 +192,8 @@ const ReviewQueuePage: FC<{
   actions: readonly Action[];
   operatorName: string;
   operatorRole: OperatorRole;
-}> = ({ actions, operatorName, operatorRole }) => (
+  viewerOperatorId: OperatorId;
+}> = ({ actions, operatorName, operatorRole, viewerOperatorId }) => (
   <html lang="en">
     <head>
       <meta charSet="utf-8" />
@@ -205,7 +218,7 @@ const ReviewQueuePage: FC<{
         <ul class="mt-6 flex flex-col gap-3" id="queue-list">
           {actions.map((a) => (
             <li key={a.id} id={cardId(a.id)}>
-              <ActionCard action={a} role={operatorRole} />
+              <ActionCard action={a} role={operatorRole} viewerOperatorId={viewerOperatorId} />
             </li>
           ))}
         </ul>
@@ -214,13 +227,14 @@ const ReviewQueuePage: FC<{
   </html>
 );
 
-const ActionCard: FC<{ action: Action; role: OperatorRole; expanded?: boolean }> = ({
-  action,
-  role,
-  expanded,
-}) => {
+const ActionCard: FC<{
+  action: Action;
+  role: OperatorRole;
+  viewerOperatorId: OperatorId;
+  expanded?: boolean;
+}> = ({ action, role, viewerOperatorId, expanded }) => {
   const accent = reviewClassAccent(action.reviewClass);
-  const decidable = canDecide(action, role);
+  const decidable = canDecide(action, role, viewerOperatorId);
   return (
     <article
       id={cardId(action.id)}
@@ -284,12 +298,39 @@ const ActionCard: FC<{ action: Action; role: OperatorRole; expanded?: boolean }>
   );
 };
 
-function isVisibleToRole(action: Action, role: OperatorRole): boolean {
-  return canViewActionForRole(role, action.actionType, action.payload);
+function isVisibleToRole(
+  action: Action,
+  role: OperatorRole,
+  viewerOperatorId: OperatorId,
+): boolean {
+  if (!canViewActionForRole(role, action.actionType, action.payload)) return false;
+  return withinAssignmentScope(action, role, viewerOperatorId);
 }
 
-function canDecide(action: Action, role: OperatorRole): boolean {
-  return canDecideOnAction(role, action.actionType, action.payload);
+function canDecide(action: Action, role: OperatorRole, viewerOperatorId: OperatorId): boolean {
+  if (!canDecideOnAction(role, action.actionType, action.payload)) return false;
+  return withinAssignmentScope(action, role, viewerOperatorId);
+}
+
+// The list route (listPendingActionsForRole, persistence/actions.ts) narrows
+// by per-operator assignment on top of category authority: an apprentice sees
+// only actions assigned to them; a journeyman sees work-category actions
+// assigned to them OR unassigned; owner/read_only/bookkeeper are unfiltered by
+// assignment. The item-level endpoints (GET :id, edit-form, approve, reject,
+// edit) must apply the SAME narrowing — otherwise an apprentice could view or
+// decide on an action assigned to a different operator by hitting its id
+// directly, escaping their queue scope. This mirrors that filter exactly.
+function withinAssignmentScope(
+  action: Action,
+  role: OperatorRole,
+  viewerOperatorId: OperatorId,
+): boolean {
+  if (role === 'apprentice') return action.assignedOperatorId === viewerOperatorId;
+  if (role === 'journeyman') {
+    if (actionCategoryFor(action.actionType) !== 'work') return true;
+    return action.assignedOperatorId === null || action.assignedOperatorId === viewerOperatorId;
+  }
+  return true;
 }
 
 // Edit form is requested via HTMX; replaces the card body with an inline

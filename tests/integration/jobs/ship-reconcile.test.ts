@@ -59,6 +59,7 @@ import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
   createTestTenant,
+  linkedConversationFor,
   registerTestHooks,
 } from '../_helpers/db-test-fixtures.js';
 
@@ -104,12 +105,18 @@ async function approvedEmailAction(tenantId: Action['tenantId']): Promise<Action
     email: `op-${Math.random().toString(36).slice(2, 8)}@example.com`,
     displayName: 'Op',
   });
+  // send_email_reply actions carry customer linkage in production (the
+  // receptionist replies to a known customer); the ship-time recipient guard
+  // (SEQ7) fail-closes without it. Link the action to the customer on record
+  // for the reply address so the reconciler can re-ship it.
+  const conversationId = await linkedConversationFor(tenantId, 'cust@example.com');
   const action = await createAction(tenantId, {
     proposedBy: 'receptionist',
     actionType: 'send_email_reply',
     reviewClass: 'standard',
     confidence: 0.9,
     payload: { to: 'cust@example.com', subject: 'Re: hi', body: 'reply' },
+    conversationId: conversationId as NonNullable<Action['conversationId']>,
   });
   await decideAction(tenantId, action.id, { disposition: 'approved', operatorId: operator.id });
   return mustBeDefined(await getActionById(tenantId, action.id));

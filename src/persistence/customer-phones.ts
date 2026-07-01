@@ -120,17 +120,50 @@ export async function findOrCreateCustomerByPhone(
   displayNameHint: string | null = null,
   notesHint: string | null = null,
 ): Promise<FindOrCreateByPhoneResult> {
+  // Fast path: the phone is already on file for some customer.
   const existing = await findCustomerByPhone(tenantId, phoneE164);
   if (existing) {
     const customer = await loadCustomer(tenantId, existing.customerId);
     return { customerId: existing.customerId, customer, created: false };
   }
-  const customer = await createCustomer(tenantId, {
+  // Slow path. Two concurrent callers can both miss the fast path for the
+  // same phone and both create a customer — the naive version then attaches
+  // via the unique (tenant_id, phone_e164) key, so exactly one caller's
+  // phone row wins while the loser is left with an orphan customer that
+  // owns no phone. Make it atomic by keying off the attach's RETURNING:
+  // whichever customer_id the upsert reports back is the real owner. If it
+  // is not the customer we just optimistically created, we lost the race —
+  // delete our orphan and return the winner instead.
+  const candidate = await createCustomer(tenantId, {
     displayName: displayNameHint ?? phoneE164,
     notes: notesHint,
   });
-  await attachPhoneToCustomer(tenantId, customer.id, phoneE164);
-  return { customerId: customer.id, customer, created: true };
+  const attached = await attachPhoneToCustomer(tenantId, candidate.id, phoneE164);
+  if (attached.customerId === candidate.id) {
+    return { customerId: candidate.id, customer: candidate, created: true };
+  }
+  // Lost the race: reconcile by removing our now-orphan customer (guarded
+  // so we never delete a customer that actually owns a phone) and returning
+  // the customer the winning caller attached the phone to.
+  await deleteOrphanCustomer(tenantId, candidate.id);
+  const winner = await loadCustomer(tenantId, attached.customerId);
+  return { customerId: attached.customerId, customer: winner, created: false };
+}
+
+// Deletes a just-created customer that lost the find-or-create race. The
+// `NOT EXISTS` guard ensures we only ever delete a customer with no phone
+// attached, so we can never orphan a phone by racing the delete.
+async function deleteOrphanCustomer(tenantId: TenantId, customerId: CustomerId): Promise<void> {
+  await withTenant(tenantId, async (client) => {
+    await client.query(
+      `DELETE FROM customers
+        WHERE id = $1
+          AND NOT EXISTS (
+            SELECT 1 FROM customer_phones WHERE customer_id = $1
+          )`,
+      [customerId],
+    );
+  });
 }
 
 interface CustomerRow {

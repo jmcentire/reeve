@@ -24,6 +24,30 @@ export interface RenderInputs {
 // JSON-LD
 // =====================================================================
 
+// The JSON-LD block is embedded verbatim inside an inline
+// <script type="application/ld+json"> via dangerouslySetInnerHTML,
+// so JSON.stringify alone is not safe: operator-authored fields can
+// contain `</script>` (breaking out of the script element) or other
+// HTML-significant characters. Escape the sequences that can break
+// out of, or inject into, a script/HTML context as their \uXXXX JSON
+// escapes. These are all valid JSON string escapes, so the output
+// remains parseable JSON-LD and JSON.parse round-trips to the same
+// object.
+//
+//   <         <  — prevents </script> and other tag starts
+//   >         >  — symmetry; blocks -->/]]> style breakouts
+//   &         &  — prevents HTML entity injection
+//   U+2028      — line separator, illegal raw in JS string literals
+//   U+2029      — paragraph separator, likewise
+function escapeForScriptContext(json: string): string {
+  return json
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export function renderJsonLd(inputs: RenderInputs): string {
   const { profile, tenantName, hoursText, contactEmail, contactPhone, baseUrl } = inputs;
   const url = `${baseUrl}/p/${profile.slug}`;
@@ -97,7 +121,7 @@ export function renderJsonLd(inputs: RenderInputs): string {
   // agents fetch one block, parse the union.
   const blocks: unknown[] = [localBusiness, ...services];
   if (faqPage) blocks.push(faqPage);
-  return JSON.stringify(blocks.length === 1 ? blocks[0] : blocks);
+  return escapeForScriptContext(JSON.stringify(blocks.length === 1 ? blocks[0] : blocks));
 }
 
 // =====================================================================

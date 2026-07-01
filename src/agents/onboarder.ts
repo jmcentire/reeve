@@ -24,6 +24,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { isPubliclyRoutableHostname } from '../domain/net-guard.js';
 import { registerRole } from '../domain/role-catalog.js';
 import type {
   OnboardingStep,
@@ -1166,13 +1167,21 @@ async function completeOnboarding(
 // Light-touch URL normalization. If the operator typed a bare domain
 // ("acmeplumbing.com"), tack on https://. Anything that doesn't parse
 // becomes null and gets dropped — we don't want to persist garbage.
-function normalizeWebsiteUrl(value: unknown): string | null {
+//
+// Syntactic SSRF guard (SEQ2): the hostname must be publicly routable —
+// reject loopback/private/link-local/CGNAT/metadata IP literals, known
+// internal names (localhost, metadata.google.internal), and bare
+// single-label names. This runs in agents/ (which cannot import the
+// adapters SSRF fetch wrapper), so it uses the PURE domain classifier;
+// the authoritative DNS-based defense runs later in ssrfSafeFetch when
+// the pricing-bootstrap job actually fetches the site.
+export function normalizeWebsiteUrl(value: unknown): string | null {
   const s = readString(value)?.trim();
   if (!s) return null;
   const candidate = /^https?:\/\//i.test(s) ? s : `https://${s}`;
   try {
     const u = new URL(candidate);
-    if (u.hostname.length === 0 || !u.hostname.includes('.')) return null;
+    if (!isPubliclyRoutableHostname(u.hostname)) return null;
     return u.toString();
   } catch {
     return null;

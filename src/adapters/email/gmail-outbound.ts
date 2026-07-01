@@ -115,27 +115,66 @@ export class GmailTenantSender implements TenantEmailSender {
   }
 }
 
+// SEQ7: a header value that would break RFC 5322 line framing. A CR or LF
+// embedded in a recipient, message-id, or any other header value lets an
+// attacker inject additional headers (a hidden `Bcc:` that silently
+// exfiltrates the reply) or a forged body. We refuse to emit such a message
+// rather than strip the newline: a CR/LF in an address or message-id is never
+// legitimate, and rejecting fails closed. Thrown before any bytes reach Gmail.
+export class EmailHeaderInjectionError extends Error {
+  constructor(
+    readonly headerName: string,
+    readonly value: string,
+  ) {
+    super(
+      `refusing to send email: ${headerName} header value contains a CR or LF (possible header injection)`,
+    );
+    this.name = 'EmailHeaderInjectionError';
+  }
+}
+
+// Guard every interpolated header value against CRLF injection. Returns the
+// value unchanged when safe; throws EmailHeaderInjectionError otherwise. The
+// Subject is the one header that does NOT flow through here — it is
+// MIME-encoded via encodeHeader(), whose non-ASCII base64 path already
+// neutralizes any control character (a CR/LF forces the encoded branch since
+// they are not in the printable-ASCII fast-path set).
+function assertHeaderValueSafe(headerName: string, value: string): string {
+  if (/[\r\n]/.test(value)) {
+    throw new EmailHeaderInjectionError(headerName, value);
+  }
+  return value;
+}
+
 // Builds an RFC 5322 message. Text-only body for v0; multipart/alternative
 // with HTML lands when the agent's drafts justify it. Headers are minimal:
 // To, Subject, optional CC and In-Reply-To. We omit From — Gmail fills it
 // in with the authenticated account.
+//
+// SEQ7: every interpolated header value is validated against CRLF injection
+// (assertHeaderValueSafe). A crafted recipient/cc/message-id/idempotency-key
+// that smuggles a newline is rejected here rather than emitted as extra
+// headers or a forged body.
 export function buildRfc5322(msg: TenantOutboundEmail, idempotencyKey?: string): string {
   const lines: string[] = [];
-  lines.push(`To: ${msg.to}`);
+  lines.push(`To: ${assertHeaderValueSafe('To', msg.to)}`);
   if (msg.cc && msg.cc.length > 0) {
-    lines.push(`Cc: ${msg.cc.join(', ')}`);
+    const cc = msg.cc.map((address) => assertHeaderValueSafe('Cc', address));
+    lines.push(`Cc: ${cc.join(', ')}`);
   }
   lines.push(`Subject: ${encodeHeader(msg.subject)}`);
   // GAP-F-007: stamp the idempotency key as a custom header so a later
   // check-then-send probe can find this message.
   if (idempotencyKey) {
-    lines.push(`${REEVE_IDEMPOTENCY_HEADER}: ${idempotencyKey}`);
+    lines.push(
+      `${REEVE_IDEMPOTENCY_HEADER}: ${assertHeaderValueSafe(REEVE_IDEMPOTENCY_HEADER, idempotencyKey)}`,
+    );
   }
   lines.push('MIME-Version: 1.0');
   lines.push('Content-Type: text/plain; charset=utf-8');
   lines.push('Content-Transfer-Encoding: 7bit');
   if (msg.inReplyToMessageId) {
-    const wrapped = wrapMessageId(msg.inReplyToMessageId);
+    const wrapped = assertHeaderValueSafe('In-Reply-To', wrapMessageId(msg.inReplyToMessageId));
     lines.push(`In-Reply-To: ${wrapped}`);
     lines.push(`References: ${wrapped}`);
   }

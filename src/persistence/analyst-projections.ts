@@ -100,6 +100,13 @@ export async function revenueSummary(tenantId: TenantId, windowDays = 30): Promi
       n: string;
       currency: string | null;
     }>(
+      // external_payments is bitemporal: every material change closes the
+      // current row (valid_until := now()) and inserts a fresh version.
+      // Revenue must count ONLY the currently-valid version of each payment;
+      // summing across closed versions double-counts every payment that has
+      // ever been amended (e.g. a refund landing bumps the version). The
+      // `valid_until IS NULL` predicate on BOTH the main aggregate and the
+      // currency sub-select restricts the sums to the current view.
       `SELECT
           COALESCE(sum(amount_cents) FILTER (WHERE status = 'succeeded'), 0)::text AS gross,
           COALESCE(sum(refunded_amount_cents) FILTER (WHERE status IN ('refunded', 'partially_refunded', 'succeeded')), 0)::text AS refunded,
@@ -107,9 +114,11 @@ export async function revenueSummary(tenantId: TenantId, windowDays = 30): Promi
           (SELECT currency FROM external_payments
             WHERE occurred_at > now() - ($1::int || ' days')::interval
               AND status = 'succeeded'
+              AND valid_until IS NULL
             ORDER BY occurred_at DESC LIMIT 1) AS currency
          FROM external_payments
-        WHERE occurred_at > now() - ($1::int || ' days')::interval`,
+        WHERE occurred_at > now() - ($1::int || ' days')::interval
+          AND valid_until IS NULL`,
       [windowDays],
     );
     const row = result.rows[0];

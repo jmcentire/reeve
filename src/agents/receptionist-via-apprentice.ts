@@ -199,7 +199,13 @@ async function persistEmailFromApprentice(
   draft: Readonly<Record<string, unknown>>,
   apprenticeRationale: Readonly<Record<string, unknown>>,
 ): Promise<ReceptionistRunResult> {
-  const to = readString(draft.to) ?? input.inboundFromAddress;
+  // SEQ7: recipient is derived SERVER-SIDE from the verified inbound sender,
+  // never from the apprentice draft. A reply goes to the person who wrote in;
+  // honoring a draft-chosen `to` would let a crafted (untrusted) inbound
+  // message redirect the reply to an attacker-controlled address. The
+  // draft-proposed recipient is recorded for audit but never shipped.
+  const to = input.inboundFromAddress;
+  const modelProposedTo = readString(draft.to);
   const subject = readString(draft.subject);
   const body = readString(draft.body);
   const reasoning = readString(draft.reasoning) ?? '';
@@ -246,6 +252,8 @@ async function persistEmailFromApprentice(
       hypervisor_decision: decision.kind,
       hypervisor_reason: decision.reason,
       agent_reasoning: reasoning,
+      // SEQ7 audit: draft-proposed recipient vs. the server-derived address.
+      model_proposed_recipient: modelProposedTo,
       source: 'apprentice',
       ...apprenticeRationale,
     },
@@ -263,7 +271,10 @@ async function persistSmsFromApprentice(
   draft: Readonly<Record<string, unknown>>,
   apprenticeRationale: Readonly<Record<string, unknown>>,
 ): Promise<ReceptionistRunResult> {
-  const to = readString(draft.to) ?? input.inboundFromAddress;
+  // SEQ7: recipient is the verified inbound sender (E.164), never the
+  // draft-proposed `to`.
+  const to = input.inboundFromAddress;
+  const modelProposedTo = readString(draft.to);
   const body = readString(draft.body);
   const reasoning = readString(draft.reasoning) ?? '';
 
@@ -302,6 +313,8 @@ async function persistSmsFromApprentice(
       hypervisor_decision: decision.kind,
       hypervisor_reason: decision.reason,
       agent_reasoning: reasoning,
+      // SEQ7 audit: draft-proposed recipient vs. the server-derived address.
+      model_proposed_recipient: modelProposedTo,
       source: 'apprentice',
       ...apprenticeRationale,
     },

@@ -274,9 +274,20 @@ export async function acceptInvite(
     // per tenant) catches it; we surface a typed error here instead
     // of letting the partial-index 23505 bubble.
     if (invite.role === 'owner') {
+      // This check runs on the auth pool (BYPASSRLS), so the RLS policy does
+      // NOT scope it to the invite's tenant — the set_config above is inert
+      // for a BYPASSRLS role. An explicit `tenant_id = $1` predicate is
+      // therefore required; without it the query would observe owners in
+      // EVERY tenant and either falsely reject a legitimate first-owner
+      // accept (any other tenant has an owner) or, worse, key the decision
+      // off unrelated tenants' data.
       const ownerCheck = await client.query<{ id: string }>(
         `SELECT id FROM operators
-          WHERE role = 'owner' AND status = 'active' LIMIT 1`,
+          WHERE tenant_id = $1
+            AND role = 'owner'
+            AND status = 'active'
+          LIMIT 1`,
+        [invite.tenantId],
       );
       if (ownerCheck.rows.length > 0) {
         await client.query('ROLLBACK');

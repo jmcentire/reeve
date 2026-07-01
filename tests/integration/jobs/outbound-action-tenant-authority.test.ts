@@ -37,6 +37,7 @@ import { mustBeDefined } from '../../_helpers/assertions.js';
 import {
   closeAllPools,
   createTestTenant,
+  linkedConversationFor,
   registerTestHooks,
 } from '../_helpers/db-test-fixtures.js';
 
@@ -79,11 +80,16 @@ async function approvedEmailAction(tenantId: TenantId): Promise<Action> {
   const operator =
     (await lookupOperatorByEmail(ownerEmail)) ??
     (await createOperator(tenantId, { email: ownerEmail, displayName: 'Op' }));
+  // SEQ7 fail-closed: link the action to the customer whose address it targets
+  // so the authorized-tenant path actually reaches the vendor (the deferral
+  // tests short-circuit at the authority gate before the recipient check).
+  const conversationId = await linkedConversationFor(tenantId, 'cust@example.com');
   const action = await createAction(tenantId, {
     proposedBy: 'receptionist',
     actionType: 'send_email_reply',
     reviewClass: 'standard',
     confidence: 0.9,
+    conversationId: conversationId as never,
     payload: { to: 'cust@example.com', subject: 'Re: hi', body: 'should not reach vendor' },
   });
   await decideAction(tenantId, action.id, { disposition: 'approved', operatorId: operator.id });
