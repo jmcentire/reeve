@@ -27,15 +27,20 @@
 // every tenant sees them. Per-tenant install of external plugins
 // (the marketplace surface) lands in Slice 4+.
 
-import { readFile } from 'node:fs/promises';
-import { resolve as resolvePath } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { extname, isAbsolute, sep as pathSep, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ZodType } from 'zod';
 import { registerComplianceComponent } from '../compliance/registry.js';
 import { registerActionTypeReviewClass } from '../hypervisor/review-classes.js';
 import { logger } from '../observability/logger.js';
 import { PluginLoadError } from './errors.js';
-import { ManifestValidationError, type PluginManifest, validateManifest } from './manifest.js';
+import {
+  ManifestValidationError,
+  type PluginManifest,
+  satisfiesVersion,
+  validateManifest,
+} from './manifest.js';
 import { assertPluginNamespaced } from './namespace.js';
 
 // Re-export so existing importers (`from './loader.js'`) keep working now
@@ -56,12 +61,18 @@ export interface LoadedPlugin {
   readonly pluginDir: string;
 }
 
-// Loads a single plugin from a directory containing manifest.json.
-// Returns the LoadedPlugin record; throws PluginLoadError on
-// validation or registration failure (which should fail the
-// process — a misconfigured plugin must not silently degrade
-// reeve's behavior).
-export async function loadPlugin(pluginDir: string): Promise<LoadedPlugin> {
+// A manifest that has been read + validated but not yet wired into the
+// registries. Split out (F3) so loadPluginsFromDirectory can parse ALL
+// manifests, resolve the dependency graph, and pick a load order BEFORE any
+// registration side effect.
+interface ParsedPlugin {
+  readonly manifest: PluginManifest;
+  readonly absDir: string;
+}
+
+// Reads + validates a plugin manifest from a directory WITHOUT registering
+// anything. Throws PluginLoadError on a missing/invalid manifest.
+async function parsePluginDir(pluginDir: string): Promise<ParsedPlugin> {
   const absDir = resolvePath(pluginDir);
   const manifestPath = `${absDir}/manifest.json`;
 
@@ -90,12 +101,42 @@ export async function loadPlugin(pluginDir: string): Promise<LoadedPlugin> {
     }
     throw err;
   }
+  return { manifest, absDir };
+}
 
+// Wires a parsed plugin's contributions into the running registries. Assumes
+// every declared dependency is ALREADY loaded (loadPluginsFromDirectory
+// guarantees this via topological order; a single loadPlugin requires the
+// dependency to have been loaded earlier). Throws PluginLoadError on a
+// duplicate id, an unmet/mismatched dependency, or any registration failure.
+async function registerParsedPlugin({ manifest, absDir }: ParsedPlugin): Promise<LoadedPlugin> {
   if (loaded.has(manifest.id)) {
     throw new PluginLoadError(
-      pluginDir,
+      absDir,
       `plugin '${manifest.id}' already loaded; duplicate ids are not permitted`,
     );
+  }
+
+  // F3: every declared dependency must be present, and its loaded version must
+  // satisfy the declared constraint. A batch load orders topologically so deps
+  // are already in `loaded`; a lone load fails here if a dep is absent.
+  if (manifest.dependencies) {
+    for (const dep of manifest.dependencies) {
+      const provider = loaded.get(dep.id);
+      if (provider === undefined) {
+        throw new PluginLoadError(
+          absDir,
+          `plugin '${manifest.id}' depends on '${dep.id}', which is not loaded`,
+        );
+      }
+      if (dep.version !== undefined && !satisfiesVersion(provider.manifest.version, dep.version)) {
+        throw new PluginLoadError(
+          absDir,
+          `plugin '${manifest.id}' requires '${dep.id}' ${dep.version}, ` +
+            `but the loaded version is ${provider.manifest.version}`,
+        );
+      }
+    }
   }
 
   // Resolve and register every contribution. Order matters: register
@@ -113,8 +154,12 @@ export async function loadPlugin(pluginDir: string): Promise<LoadedPlugin> {
       // GAP-4: reject a bare/reserved/non-namespaced action type BEFORE any
       // register* so a plugin can never shadow a first-party capability.
       assertPluginNamespaced(manifest.id, entry.type, 'action type');
-      registerActionTypeReviewClass(entry.type, entry.reviewClass);
+      // SEQ12: resolve (and containment-check) the handler BEFORE any
+      // register* so a traversal/absolute handler ref fails the load with NO
+      // registry side effect — never a half-registered review class left
+      // behind by a rejected handler.
       const fn = await resolveHandler(absDir, entry.handler);
+      registerActionTypeReviewClass(entry.type, entry.reviewClass);
       // Action handlers register through outbound-action.ts's
       // registerActionHandler. Lazy import so we don't pull
       // jobs/ into a load-time circular dependency.
@@ -158,11 +203,22 @@ export async function loadPlugin(pluginDir: string): Promise<LoadedPlugin> {
       pluginId: manifest.id,
       version: manifest.version,
       tier: manifest.tier,
+      dependencies: manifest.dependencies?.map((d) => d.id) ?? [],
       contributions: summarizeContributions(manifest),
     },
     'plugin loaded',
   );
   return record;
+}
+
+// Loads a single plugin from a directory containing manifest.json.
+// Returns the LoadedPlugin record; throws PluginLoadError on
+// validation or registration failure (which should fail the
+// process — a misconfigured plugin must not silently degrade
+// reeve's behavior).
+export async function loadPlugin(pluginDir: string): Promise<LoadedPlugin> {
+  const parsed = await parsePluginDir(pluginDir);
+  return registerParsedPlugin(parsed);
 }
 
 // Loads every plugin under a parent directory. Each subdirectory
@@ -180,7 +236,10 @@ export async function loadPluginsFromDirectory(
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`cannot read plugins directory ${parentDir}: ${msg}`);
   }
-  const out: LoadedPlugin[] = [];
+  // Parse (read + validate) EVERY plugin manifest first — no registration yet —
+  // so we can resolve dependencies and choose a load order before wiring
+  // anything into the shared registries (F3).
+  const parsedPlugins: ParsedPlugin[] = [];
   for (const name of entries.sort()) {
     const dir = resolvePath(parentDir, name);
     let isDirectory = false;
@@ -196,28 +255,175 @@ export async function loadPluginsFromDirectory(
     } catch {
       continue; // not a plugin dir — skip silently
     }
-    out.push(await loadPlugin(dir));
+    parsedPlugins.push(await parsePluginDir(dir));
+  }
+
+  // F3: order by declared dependencies (every dependency wired BEFORE its
+  // dependent) instead of alphabetically. Fails on a missing dependency id or
+  // a dependency cycle before any registration happens.
+  const ordered = orderByDependencies(parsedPlugins);
+  const out: LoadedPlugin[] = [];
+  for (const parsed of ordered) {
+    out.push(await registerParsedPlugin(parsed));
   }
   return out;
 }
 
-// Resolves a handler reference of the form 'modulePath#exportName'
-// against the plugin's directory. The module path is resolved
-// relative to <pluginDir>; the export must be a function. Returns
-// the function bound to the module's namespace.
-async function resolveHandler(pluginDir: string, ref: string): Promise<unknown> {
+// Topologically orders parsed plugins so each is preceded by the plugins it
+// depends on (F3). Throws PluginLoadError on a duplicate id in the batch, a
+// declared dependency that is neither in the batch nor already loaded, or a
+// dependency cycle. Independent plugins keep the alphabetical order they
+// arrive in (deterministic — matches the pre-F3 behavior when nothing declares
+// a dependency).
+function orderByDependencies(plugins: readonly ParsedPlugin[]): ParsedPlugin[] {
+  const byId = new Map<string, ParsedPlugin>();
+  for (const p of plugins) {
+    if (byId.has(p.manifest.id)) {
+      throw new PluginLoadError(
+        p.absDir,
+        `duplicate plugin id '${p.manifest.id}' in the plugins directory`,
+      );
+    }
+    byId.set(p.manifest.id, p);
+  }
+
+  // A dependency is satisfied if it is in this batch OR already loaded
+  // process-wide (e.g. a first-party plugin loaded by an earlier bootstrap).
+  const present = new Set<string>([...byId.keys(), ...loaded.keys()]);
+  for (const p of plugins) {
+    for (const dep of p.manifest.dependencies ?? []) {
+      if (!present.has(dep.id)) {
+        throw new PluginLoadError(
+          p.absDir,
+          `plugin '${p.manifest.id}' depends on '${dep.id}', which is not present in the plugins directory or already loaded`,
+        );
+      }
+    }
+  }
+
+  const ordered: ParsedPlugin[] = [];
+  const visited = new Set<string>(); // fully processed (already in `ordered`)
+  const onStack = new Set<string>(); // in the current DFS path → cycle detector
+
+  function visit(id: string, path: readonly string[]): void {
+    if (visited.has(id)) return;
+    if (onStack.has(id)) {
+      const node = byId.get(id);
+      throw new PluginLoadError(
+        node?.absDir ?? id,
+        `circular plugin dependency: ${[...path, id].join(' -> ')}`,
+      );
+    }
+    const p = byId.get(id);
+    // A dependency satisfied by an already-loaded (non-batch) plugin is not a
+    // node to order — it is already wired.
+    if (p === undefined) return;
+    onStack.add(id);
+    for (const dep of p.manifest.dependencies ?? []) {
+      visit(dep.id, [...path, id]);
+    }
+    onStack.delete(id);
+    visited.add(id);
+    ordered.push(p);
+  }
+
+  // Seed in arrival (alphabetical) order for a deterministic result.
+  for (const p of plugins) {
+    visit(p.manifest.id, []);
+  }
+  return ordered;
+}
+
+// Allowed plugin module file extensions. A handler/schema reference must
+// resolve to one of these — never a .json, .node, or any other importable a
+// manifest could point at to widen the load surface beyond plugin code.
+const PLUGIN_MODULE_EXTENSIONS = new Set(['.js', '.ts']);
+
+// Resolves a 'modulePath#exportName' reference to an absolute file URL that is
+// PROVABLY contained within the plugin's own directory (SEQ12 path-traversal
+// containment). A manifest is untrusted (may be agent-authored) and
+// resolveHandler/resolveSchema hand the resolved path straight to a dynamic
+// import — so an absolute or `..`-laden modulePath would import arbitrary code
+// (RCE). We therefore:
+//   - reject an absolute modulePath outright;
+//   - constrain the module to a plugin code file (.js/.ts);
+//   - path.resolve BOTH sides so `..` is NORMALIZED before the containment
+//     check (a raw string startsWith on un-normalized paths is not enough); and
+//   - re-check containment against the REAL (symlink-resolved) paths so a
+//     symlink inside the plugin dir cannot redirect the import outside it.
+async function resolveContainedModuleUrl(
+  pluginDir: string,
+  ref: string,
+  kind: 'handler' | 'schema',
+): Promise<{ fileUrl: string; exportName: string }> {
   const [modulePath, exportName] = ref.split('#');
   if (!modulePath || !exportName) {
     throw new PluginLoadError(
       pluginDir,
-      `handler reference '${ref}' must be 'modulePath#exportName'`,
+      `${kind} reference '${ref}' must be 'modulePath#exportName'`,
     );
   }
-  // The plugin's compiled JS lives at the same path as its source
-  // because the build copies src/plugins/* to dist/plugins/*. Resolve
-  // to the .js form so it works in both dev (tsx) and prod.
-  const resolvedPath = modulePath.endsWith('.js') ? modulePath : `${modulePath}.js`;
-  const fileUrl = pathToFileURL(resolvePath(pluginDir, resolvedPath)).href;
+  if (isAbsolute(modulePath)) {
+    throw new PluginLoadError(
+      pluginDir,
+      `${kind} reference '${ref}' must be a plugin-relative path; absolute module paths are not permitted`,
+    );
+  }
+  // The plugin's compiled JS lives at the same path as its source because the
+  // build copies src/plugins/* to dist/plugins/*. Resolve an extensionless
+  // ref to the .js form (works in both dev via tsx and prod); accept an
+  // explicit .js/.ts; reject any other extension.
+  const ext = extname(modulePath);
+  let relPath: string;
+  if (ext === '') {
+    relPath = `${modulePath}.js`;
+  } else if (PLUGIN_MODULE_EXTENSIONS.has(ext)) {
+    relPath = modulePath;
+  } else {
+    throw new PluginLoadError(
+      pluginDir,
+      `${kind} reference '${ref}' points at a '${ext}' file; plugin modules must be .js or .ts`,
+    );
+  }
+
+  const pluginDirAbs = resolvePath(pluginDir);
+  const resolvedAbs = resolvePath(pluginDirAbs, relPath);
+  if (resolvedAbs !== pluginDirAbs && !resolvedAbs.startsWith(pluginDirAbs + pathSep)) {
+    throw new PluginLoadError(
+      pluginDir,
+      `${kind} reference '${ref}' resolves outside the plugin directory (path traversal); ` +
+        `modules must live under '${pluginDirAbs}'`,
+    );
+  }
+
+  // Symlink containment: normalize BOTH the plugin dir (which exists — we just
+  // read its manifest) and the target's real path, then re-check. If the
+  // target does not exist yet, the lexical containment above already held and
+  // the import will fail loudly.
+  const realBase = await realpath(pluginDirAbs);
+  let realTarget = resolvedAbs;
+  try {
+    realTarget = await realpath(resolvedAbs);
+  } catch {
+    realTarget = resolvedAbs;
+  }
+  if (realTarget !== realBase && !realTarget.startsWith(realBase + pathSep)) {
+    throw new PluginLoadError(
+      pluginDir,
+      `${kind} reference '${ref}' resolves (via symlink) outside the plugin directory`,
+    );
+  }
+
+  return { fileUrl: pathToFileURL(resolvedAbs).href, exportName };
+}
+
+// Resolves a handler reference of the form 'modulePath#exportName'
+// against the plugin's directory. The module path is resolved
+// relative to <pluginDir> and containment-checked (resolveContainedModuleUrl);
+// the export must be a function. Returns the function bound to the module's
+// namespace.
+async function resolveHandler(pluginDir: string, ref: string): Promise<unknown> {
+  const { fileUrl, exportName } = await resolveContainedModuleUrl(pluginDir, ref, 'handler');
   let mod: Record<string, unknown>;
   try {
     mod = (await import(fileUrl)) as Record<string, unknown>;
@@ -245,15 +451,7 @@ async function resolveSchema(
   pluginDir: string,
   ref: string,
 ): Promise<ZodType<Record<string, unknown>>> {
-  const [modulePath, exportName] = ref.split('#');
-  if (!modulePath || !exportName) {
-    throw new PluginLoadError(
-      pluginDir,
-      `schema reference '${ref}' must be 'modulePath#exportName'`,
-    );
-  }
-  const resolvedPath = modulePath.endsWith('.js') ? modulePath : `${modulePath}.js`;
-  const fileUrl = pathToFileURL(resolvePath(pluginDir, resolvedPath)).href;
+  const { fileUrl, exportName } = await resolveContainedModuleUrl(pluginDir, ref, 'schema');
   let mod: Record<string, unknown>;
   try {
     mod = (await import(fileUrl)) as Record<string, unknown>;
