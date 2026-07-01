@@ -199,3 +199,61 @@ export function findRoleForAction(actionType: string): RoleDefinition | null {
   }
   return null;
 }
+
+// ── Standalone action catalog (Phase 4, defineAction) ────────────────────
+//
+// The role-keyed catalog above associates each action with a role via
+// registerRole({ actions: [...] }). That is the right shape for the seven
+// first-party roles, whose action inventory is fixed at their module load.
+// A feature added through the defineAction() factory (jobs/define-action.ts)
+// is not necessarily tied to one of those closed RoleId roles, and roles are
+// immutable after registration — so a factory-built action registers its
+// catalog metadata HERE instead.
+//
+// This registry is the parity anchor for defined actions, symmetric with the
+// role-scoped one: because defineAction writes the SAME reviewClass/category
+// into both the enforcement overlays (hypervisor/domain) and this catalog
+// entry from a single spec, the two can never drift. Kept separate from the
+// `roles` map so the test-reset hook can clear factory state (vitest
+// isolate:false shares module state across files) without touching the
+// first-party role registrations.
+const catalogActions = new Map<string, CatalogActionSpec>();
+
+// Register a factory-built (defineAction) action's catalog metadata. Throws
+// on a duplicate action type — a second definition of the same type is a
+// programmer error (capability-shadowing), consistent with the low-level
+// registries' collision guards. defineAction() pre-checks hasCatalogAction so
+// the common re-definition case fails before any registry side effect; this
+// guard is the backstop that keeps a partial fan-out from silently
+// overwriting.
+export function registerCatalogAction(spec: CatalogActionSpec): void {
+  if (catalogActions.has(spec.type)) {
+    throw new Error(`role-catalog: action '${spec.type}' already registered in the action catalog`);
+  }
+  catalogActions.set(spec.type, spec);
+}
+
+// Whether a factory-built action of this type is already in the standalone
+// catalog. Consumed by defineAction()'s pre-flight collision check.
+export function hasCatalogAction(actionType: string): boolean {
+  return catalogActions.has(actionType);
+}
+
+export function getCatalogAction(actionType: string): CatalogActionSpec | undefined {
+  return catalogActions.get(actionType);
+}
+
+// Every factory-registered action, sorted by type for deterministic
+// iteration. Used by the defineAction parity test to assert each defined
+// action's catalog reviewClass/category matches what the enforcement
+// registries resolve.
+export function listCatalogActions(): readonly CatalogActionSpec[] {
+  return [...catalogActions.values()].sort((a, b) => a.type.localeCompare(b.type));
+}
+
+// Exported for tests that want to reset factory-registered actions. Clears
+// ONLY the standalone catalog; the first-party role registrations are held in
+// the separate `roles` map and survive.
+export function __test_clearCatalogActions(): void {
+  catalogActions.clear();
+}
