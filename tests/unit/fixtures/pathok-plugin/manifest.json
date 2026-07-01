@@ -1,0 +1,20 @@
+{
+  "id": "reeve.pathok",
+  "name": "Path-containment OK fixture",
+  "description": "F1 fixture: a legitimate in-directory handler ref ('handler.ts#run') that resolveHandler must resolve and register.",
+  "version": "1.0.0",
+  "tier": "T0",
+  "author": {
+    "name": "Reeve"
+  },
+  "contributions": {
+    "actionTypes": [
+      {
+        "type": "reeve.pathok/do_run",
+        "reviewClass": "routine",
+        "handler": "handler.ts#run"
+      }
+    ]
+  },
+  "egress": []
+}

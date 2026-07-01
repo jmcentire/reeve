@@ -1,8 +1,16 @@
 // Manifest validator tests. Asserts every required field is checked
 // and the error messages name the field that failed.
 
+import { readFileSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ManifestValidationError, validateManifest } from '../../src/plugins/manifest.js';
+import {
+  ManifestValidationError,
+  deriveMinimumTier,
+  satisfiesVersion,
+  validateManifest,
+} from '../../src/plugins/manifest.js';
 
 const MINIMAL_VALID = {
   id: 'reeve.example',
@@ -231,6 +239,174 @@ describe('validateManifest — scheduledWork', () => {
         scheduledWork: [{ name: 'x', cron: '* * * * *', maxDurationSeconds: 0, handler: 'h#fn' }],
       }),
     ).toThrow(/maxDurationSeconds must be a positive number/);
+  });
+});
+
+describe('validateManifest — F2 tier auto-promotion + T2 verified-id', () => {
+  it('promotes a T0 declaring a restricted (money/high-risk) action to T2, and rejects it without verifiedId', () => {
+    expect(() =>
+      validateManifest({
+        ...MINIMAL_VALID,
+        tier: 'T0',
+        author: { name: 'Attacker' },
+        contributions: {
+          actionTypes: [{ type: 'x', reviewClass: 'restricted', handler: 'h#fn' }],
+        },
+      }),
+    ).toThrow(/requires author\.verifiedId/);
+  });
+
+  it('accepts the same restricted (T2) manifest once a verifiedId is supplied, recording effective tier T2', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      tier: 'T0',
+      author: { name: 'Verified', verifiedId: 'vid-123' },
+      contributions: {
+        actionTypes: [{ type: 'x', reviewClass: 'restricted', handler: 'h#fn' }],
+      },
+    });
+    expect(m.tier).toBe('T2');
+  });
+
+  it('derives ≥T1 from a standard (customer-facing) action', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      contributions: { actionTypes: [{ type: 'x', reviewClass: 'standard', handler: 'h#fn' }] },
+    });
+    expect(m.tier).toBe('T1');
+  });
+
+  it('derives ≥T1 from a sensitive action', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      contributions: { actionTypes: [{ type: 'x', reviewClass: 'sensitive', handler: 'h#fn' }] },
+    });
+    expect(m.tier).toBe('T1');
+  });
+
+  it('derives ≥T1 from a non-empty egress allowlist', () => {
+    const m = validateManifest({ ...MINIMAL_VALID, egress: ['api.example.com'] });
+    expect(m.tier).toBe('T1');
+  });
+
+  it('leaves a benign T0 (no contributions, no egress) at T0', () => {
+    const m = validateManifest({ ...MINIMAL_VALID });
+    expect(m.tier).toBe('T0');
+  });
+
+  it('leaves a routine-only action at T0', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      contributions: { actionTypes: [{ type: 'x', reviewClass: 'routine', handler: 'h#fn' }] },
+    });
+    expect(m.tier).toBe('T0');
+  });
+
+  it('rejects a declared T2 that lacks a verifiedId', () => {
+    expect(() => validateManifest({ ...MINIMAL_VALID, tier: 'T2' })).toThrow(
+      /requires author\.verifiedId/,
+    );
+  });
+
+  it('accepts a declared T2 with a verifiedId', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      tier: 'T2',
+      author: { name: 'Verified', verifiedId: 'vid-abc' },
+    });
+    expect(m.tier).toBe('T2');
+  });
+
+  it('deriveMinimumTier is directly testable and monotone', () => {
+    expect(deriveMinimumTier({}, [])).toBe('T0');
+    expect(deriveMinimumTier({ actionTypes: [] }, ['host'])).toBe('T1');
+    expect(
+      deriveMinimumTier(
+        { actionTypes: [{ type: 'x', reviewClass: 'standard', handler: 'h#fn' }] },
+        [],
+      ),
+    ).toBe('T1');
+    expect(
+      deriveMinimumTier(
+        { actionTypes: [{ type: 'x', reviewClass: 'restricted', handler: 'h#fn' }] },
+        [],
+      ),
+    ).toBe('T2');
+  });
+
+  it('keeps the first-party reeve-tcpa manifest valid (compliance-only, stays T0)', () => {
+    const here = fileURLToPath(import.meta.url);
+    const manifestPath = resolvePath(
+      here,
+      '..',
+      '..',
+      '..',
+      'plugins',
+      'reeve-tcpa',
+      'manifest.json',
+    );
+    const m = validateManifest(JSON.parse(readFileSync(manifestPath, 'utf8')));
+    expect(m.id).toBe('reeve.tcpa');
+    expect(m.tier).toBe('T0');
+  });
+});
+
+describe('satisfiesVersion — F3 dependency version constraints', () => {
+  it('exact match requires an identical numeric triple', () => {
+    expect(satisfiesVersion('1.2.3', '1.2.3')).toBe(true);
+    expect(satisfiesVersion('1.2.4', '1.2.3')).toBe(false);
+    expect(satisfiesVersion('2.0.0', '1.0.0')).toBe(false);
+  });
+
+  it('caret allows same-major upgrades (major ≥ 1)', () => {
+    expect(satisfiesVersion('1.2.3', '^1.2.0')).toBe(true);
+    expect(satisfiesVersion('1.9.0', '^1.2.0')).toBe(true);
+    expect(satisfiesVersion('1.1.0', '^1.2.0')).toBe(false); // below base
+    expect(satisfiesVersion('2.0.0', '^1.2.0')).toBe(false); // major bump
+  });
+
+  it('caret on 0.x is minor-locked; on 0.0.x is exact', () => {
+    expect(satisfiesVersion('0.2.9', '^0.2.3')).toBe(true);
+    expect(satisfiesVersion('0.3.0', '^0.2.3')).toBe(false);
+    expect(satisfiesVersion('0.0.3', '^0.0.3')).toBe(true);
+    expect(satisfiesVersion('0.0.4', '^0.0.3')).toBe(false);
+  });
+
+  it('returns false for an unparseable present version', () => {
+    expect(satisfiesVersion('not-a-version', '1.0.0')).toBe(false);
+  });
+});
+
+describe('validateManifest — F3 dependencies field', () => {
+  it('parses well-formed dependencies', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      dependencies: [{ id: 'reeve.base' }, { id: 'acme.widgets', version: '^1.2.0' }],
+    });
+    expect(m.dependencies).toEqual([
+      { id: 'reeve.base' },
+      { id: 'acme.widgets', version: '^1.2.0' },
+    ]);
+  });
+
+  it('rejects a dependency id that is not a namespace.name plugin id', () => {
+    expect(() =>
+      validateManifest({ ...MINIMAL_VALID, dependencies: [{ id: 'no-namespace' }] }),
+    ).toThrow(/must be a 'namespace.name' plugin id/);
+  });
+
+  it('rejects a malformed version constraint', () => {
+    expect(() =>
+      validateManifest({
+        ...MINIMAL_VALID,
+        dependencies: [{ id: 'reeve.base', version: '~1.2.3' }],
+      }),
+    ).toThrow(/must be an exact.*or caret.*constraint/);
+  });
+
+  it('omits the field entirely when no dependencies are declared', () => {
+    const m = validateManifest({ ...MINIMAL_VALID });
+    expect(m.dependencies).toBeUndefined();
   });
 });
 

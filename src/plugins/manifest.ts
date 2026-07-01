@@ -20,6 +20,7 @@
 
 import type { ComplianceComponentSpec } from '../domain/compliance.js';
 import type { CatalogReviewClass } from '../domain/role-catalog.js';
+import { logger } from '../observability/logger.js';
 
 // Tier per the threat model. Auto-promotion rules (any payment-
 // touching capability → T2; any message-body access → T1) are
@@ -100,6 +101,17 @@ export interface ManifestAuthor {
   readonly verifiedId?: string;
 }
 
+// A declared dependency on another plugin (F3, Shopify-esque composability).
+// `id` is another plugin's id; `version`, when present, is a constraint the
+// PRESENT dependency's version must satisfy (see satisfiesVersion): an exact
+// 'x.y.z' or a caret '^x.y.z'. The loader wires every dependency BEFORE its
+// dependents (topological order) and fails on a missing id, a dependency
+// cycle, or a version mismatch.
+export interface PluginDependency {
+  readonly id: string;
+  readonly version?: string;
+}
+
 export interface PluginManifest {
   // Globally unique plugin id. Snake_case, namespace-prefixed:
   // 'reeve.tcpa', 'acme.healthcare-billing'. The 'reeve.' prefix is
@@ -112,6 +124,9 @@ export interface PluginManifest {
   readonly author: ManifestAuthor;
   readonly contributions: ManifestContributions;
   readonly egress: EgressHosts;
+  // Other plugins this plugin depends on. Optional; absent means no
+  // dependencies (loaded in the default order). See PluginDependency.
+  readonly dependencies?: readonly PluginDependency[];
   readonly scheduledWork?: readonly ManifestScheduledWork[];
   // Whether the plugin uses any UI surface (a dashboard tile, an
   // operator-facing page). Free-form for v0; renders in the install
@@ -132,11 +147,106 @@ export class ManifestValidationError extends Error {
   }
 }
 
+// A well-formed plugin id: 'namespace.name' in snake_case. Shared by the
+// id validation and the F3 dependency-id validation so both stay in lockstep.
+const PLUGIN_ID_RE = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_-]*$/;
+
+// A supported dependency version constraint: exact 'x.y.z' or caret '^x.y.z'.
+// The manifest validator constrains the format up front so a malformed
+// constraint fails loudly rather than silently never-satisfying at load time.
+const VERSION_CONSTRAINT_RE = /^\^?\d+\.\d+\.\d+$/;
+
+// Tier ordering: T0 < T1 < T2. Used to take the max of the declared and the
+// derived tier (F2 auto-promotion).
+const TIER_RANK: Record<PluginTier, number> = { T0: 0, T1: 1, T2: 2 };
+
+function maxTier(a: PluginTier, b: PluginTier): PluginTier {
+  return TIER_RANK[a] >= TIER_RANK[b] ? a : b;
+}
+
+// Derives the MINIMUM plugin tier the contributions justify, independent of
+// what the manifest DECLARES (F2). Tier gates review depth:
+//   T2 = money / high-risk, a VERIFIED author is required;
+//   T1 = customer-facing effect or networked reach;
+//   T0 = inert (compliance metadata / policy brakes only).
+// The rule, keyed on fields the manifest actually carries:
+//   - a contributed action type whose reviewClass is 'restricted' (the
+//     strongest human-review class — money-moving / irreversible) ⇒ T2;
+//   - a contributed action type whose reviewClass is 'sensitive' or 'standard'
+//     (a customer-facing effect the operator reviews before it ships) ⇒ ≥T1;
+//   - a non-empty egress allowlist (any outbound network reach) ⇒ ≥T1;
+//   - otherwise T0.
+// v0 manifests carry no per-action operator-authority CATEGORY (category
+// registration is deferred to the defineAction() factory — loader GAP-3), so
+// reviewClass is the money/high-risk proxy: an honest money-moving action is
+// declared 'restricted'. Policy rules and scheduled work do not themselves
+// raise the tier — a policy rule is a brake, and a scheduled job's outbound
+// reach is already governed by its egress allowlist.
+export function deriveMinimumTier(
+  contributions: ManifestContributions,
+  egress: EgressHosts,
+): PluginTier {
+  let tier: PluginTier = 'T0';
+  for (const action of contributions.actionTypes ?? []) {
+    if (action.reviewClass === 'restricted') {
+      tier = maxTier(tier, 'T2');
+    } else if (action.reviewClass === 'sensitive' || action.reviewClass === 'standard') {
+      tier = maxTier(tier, 'T1');
+    }
+  }
+  if (egress.length > 0) {
+    tier = maxTier(tier, 'T1');
+  }
+  return tier;
+}
+
+// Parses the leading 'x.y.z' of a version string into a numeric triple, or
+// null if absent. A trailing pre-release/build suffix is ignored.
+function parseSemver(v: string): [number, number, number] | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v);
+  if (m === null) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function compareSemver(a: [number, number, number], b: [number, number, number]): number {
+  for (let i = 0; i < 3; i += 1) {
+    const ai = a[i] ?? 0;
+    const bi = b[i] ?? 0;
+    if (ai !== bi) return ai < bi ? -1 : 1;
+  }
+  return 0;
+}
+
+// Checks whether a PRESENT version satisfies a dependency CONSTRAINT (F3).
+// reeve ships no semver library, so we support two constraint forms:
+//   - exact 'x.y.z'  → present's numeric triple equals the constraint's;
+//   - caret '^x.y.z' → npm caret: >= base within the left-most non-zero
+//     component. ^1.2.3 ⇒ >=1.2.3 <2.0.0; ^0.2.3 ⇒ >=0.2.3 <0.3.0;
+//     ^0.0.3 ⇒ =0.0.3.
+// Any other or malformed form returns false (the manifest validator already
+// constrains the format, so this is defence in depth).
+export function satisfiesVersion(present: string, constraint: string): boolean {
+  const p = parseSemver(present);
+  if (p === null) return false;
+  if (constraint.startsWith('^')) {
+    const base = parseSemver(constraint.slice(1));
+    if (base === null) return false;
+    if (compareSemver(p, base) < 0) return false;
+    if (base[0] > 0) return p[0] === base[0];
+    if (base[1] > 0) return p[0] === 0 && p[1] === base[1];
+    return p[0] === 0 && p[1] === 0 && p[2] === base[2];
+  }
+  const base = parseSemver(constraint);
+  if (base === null) return false;
+  return compareSemver(p, base) === 0;
+}
+
 // Parses a JSON-derived unknown into a validated PluginManifest, or
-// throws ManifestValidationError. Pure (no I/O); the loader handles
-// reading the file. We validate the *shape* rigorously here because
-// the manifest is the security boundary — every field we read must
-// be the expected type.
+// throws ManifestValidationError. Near-pure: the only side effect is a
+// structured logger.warn when it auto-promotes an under-declared tier (F2);
+// the loader handles all file I/O. We validate the *shape* rigorously here
+// because the manifest is the security boundary — every field we read must be
+// the expected type.
 export function validateManifest(raw: unknown): PluginManifest {
   const issues: string[] = [];
   if (!isRecord(raw)) {
@@ -144,7 +254,7 @@ export function validateManifest(raw: unknown): PluginManifest {
   }
 
   const id = getString(raw, 'id', issues);
-  if (id !== null && !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_-]*$/.test(id)) {
+  if (id !== null && !PLUGIN_ID_RE.test(id)) {
     issues.push(`id '${id}' must be 'namespace.name' in snake_case`);
   }
   const name = getString(raw, 'name', issues);
@@ -177,29 +287,97 @@ export function validateManifest(raw: unknown): PluginManifest {
 
   const contributions = parseContributions(raw.contributions, issues);
   const egress = parseEgress(raw.egress, issues);
+  const dependencies = parseDependencies(raw.dependencies, issues);
   const scheduledWork = parseScheduledWork(raw.scheduledWork, issues);
   const ui = parseStringArray(raw.ui, 'ui', issues);
   const retentionDays = optionalNumber(raw, 'retentionDays');
+
+  // F2 (tier auto-promotion + T2 verified-id): derive the minimum tier the
+  // contributions justify and promote the EFFECTIVE tier if the manifest
+  // under-declares — never silently keep the under-declared tier. A T2
+  // (money/high-risk) effective tier additionally REQUIRES a verified author
+  // id. Only run once the declared tier is itself a valid value; an invalid
+  // tier already pushed an issue and we throw below.
+  const declaredTier: PluginTier | null =
+    tier === 'T0' || tier === 'T1' || tier === 'T2' ? tier : null;
+  let effectiveTier = declaredTier;
+  if (declaredTier !== null) {
+    const derivedTier = deriveMinimumTier(contributions, egress);
+    effectiveTier = maxTier(declaredTier, derivedTier);
+    if (effectiveTier !== declaredTier) {
+      logger.warn(
+        { pluginId: id ?? '(unvalidated)', declaredTier, derivedTier, effectiveTier },
+        'plugin manifest under-declared its tier; auto-promoting to the derived minimum',
+      );
+    }
+    if (effectiveTier === 'T2' && (author === null || author.verifiedId === undefined)) {
+      issues.push(
+        'tier T2 (a money/high-risk contribution derives it) requires author.verifiedId; none was supplied',
+      );
+    }
+  }
 
   if (issues.length > 0) {
     throw new ManifestValidationError(issues);
   }
 
-  // After validation: id, name, description, version, tier, author
-  // are all non-null (issues would have caught them).
+  // After validation: id, name, description, version, effectiveTier, author
+  // are all non-null (issues would have caught them). We record the EFFECTIVE
+  // (possibly auto-promoted) tier, never the under-declared one.
   return {
     id: id as string,
     name: name as string,
     description: description as string,
     version: version as string,
-    tier: tier as PluginTier,
+    tier: effectiveTier as PluginTier,
     author: author as ManifestAuthor,
     contributions,
     egress,
+    ...(dependencies.length > 0 ? { dependencies } : {}),
     ...(scheduledWork.length > 0 ? { scheduledWork } : {}),
     ...(ui.length > 0 ? { ui } : {}),
     ...(retentionDays !== null ? { retentionDays } : {}),
   };
+}
+
+// Parses the optional `dependencies` array (F3). Each entry is an object with
+// a required `id` (another plugin's id, validated to the same 'namespace.name'
+// shape) and an optional `version` constraint (exact or caret; see
+// VERSION_CONSTRAINT_RE / satisfiesVersion). Collects issues rather than
+// throwing, matching the other parse* helpers.
+function parseDependencies(raw: unknown, issues: string[]): PluginDependency[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    issues.push('dependencies must be an array');
+    return [];
+  }
+  const out: PluginDependency[] = [];
+  for (const [idx, entry] of raw.entries()) {
+    if (!isRecord(entry)) {
+      issues.push(`dependencies[${idx}] must be an object with a plugin id`);
+      continue;
+    }
+    const depId = getString(entry, 'id', issues, `dependencies[${idx}].id`);
+    if (depId !== null && !PLUGIN_ID_RE.test(depId)) {
+      issues.push(`dependencies[${idx}].id '${depId}' must be a 'namespace.name' plugin id`);
+      continue;
+    }
+    const versionRaw = entry.version;
+    let version: string | undefined;
+    if (versionRaw !== undefined) {
+      if (typeof versionRaw !== 'string' || !VERSION_CONSTRAINT_RE.test(versionRaw)) {
+        issues.push(
+          `dependencies[${idx}].version '${String(versionRaw)}' must be an exact ('x.y.z') or caret ('^x.y.z') constraint`,
+        );
+        continue;
+      }
+      version = versionRaw;
+    }
+    if (depId !== null) {
+      out.push(version !== undefined ? { id: depId, version } : { id: depId });
+    }
+  }
+  return out;
 }
 
 function parseContributions(raw: unknown, issues: string[]): ManifestContributions {
