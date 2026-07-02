@@ -9,6 +9,12 @@
 // That keeps the classifier monotonically safer — adding a new override
 // never makes an action ship more easily.
 
+import {
+  type ContributionOrigin,
+  FIRST_PARTY_ORIGIN,
+  __test_clearContributionOrigins,
+  recordContributionOrigin,
+} from '../domain/contribution-origin.js';
 import type { OperatorRole } from '../domain/types.js';
 import { type ReviewClass, defaultReviewClassFor } from './review-classes.js';
 
@@ -50,17 +56,29 @@ const escalationRules = new Map<string, EscalationRule>();
 // Register an additive escalation rule. Rules registered here run AFTER the
 // first-party rules in classifyAction and, like them, may only raise the
 // review class. Throws on a duplicate id (capability-shadowing guard).
-export function registerEscalationRule(id: string, rule: EscalationRule): void {
+export function registerEscalationRule(
+  id: string,
+  rule: EscalationRule,
+  // GAP-7: origin of the rule. First-party (defineAction) rules default to
+  // first-party = all-tenant; a future plugin loader passes the plugin id.
+  // Recorded for the deferred per-tenant escalation-scoping follow-up
+  // (classifyAction is not yet wired — see the residual note). Escalation is
+  // raise-only (monotonically safer), so applying a plugin escalation to a
+  // tenant that has not enabled it can only over-restrict, never fail open.
+  origin: ContributionOrigin = FIRST_PARTY_ORIGIN,
+): void {
   if (escalationRules.has(id)) {
     throw new Error(`classifier: escalation rule '${id}' already registered`);
   }
   escalationRules.set(id, rule);
+  recordContributionOrigin('escalation-rule', id, origin);
 }
 
 // Test-only: drop registered (non-first-party) escalation rules. The
 // first-party rules are static and unaffected — clearing is always safe.
 export function __test_clearEscalationRules(): void {
   escalationRules.clear();
+  __test_clearContributionOrigins('escalation-rule');
 }
 
 export function classifyAction(args: ClassifyArgs): ReviewClass {

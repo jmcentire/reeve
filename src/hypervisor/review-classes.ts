@@ -17,6 +17,12 @@
 // without importing hypervisor/ — GAP-F-010 cycle break). Re-exported here
 // so existing importers of hypervisor/review-classes keep working.
 export { type ReviewClass, REVIEW_CLASSES } from '../domain/review-class.js';
+import {
+  type ContributionOrigin,
+  FIRST_PARTY_ORIGIN,
+  __test_clearContributionOrigins,
+  recordContributionOrigin,
+} from '../domain/contribution-origin.js';
 import type { ReviewClass } from '../domain/review-class.js';
 
 // Action types known to the hypervisor at v0. New action types add an
@@ -135,18 +141,33 @@ const reviewClassOverlay = new Map<string, ReviewClass>();
 // a plugin can never shadow a first-party type; the plugin loader's
 // assertPluginNamespaced also rejects bare/reserved strings before they
 // reach here.
-export function registerActionTypeReviewClass(actionType: string, cls: ReviewClass): void {
+export function registerActionTypeReviewClass(
+  actionType: string,
+  cls: ReviewClass,
+  // GAP-7: who contributed this action type. First-party (defineAction) types
+  // default to first-party = all-tenant (unchanged behavior); the plugin
+  // loader passes the plugin id so the type is per-tenant-gated.
+  origin: ContributionOrigin = FIRST_PARTY_ORIGIN,
+): void {
   if (reviewClassOverlay.has(actionType)) {
     throw new Error(
       `review-classes: review class for action type '${actionType}' already registered`,
     );
   }
   reviewClassOverlay.set(actionType, cls);
+  // Record the origin AFTER the duplicate guard passes so a rejected duplicate
+  // leaves no origin trace. Paired with the handler registration under the
+  // same action type; actionTypeOrigin() combines the two surfaces.
+  recordContributionOrigin('review-class', actionType, origin);
 }
 
-// Exported for tests that want to reset registry state.
+// Exported for tests that want to reset registry state. Clears the plugin
+// origin records for this surface too so a test's registry reset and its
+// origin reset stay in step (unrecorded resolves to first-party, so first-
+// party built-ins are unaffected).
 export function __test_clearReviewClassOverlay(): void {
   reviewClassOverlay.clear();
+  __test_clearContributionOrigins('review-class');
 }
 
 // Single accessor used by the classifier and any future caller. Built-

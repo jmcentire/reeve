@@ -27,6 +27,12 @@
 //                          rejects issue_refund with payload.amountCents
 //                          above the cap
 
+import {
+  type ContributionOrigin,
+  FIRST_PARTY_ORIGIN,
+  __test_clearContributionOrigins,
+  recordContributionOrigin,
+} from '../domain/contribution-origin.js';
 import type { TenantId } from '../domain/types.js';
 import { type TenantPolicy, listTenantPolicies } from '../persistence/tenant-policies.js';
 import {
@@ -193,16 +199,29 @@ const policyRules = new Map<string, PolicyRule>();
 // we fail loudly at load time. Mirrors registerProjection / registerRole.
 // The plugin loader's assertPluginNamespaced additionally rejects
 // bare/reserved keys before they reach here.
-export function registerPolicyRule(key: string, rule: PolicyRule): void {
+export function registerPolicyRule(
+  key: string,
+  rule: PolicyRule,
+  // GAP-7: origin of the rule. First-party rules default to first-party =
+  // all-tenant; the plugin loader passes the plugin id. Recorded for the
+  // deferred per-tenant policy-scoping follow-up (checkPolicies is not yet
+  // wired — see the tenant-scope residual note); a plugin policy rule has no
+  // effect for a tenant that never enabled the plugin, because it takes a
+  // per-tenant tenant_policies row to activate a key, and an orphan active key
+  // whose rule is scoped-out fails closed to `unavailable` (queue).
+  origin: ContributionOrigin = FIRST_PARTY_ORIGIN,
+): void {
   if (policyRules.has(key)) {
     throw new Error(`policies: policy rule for key '${key}' already registered`);
   }
   policyRules.set(key, rule);
+  recordContributionOrigin('policy-rule', key, origin);
 }
 
 // Exported for tests that want to reset registry state.
 export function __test_clearPolicyRules(): void {
   policyRules.clear();
+  __test_clearContributionOrigins('policy-rule');
 }
 
 // Whether an enforcement RULE is registered for this key. Paired with

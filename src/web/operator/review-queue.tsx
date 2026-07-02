@@ -26,6 +26,7 @@ import {
   actionId as toActionId,
 } from '../../persistence/actions.js';
 import { activatePricingModelFromAction } from '../../persistence/pricing-models.js';
+import { actionTypeAppliesForTenant } from '../../plugins/tenant-scope.js';
 import { requireAuth } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
 
@@ -56,6 +57,12 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const action = await getActionById(auth.tenantId, id);
     if (!action) return c.html(<NotFoundFragment />, 404);
+    // GAP-7: a plugin/factory-module action is invisible to a tenant that has
+    // not enabled the module — treat as not-found (don't reveal it exists).
+    // Same tenant-scope decision as the list filter, so the surfaces agree.
+    if (!(await actionTypeAppliesForTenant(auth.tenantId, action.actionType))) {
+      return c.html(<NotFoundFragment />, 404);
+    }
     if (!isVisibleToRole(action, auth.operator.role, auth.operator.id)) {
       return c.html(<NotFoundFragment />, 404);
     }
@@ -75,6 +82,10 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const action = await getActionById(auth.tenantId, id);
     if (!action) return c.html(<NotFoundFragment />, 404);
+    // GAP-7: not-found for an action whose module this tenant has not enabled.
+    if (!(await actionTypeAppliesForTenant(auth.tenantId, action.actionType))) {
+      return c.html(<NotFoundFragment />, 404);
+    }
     if (!canDecide(action, auth.operator.role, auth.operator.id)) {
       return c.html(<ErrorFragment message="Your role cannot edit this action." />, 403);
     }
@@ -92,6 +103,10 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const existing = await getActionById(auth.tenantId, id);
     if (!existing) return c.html(<NotFoundFragment />, 404);
+    // GAP-7: not-found for an action whose module this tenant has not enabled.
+    if (!(await actionTypeAppliesForTenant(auth.tenantId, existing.actionType))) {
+      return c.html(<NotFoundFragment />, 404);
+    }
     if (!canDecide(existing, auth.operator.role, auth.operator.id)) {
       return c.html(<ErrorFragment message="Your role cannot approve this action." />, 403);
     }
@@ -115,6 +130,10 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const existing = await getActionById(auth.tenantId, id);
     if (!existing) return c.html(<NotFoundFragment />, 404);
+    // GAP-7: not-found for an action whose module this tenant has not enabled.
+    if (!(await actionTypeAppliesForTenant(auth.tenantId, existing.actionType))) {
+      return c.html(<NotFoundFragment />, 404);
+    }
     if (!canDecide(existing, auth.operator.role, auth.operator.id)) {
       return c.html(<ErrorFragment message="Your role cannot reject this action." />, 403);
     }
@@ -147,6 +166,10 @@ export function reviewQueueRoutes(): Hono {
     const id = toActionId(c.req.param('id'));
     const existing = await getActionById(auth.tenantId, id);
     if (!existing) return c.html(<NotFoundFragment />, 404);
+    // GAP-7: not-found for an action whose module this tenant has not enabled.
+    if (!(await actionTypeAppliesForTenant(auth.tenantId, existing.actionType))) {
+      return c.html(<NotFoundFragment />, 404);
+    }
     if (!canDecide(existing, auth.operator.role, auth.operator.id)) {
       return c.html(<ErrorFragment message="Your role cannot edit this action." />, 403);
     }

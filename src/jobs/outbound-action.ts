@@ -19,6 +19,12 @@ import type { TenantEmailSender } from '../adapters/email/tenant-sender-interfac
 import type { FsmProvider } from '../adapters/fsm/interface.js';
 import type { Telephony } from '../adapters/telephony/interface.js';
 import { evaluateShipTimeGates } from '../compliance/ship-time-gates.js';
+import {
+  type ContributionOrigin,
+  FIRST_PARTY_ORIGIN,
+  __test_clearContributionOrigins,
+  recordContributionOrigin,
+} from '../domain/contribution-origin.js';
 import { canGrantDataAccess, parseDataScope } from '../domain/privilege-context.js';
 import type { CustomerId, TenantId } from '../domain/types.js';
 import { classifyAction } from '../hypervisor/classifier.js';
@@ -70,6 +76,7 @@ import { createCapsuleFromAccessRequestAction } from '../persistence/operator-co
 import { getOperatorById } from '../persistence/operators.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 import { ensureOpenTicketByActionId } from '../persistence/tickets.js';
+import { actionTypeAppliesForTenant } from '../plugins/tenant-scope.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
 import { effectiveExternalAuthorityForTenant } from './provisioning-service.js';
@@ -412,6 +419,20 @@ async function shipOutboundActionsInner(args: ShipOutboundArgs): Promise<ShipOut
         errors.push({ actionId: action.id, error: msg });
         continue;
       }
+      // GAP-7: the action's plugin/factory module is not enabled for this
+      // tenant. failModuleNotEnabled already marked the action failed + emitted
+      // the receipt; count it (terminal), do not re-mark. Like the unsupported
+      // case this is a configuration/authorization fault, not a vendor failure.
+      if (err instanceof ModuleNotEnabledError) {
+        failed += 1;
+        const msg = err.message;
+        logger.warn(
+          { actionId: action.id, tenantId: action.tenantId, err: msg },
+          'outbound shipper: action for a module this tenant has not enabled — blocked fail-closed',
+        );
+        errors.push({ actionId: action.id, error: msg });
+        continue;
+      }
       // GAP-F-008: the degraded-mode state machine deferred this ship.
       // NOT a failure (the action is fine; the stack is unhealthy). An
       // auto-shipped action goes back to human review; a human-approved
@@ -718,11 +739,23 @@ const actionHandlers = new Map<string, ActionHandler>();
 // registerProjection / registerRole. The plugin loader's
 // assertPluginNamespaced additionally rejects bare/reserved action types
 // before they reach here.
-export function registerActionHandler(actionType: string, handler: ActionHandler): void {
+export function registerActionHandler(
+  actionType: string,
+  handler: ActionHandler,
+  // GAP-7: who contributed this handler. First-party handlers (module-load +
+  // defineAction) default to first-party = all-tenant (unchanged); the plugin
+  // loader passes the plugin id so the action type is per-tenant-gated at
+  // dispatch (enforceModuleEnabledForTenant) and in review-queue visibility.
+  origin: ContributionOrigin = FIRST_PARTY_ORIGIN,
+): void {
   if (actionHandlers.has(actionType)) {
     throw new Error(`outbound-action: handler for action type '${actionType}' already registered`);
   }
   actionHandlers.set(actionType, handler);
+  // Record origin AFTER the duplicate guard so a rejected duplicate leaves no
+  // trace. 'action-handler' is the dispatch-authority surface for the
+  // combined actionTypeOrigin().
+  recordContributionOrigin('action-handler', actionType, origin);
 }
 
 // Exported for tests that want to reset registry state. Production
@@ -730,6 +763,7 @@ export function registerActionHandler(actionType: string, handler: ActionHandler
 // single source of truth.
 export function __test_clearActionHandlers(): void {
   actionHandlers.clear();
+  __test_clearContributionOrigins('action-handler');
 }
 
 // Returns whether a handler is registered for the given action_type.
@@ -852,6 +886,22 @@ export class UnsupportedActionTypeError extends Error {
   constructor(actionType: string) {
     super(`unsupported action type at ship time — no handler registered for ${actionType}`);
     this.name = 'UnsupportedActionTypeError';
+  }
+}
+
+// GAP-7 (per-tenant module scoping): the action type belongs to a plugin /
+// factory module that THIS tenant has not enabled. Like an unsupported action
+// type this is a terminal authorization-isolation fault (not a transient
+// outage): the tenant never installed the capability, so there is no
+// human-review path that would make it shippable. Thrown BEFORE any handler
+// lookup or vendor dispatch, so the plugin capability never executes for a
+// tenant that did not enable it.
+export class ModuleNotEnabledError extends Error {
+  constructor(actionType: string) {
+    super(
+      `module not enabled at ship time — action type '${actionType}' belongs to a plugin/factory module this tenant has not enabled`,
+    );
+    this.name = 'ModuleNotEnabledError';
   }
 }
 
@@ -988,6 +1038,56 @@ async function failUnsupportedActionType(action: Action): Promise<never> {
   await markActionFailed(action.tenantId, action.id, error.message);
   await emitUnsupportedActionTypeReceipt(action, error.message);
   throw error;
+}
+
+// GAP-7 per-tenant module scoping. The distinct security receipt for an action
+// whose contributing plugin/factory module the tenant has not enabled. A
+// tenant deciding to see this in its audit chain is the point: an action of a
+// module it never installed reached the external-mutation boundary and was
+// blocked (no vendor call).
+const MODULE_NOT_ENABLED_EVENT = 'security.module_not_enabled';
+
+async function emitModuleNotEnabledReceipt(action: Action, reason: string): Promise<void> {
+  try {
+    await appendEvent(action.tenantId as TenantId, {
+      eventType: MODULE_NOT_ENABLED_EVENT,
+      actor: 'hypervisor:tenant_module_scope_gate',
+      correlationId: action.correlationId,
+      payload: {
+        action_id: action.id,
+        action_type: action.actionType,
+        reason_code: 'module_not_enabled_for_tenant',
+        reason,
+        auto_shipped: action.autoShipped,
+        proposed_disposition: action.disposition,
+      },
+    });
+  } catch (err) {
+    logger.error(
+      { actionId: action.id, err: err instanceof Error ? err.message : String(err) },
+      'outbound shipper: failed to emit module-not-enabled receipt',
+    );
+  }
+}
+
+async function failModuleNotEnabled(action: Action): Promise<never> {
+  const error = new ModuleNotEnabledError(action.actionType);
+  // Terminalize first (same order as failUnsupportedActionType): if this write
+  // fails, the outer catch takes the normal DB-backoff path.
+  await markActionFailed(action.tenantId, action.id, error.message);
+  await emitModuleNotEnabledReceipt(action, error.message);
+  throw error;
+}
+
+// GAP-7 dispatch gate. First-party action types short-circuit inside
+// actionTypeAppliesForTenant with NO database read, so this is a pure
+// in-memory early return for every action today — zero behavior change until a
+// plugin/factory module contributes an action type AND a tenant enables it.
+async function enforceModuleEnabledForTenant(action: Action): Promise<void> {
+  const applies = await actionTypeAppliesForTenant(action.tenantId as TenantId, action.actionType);
+  if (!applies) {
+    await failModuleNotEnabled(action);
+  }
 }
 
 function enforceOutboundDependencyAvailability(action: Action, deps: ShipOneDeps): void {
@@ -1383,6 +1483,15 @@ async function runShipGates(action: Action, deps: ShipOneDeps): Promise<ActionHa
   // tenant lifecycle dimensions with the F-008 system_mode gate, so this is
   // strictly more conservative than the per-system gate alone.
   await enforceTenantAuthorityShipGate(action);
+  // GAP-7 (per-tenant module scoping): a tenant-authorization precondition —
+  // an action whose contributing plugin/factory module the tenant has NOT
+  // enabled is failed fail-closed BEFORE we even evaluate capability/policy
+  // (there is nothing to ship for a module the tenant never installed).
+  // First-party action types short-circuit (all-tenant, no DB read → unchanged
+  // behavior for the entire fleet today). Runs on the reconcile path too (a
+  // module disabled between the original attempt and recovery must not ship a
+  // stranded action), keeping the authz surfaces consistent.
+  await enforceModuleEnabledForTenant(action);
   // GAP-F-002: the decision gate is the authoritative containment point.
   // The capability + policy gates are subsumed by decideWithPolicies in
   // the decision gate, but we keep them as explicit standalone checks so

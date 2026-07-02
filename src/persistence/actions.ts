@@ -3,6 +3,11 @@
 // The hypervisor decides ship/queue/reject; this module records the
 // decision and tracks the operator's eventual disposition.
 
+import {
+  actionTypeAppliesForEnabledSet,
+  actionTypeOrigin,
+  isFirstPartyOrigin,
+} from '../domain/contribution-origin.js';
 import { actionCategoryFor, canViewActionForRole } from '../domain/operator-authority.js';
 import type { ReviewClass } from '../domain/review-class.js';
 import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
@@ -10,6 +15,12 @@ import { getAuthPool } from './auth-pool.js';
 import type { ConversationId } from './conversations.js';
 import { emitEventIn } from './events.js';
 import { withTenant } from './tenant-context.js';
+import { listEnabledModules } from './tenant-module-enablement.js';
+
+// GAP-7: the empty enabled-module set reused when a batch has no plugin-origin
+// actions (the common, all-first-party case) so the visibility filter never
+// allocates or queries in the unchanged path.
+const NO_ENABLED_MODULES: ReadonlySet<string> = new Set();
 
 declare const actionBrand: unique symbol;
 export type ActionId = string & { readonly [actionBrand]: 'ActionId' };
@@ -334,7 +345,20 @@ export async function listPendingActionsForRole(
   options: ListPendingActionsOptions = {},
 ): Promise<readonly Action[]> {
   const all = await listPendingActions(tenantId, options);
+  // GAP-7 (per-tenant module scoping): hide actions whose contributing
+  // plugin/factory module this tenant has NOT enabled. First-party action
+  // types are all-tenant. The enabled-module set is queried ONLY when the
+  // batch actually contains a plugin-origin action — with today's
+  // all-first-party fleet that never happens, so this filter is byte-identical
+  // to before (behavior-preserving). The same predicate + set is used at the
+  // item-level view/decide endpoints so an ENABLED tenant sees consistently and
+  // a non-enabled tenant is denied on every surface.
+  const hasPluginAction = all.some((a) => !isFirstPartyOrigin(actionTypeOrigin(a.actionType)));
+  const enabledModules: ReadonlySet<string> = hasPluginAction
+    ? new Set(await listEnabledModules(tenantId))
+    : NO_ENABLED_MODULES;
   return all.filter((a) => {
+    if (!actionTypeAppliesForEnabledSet(a.actionType, enabledModules)) return false;
     if (!canViewActionForRole(role, a.actionType, a.payload)) return false;
     if (role === 'apprentice') return a.assignedOperatorId === viewerOperatorId;
     if (role === 'journeyman') {

@@ -159,12 +159,16 @@ async function registerParsedPlugin({ manifest, absDir }: ParsedPlugin): Promise
       // registry side effect — never a half-registered review class left
       // behind by a rejected handler.
       const fn = await resolveHandler(absDir, entry.handler);
-      registerActionTypeReviewClass(entry.type, entry.reviewClass);
+      // GAP-7: tag both contribution surfaces with THIS plugin's id so the
+      // action type is per-tenant-gated (applies only for tenants that enabled
+      // this plugin). A first-party registration omits the origin arg and is
+      // all-tenant; only these loader-registered contributions become scoped.
+      registerActionTypeReviewClass(entry.type, entry.reviewClass, manifest.id);
       // Action handlers register through outbound-action.ts's
       // registerActionHandler. Lazy import so we don't pull
       // jobs/ into a load-time circular dependency.
       const { registerActionHandler } = await import('../jobs/outbound-action.js');
-      registerActionHandler(entry.type, fn as never);
+      registerActionHandler(entry.type, fn as never, manifest.id);
       // GAP-3 (Phase 1): a plugin action type carries no explicit operator-
       // authority category in the v0 manifest, so we deliberately do NOT call
       // registerActionCategory here. It therefore resolves to the fail-closed
@@ -192,7 +196,9 @@ async function registerParsedPlugin({ manifest, absDir }: ParsedPlugin): Promise
       const { registerPolicyRule } = await import('../hypervisor/policies.js');
       const { registerPolicySchema } = await import('../hypervisor/policy-schema.js');
       registerPolicySchema(entry.key, schema);
-      registerPolicyRule(entry.key, fn as never);
+      // GAP-7: tag the policy rule with the plugin id (recorded for the
+      // deferred per-tenant policy-scoping follow-up; see tenant-scope.ts).
+      registerPolicyRule(entry.key, fn as never, manifest.id);
     }
   }
 
