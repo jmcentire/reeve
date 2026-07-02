@@ -774,6 +774,91 @@ ALTER TABLE ONLY public.external_payments FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: factory_info_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.factory_info_requests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    submission_id uuid NOT NULL,
+    round integer NOT NULL,
+    questions jsonb DEFAULT '[]'::jsonb NOT NULL,
+    answered_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT factory_info_requests_round_check CHECK ((round >= 1))
+);
+
+ALTER TABLE ONLY public.factory_info_requests FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: TABLE factory_info_requests; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.factory_info_requests IS 'Structured information requests the codified gate emits after the autonomous round cap with unresolved gaps. answered_at nullable = still outstanding.';
+
+
+--
+-- Name: factory_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.factory_reviews (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    submission_id uuid NOT NULL,
+    round integer NOT NULL,
+    verdict text NOT NULL,
+    gaps jsonb DEFAULT '[]'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT factory_reviews_round_check CHECK ((round >= 1)),
+    CONSTRAINT factory_reviews_verdict_check CHECK ((verdict = ANY (ARRAY['comprehensive'::text, 'needs_info'::text, 'feedback'::text])))
+);
+
+ALTER TABLE ONLY public.factory_reviews FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: TABLE factory_reviews; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.factory_reviews IS 'One row per comprehensiveness review round for a submission. Records the codified gate verdict and the structured gaps it found.';
+
+
+--
+-- Name: factory_submissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.factory_submissions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid NOT NULL,
+    kind text NOT NULL,
+    title text,
+    status text DEFAULT 'intake'::text NOT NULL,
+    submitted_by text,
+    problem_statement text,
+    acceptance_criteria text,
+    affected_surface text,
+    concrete_example text,
+    additive_scope text,
+    tech_spec text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT factory_submissions_kind_check CHECK ((kind = ANY (ARRAY['spec'::text, 'feature_request'::text, 'bug'::text]))),
+    CONSTRAINT factory_submissions_status_check CHECK ((status = ANY (ARRAY['intake'::text, 'needs_info'::text, 'comprehensive'::text, 'generating'::text, 'in_demo'::text, 'approved'::text, 'merged'::text, 'rejected'::text]))),
+    CONSTRAINT factory_submissions_title_check CHECK (((title IS NULL) OR ((length(title) >= 1) AND (length(title) <= 200))))
+);
+
+ALTER TABLE ONLY public.factory_submissions FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: TABLE factory_submissions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.factory_submissions IS 'Software-factory Phase 1 intake. One row per SPEC / FEATURE_REQUEST / BUG submission, with the STRUCTURED fields the codified comprehensiveness gate reads. tech_spec is optional, never required.';
+
+
+--
 -- Name: fsm_connections; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1187,6 +1272,25 @@ CREATE TABLE public.payments (
 );
 
 ALTER TABLE ONLY public.payments FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: platform_admins; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_admins (
+    operator_id uuid NOT NULL,
+    granted_at timestamp with time zone DEFAULT now() NOT NULL,
+    granted_by text,
+    note text
+);
+
+
+--
+-- Name: TABLE platform_admins; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.platform_admins IS 'Operators with platform super-admin authority. Provisioned out-of-band (ops/scripts/grant-platform-admin.ts), never from a request or a self-asserted email. The /admin gate checks membership here. No tenant_id: platform-level, outside the per-tenant RLS regime.';
 
 
 --
@@ -1956,6 +2060,30 @@ ALTER TABLE ONLY public.external_payments
 
 
 --
+-- Name: factory_info_requests factory_info_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.factory_info_requests
+    ADD CONSTRAINT factory_info_requests_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: factory_reviews factory_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.factory_reviews
+    ADD CONSTRAINT factory_reviews_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: factory_submissions factory_submissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.factory_submissions
+    ADD CONSTRAINT factory_submissions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: fsm_connections fsm_connections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2153,6 +2281,14 @@ ALTER TABLE public.payments
 
 ALTER TABLE ONLY public.payments
     ADD CONSTRAINT payments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_admins platform_admins_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_admins
+    ADD CONSTRAINT platform_admins_pkey PRIMARY KEY (operator_id);
 
 
 --
@@ -2822,6 +2958,27 @@ CREATE INDEX external_payments_validity_idx ON public.external_payments USING bt
 
 
 --
+-- Name: factory_info_requests_submission_round_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX factory_info_requests_submission_round_idx ON public.factory_info_requests USING btree (tenant_id, submission_id, round);
+
+
+--
+-- Name: factory_reviews_submission_round_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX factory_reviews_submission_round_idx ON public.factory_reviews USING btree (tenant_id, submission_id, round);
+
+
+--
+-- Name: factory_submissions_tenant_status_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX factory_submissions_tenant_status_idx ON public.factory_submissions USING btree (tenant_id, status, created_at DESC);
+
+
+--
 -- Name: idx_events_chronicler_unshipped; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3375,6 +3532,13 @@ CREATE TRIGGER external_invoices_set_updated_at BEFORE UPDATE ON public.external
 
 
 --
+-- Name: factory_submissions factory_submissions_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER factory_submissions_set_updated_at BEFORE UPDATE ON public.factory_submissions FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
 -- Name: inventory_items inventory_items_set_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -3836,6 +4000,46 @@ ALTER TABLE ONLY public.external_payments
 
 
 --
+-- Name: factory_info_requests factory_info_requests_submission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.factory_info_requests
+    ADD CONSTRAINT factory_info_requests_submission_id_fkey FOREIGN KEY (submission_id) REFERENCES public.factory_submissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: factory_info_requests factory_info_requests_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.factory_info_requests
+    ADD CONSTRAINT factory_info_requests_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: factory_reviews factory_reviews_submission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.factory_reviews
+    ADD CONSTRAINT factory_reviews_submission_id_fkey FOREIGN KEY (submission_id) REFERENCES public.factory_submissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: factory_reviews factory_reviews_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.factory_reviews
+    ADD CONSTRAINT factory_reviews_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: factory_submissions factory_submissions_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.factory_submissions
+    ADD CONSTRAINT factory_submissions_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: fsm_customers fsm_customers_reeve_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4145,6 +4349,14 @@ ALTER TABLE ONLY public.payments
 
 ALTER TABLE ONLY public.payments
     ADD CONSTRAINT payments_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_admins platform_admins_operator_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_admins
+    ADD CONSTRAINT platform_admins_operator_id_fkey FOREIGN KEY (operator_id) REFERENCES public.operators(id) ON DELETE CASCADE;
 
 
 --
@@ -4468,6 +4680,45 @@ ALTER TABLE public.external_invoices ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.external_payments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: factory_info_requests; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.factory_info_requests ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: factory_info_requests factory_info_requests_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY factory_info_requests_tenant_isolation ON public.factory_info_requests USING ((tenant_id = public.app_current_tenant_id())) WITH CHECK ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: factory_reviews; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.factory_reviews ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: factory_reviews factory_reviews_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY factory_reviews_tenant_isolation ON public.factory_reviews USING ((tenant_id = public.app_current_tenant_id())) WITH CHECK ((tenant_id = public.app_current_tenant_id()));
+
+
+--
+-- Name: factory_submissions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.factory_submissions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: factory_submissions factory_submissions_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY factory_submissions_tenant_isolation ON public.factory_submissions USING ((tenant_id = public.app_current_tenant_id())) WITH CHECK ((tenant_id = public.app_current_tenant_id()));
+
 
 --
 -- Name: fsm_connections; Type: ROW SECURITY; Schema: public; Owner: -
@@ -5089,4 +5340,6 @@ INSERT INTO public.schema_migrations (version) VALUES
     ('20260613150000'),
     ('20260614040000'),
     ('20260616230000'),
-    ('20260616231000');
+    ('20260616231000'),
+    ('20260701000000'),
+    ('20260701010000');
