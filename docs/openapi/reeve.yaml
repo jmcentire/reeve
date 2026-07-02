@@ -1,0 +1,1464 @@
+openapi: 3.1.0
+info:
+  title: Reeve API
+  version: 0.5.6
+  description: >
+    Reeve is the AI back-office agent for small service businesses — "software you
+    talk to." Customer messages arrive over SMS, voice, and email; stateless agent
+    roles (receptionist, analyst, onboarder, …) draft actions; and every consequential
+    action is gated by the hypervisor under an operator-in-the-loop model. The operator
+    is the objective function: the agent plans, but constraints live in the database and
+    in Signet, never in prompts, and irreversible/consequential actions are queued for a
+    human to review before they ship.
+
+
+    This document describes only Reeve's **machine-consumable HTTP surface** — health and
+    smoke probes, the public no-JS booking flow, inbound vendor webhooks (Telnyx, Stripe,
+    Housecall Pro), the marketing lead-capture and demo-chat JSON endpoints, and the
+    compliance gateway (customer export/delete). The operator console is server-rendered
+    HTML+HTMX (no JSON API) and is intentionally **excluded**.
+
+
+    This spec is the contract baton (the circuit-board substrate) uses to (a) contract-test
+    the live Reeve service and (b) mock Reeve when no live service is attached. It is
+    hand-maintained against the actual Hono route modules under `src/web/`; see
+    `docs/openapi/README.md` for how to keep it in sync.
+  contact:
+    name: Reeve
+    url: https://reeve.tools
+servers:
+  - url: https://reeve.fly.dev
+    description: Production (Fly.io app host)
+  - url: https://app.reeve.tools
+    description: Production (operator/app hostname)
+
+# The machine surface is public by default (health, smoke, webhooks, booking,
+# marketing, demo). Individual operations that DO require auth — the compliance
+# gateway (operator session) and the admin-inject harness (bearer) — override
+# this with their own `security`.
+security: []
+
+tags:
+  - name: health
+    description: Liveness and readiness probes. Targeted by Fly and BetterStack. Not deploy smoke.
+  - name: smoke
+    description: >
+      Post-deploy smoke checks. Each exercises a critical path end-to-end and returns 200
+      when healthy, 503 when degraded. Polled by baton's reeve-smoke adapter.
+  - name: version
+    description: Version-drift surface (about) used by stack-smoke's cross-component version check.
+  - name: attestations
+    description: Public read of the latest Tessera audit-chain receipt.
+  - name: booking
+    description: Public no-JS customer booking flow (server-rendered HTML).
+  - name: profile
+    description: Public tenant profile pages and agent-readable llms.txt.
+  - name: webhooks
+    description: Inbound vendor webhooks (Telnyx SMS/voice, Stripe billing, Housecall Pro).
+  - name: marketing
+    description: Marketing-site lead capture (beta interest).
+  - name: demo
+    description: Public demo-chat JSON endpoint for the marketing site.
+  - name: compliance
+    description: >
+      Owner-only compliance gateway — customer data export (SAR) and delete. Requires an
+      authenticated operator session cookie; not a public API.
+  - name: admin
+    description: >
+      Pre-launch alert-injection harness. Only mounted when ADMIN_INJECT_TOKEN is set AND
+      NODE_ENV is not 'production' — it never exists on the production servers. Bearer-gated.
+
+paths:
+  # ==================================================================
+  # Health
+  # ==================================================================
+  /health/live:
+    get:
+      operationId: healthLive
+      summary: Liveness probe
+      description: >
+        Process is up. Always 200 unless the runtime itself is broken. Fly's liveness probe
+        targets this; a 200 here means "do not restart."
+      tags: [health]
+      responses:
+        '200':
+          description: Process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LivenessBody'
+  /health/ready:
+    get:
+      operationId: healthReady
+      summary: Readiness probe
+      description: >
+        Process is up AND Postgres is reachable. Returns 503 (routing traffic away while the
+        machine stays alive) when the DB check fails. The DB check uses a hard 1.5s timeout.
+      tags: [health]
+      responses:
+        '200':
+          description: Ready — dependencies healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessBody'
+        '503':
+          description: Not ready — Postgres unreachable. Body shape is identical to 200 (status/checks differ).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessBody'
+    head:
+      operationId: healthReadyHead
+      summary: Readiness probe (HEAD)
+      tags: [health]
+      responses:
+        '200':
+          description: Ready.
+        '503':
+          description: Not ready.
+  /health:
+    get:
+      operationId: healthAlias
+      summary: Readiness probe (backwards-compatible alias for /health/ready)
+      tags: [health]
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessBody'
+        '503':
+          description: Not ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessBody'
+    head:
+      operationId: healthAliasHead
+      summary: Readiness probe alias (HEAD)
+      tags: [health]
+      responses:
+        '200':
+          description: Ready.
+        '503':
+          description: Not ready.
+
+  # ==================================================================
+  # Smoke (mounted under /smoke)
+  # ==================================================================
+  /smoke/audit-chain-intact:
+    get:
+      operationId: smokeAuditChainIntact
+      summary: Events-table schema sanity check
+      description: >
+        Verifies the `events` table exists with all expected audit-chain columns
+        (id, tenant_id, prev_hash, this_hash, chain_seq). A missing column means a
+        migration did not fully apply. Per-tenant hash-chain integrity is checked by
+        alarms, not here (smoke has no tenant context).
+      tags: [smoke]
+      responses:
+        '200':
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+        '503':
+          description: Degraded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+  /smoke/stack-mode-nominal:
+    get:
+      operationId: smokeStackModeNominal
+      summary: Stack system-mode is nominal
+      description: >
+        The system-mode aggregator must be running (singleton not stale) and reporting a
+        non-emergency mode (not 'emergency-readonly' or 'manual-only').
+      tags: [smoke]
+      responses:
+        '200':
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+        '503':
+          description: Degraded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+  /smoke/registries-populated:
+    get:
+      operationId: smokeRegistriesPopulated
+      summary: Canary-threshold and alarm registries are populated
+      description: A deploy where the canary-threshold or alarm registries are empty is a misconfiguration.
+      tags: [smoke]
+      responses:
+        '200':
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+        '503':
+          description: Degraded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+  /smoke/manifest-quarantine-bounded:
+    get:
+      operationId: smokeManifestQuarantineBounded
+      summary: Operation-manifest quarantine queue is bounded
+      description: Fails when quarantined operation-manifest rows pile up past threshold (recovery broken).
+      tags: [smoke]
+      responses:
+        '200':
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+        '503':
+          description: Degraded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+  /smoke/contract-violations-bounded:
+    get:
+      operationId: smokeContractViolationsBounded
+      summary: Covenant contract-violation rate is bounded
+      description: Aggregate contract-violation count over the last hour must be under threshold.
+      tags: [smoke]
+      responses:
+        '200':
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+        '503':
+          description: Degraded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+  /smoke/auth-role-grants:
+    get:
+      operationId: smokeAuthRoleGrants
+      summary: Privileged auth-pool role matches the catalogued grants
+      description: >
+        Verifies the auth-pool DB role is still the narrow catalogued `reeve_auth` role
+        (BYPASSRLS, no superuser, exact table/column grants). Catches grant drift or a
+        miswired AUTH_DATABASE_URL before promotion.
+      tags: [smoke]
+      responses:
+        '200':
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+        '503':
+          description: Degraded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SmokeBody'
+
+  # ==================================================================
+  # Version / about
+  # ==================================================================
+  /v1/about:
+    get:
+      operationId: aboutV1
+      summary: Component version + dependency versions
+      description: Version-drift surface. Mirrors baton/baton-stack's /v1/about shape.
+      tags: [version]
+      responses:
+        '200':
+          description: About body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AboutBody'
+  /about:
+    get:
+      operationId: about
+      summary: Component version + dependency versions (alias)
+      tags: [version]
+      responses:
+        '200':
+          description: About body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AboutBody'
+
+  # ==================================================================
+  # Attestations
+  # ==================================================================
+  /v1/attestations/latest:
+    get:
+      operationId: attestationsLatest
+      summary: Latest Tessera audit-chain receipt
+      description: >
+        Public read of the most recent Tessera receipt so external verifiers can confirm the
+        audit chain advanced without standing DB access. The Ed25519 signature verifies
+        against TESSERA_SIGNING_KEY_PUBLIC_PEM.
+      tags: [attestations]
+      responses:
+        '200':
+          description: Latest receipt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttestationReceipt'
+        '404':
+          description: No attestations have been recorded yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  status:
+                    type: string
+                    const: no_attestations
+                required: [status]
+
+  # ==================================================================
+  # Public booking
+  # ==================================================================
+  /book/{slug}:
+    get:
+      operationId: bookingForm
+      summary: Public booking form (HTML)
+      description: >
+        Server-rendered booking request form for the tenant identified by its public slug.
+        No JS, no JSON — this is HTML. Returns 404 (HTML) for an unknown/unpublished slug.
+      tags: [booking]
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      responses:
+        '200':
+          description: The booking form.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: 'public, max-age=60, must-revalidate'
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: No booking page at this slug.
+          content:
+            text/html:
+              schema:
+                type: string
+    post:
+      operationId: bookingSubmit
+      summary: Submit a booking request
+      description: >
+        Validates and submits a booking request. Applies layered anti-abuse: a hidden
+        honeypot field ('website') → silent 303 to the thanks page; a per-IP rate limit
+        (5/hour) → 429; a per-tenant daily ceiling (50/24h) → 503. Success is a 303 redirect
+        to /book/{slug}/thanks. All response bodies are HTML.
+      tags: [booking]
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BookingForm'
+      responses:
+        '303':
+          description: Accepted (or honeypot-tripped) — redirect to the thanks page.
+          headers:
+            Location:
+              schema:
+                type: string
+              description: /book/{slug}/thanks
+        '404':
+          description: Unknown/unpublished slug (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+        '422':
+          description: Validation failed — form re-rendered with inline errors (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+        '429':
+          description: Per-IP rate limit exceeded (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+        '500':
+          description: Submission failed server-side — form re-rendered with a generic error (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+        '503':
+          description: Per-tenant daily booking ceiling reached — "call us directly" page (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+  /book/{slug}/thanks:
+    get:
+      operationId: bookingThanks
+      summary: Booking confirmation page (HTML)
+      tags: [booking]
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      responses:
+        '200':
+          description: Thanks page (always 200, even for an unknown slug — falls back to generic copy).
+          content:
+            text/html:
+              schema:
+                type: string
+
+  # ==================================================================
+  # Public profile
+  # ==================================================================
+  /p/{slug}:
+    get:
+      operationId: publicProfile
+      summary: Public tenant profile page (HTML + JSON-LD)
+      description: Server-rendered public profile with embedded schema.org JSON-LD. 404 (HTML) for unknown/unpublished slug.
+      tags: [profile]
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      responses:
+        '200':
+          description: Profile page.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: 'public, max-age=300, must-revalidate'
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: No public page at this slug.
+          content:
+            text/html:
+              schema:
+                type: string
+  /p/{slug}/llms.txt:
+    get:
+      operationId: publicProfileLlmsTxt
+      summary: Agent-readable tenant summary (llms.txt)
+      description: Plain-text summary of the tenant's public profile, intended for LLM agents/crawlers.
+      tags: [profile]
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+      responses:
+        '200':
+          description: Plain-text profile summary.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: 'public, max-age=300, must-revalidate'
+          content:
+            text/plain:
+              schema:
+                type: string
+        '404':
+          description: Unknown/unpublished slug.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: not found
+
+  # ==================================================================
+  # Webhooks
+  # ==================================================================
+  /webhooks/telnyx/{tenantId}/sms:
+    post:
+      operationId: webhookTelnyxSms
+      summary: Telnyx inbound SMS webhook
+      description: >
+        Per-tenant inbound SMS webhook. The tenant id in the path is routing-only. Telnyx
+        signs each event with a platform-wide Ed25519 key; both `telnyx-signature-ed25519`
+        and `telnyx-timestamp` headers are required. Idempotent — duplicate retries return
+        200. Body is Telnyx's raw JSON event.
+      tags: [webhooks]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/TelnyxSignatureHeader'
+        - $ref: '#/components/parameters/TelnyxTimestampHeader'
+      requestBody:
+        required: true
+        description: Raw Telnyx webhook event JSON.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: >
+            Accepted, duplicate, or unsupported-but-acknowledged event. Body is one of:
+            {ok:true,messageId,customerCreated} | {ok:true,duplicate:true} | {ok:true,ignored:<event>}.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookOk'
+        '400':
+          description: Invalid tenant id, unreadable body, or malformed payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '401':
+          description: Signature verification failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '404':
+          description: Tenant id in the path does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '503':
+          description: Downstream persistence failed — Telnyx should retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+  /webhooks/telnyx/{tenantId}/voice:
+    post:
+      operationId: webhookTelnyxVoice
+      summary: Telnyx inbound voice webhook
+      description: >
+        Per-tenant inbound voice webhook for the voicemail flow (call.initiated →
+        call.recording.saved → call.transcription). Same Ed25519 signature requirement as the
+        SMS webhook. Returns 503 when object storage or the greeting provider is not configured.
+      tags: [webhooks]
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/TelnyxSignatureHeader'
+        - $ref: '#/components/parameters/TelnyxTimestampHeader'
+      requestBody:
+        required: true
+        description: Raw Telnyx voice webhook event JSON.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Event handled or unsupported-but-acknowledged. Body {ok:true,kind:<...>} or {ok:true,ignored:<event>}.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookOk'
+        '400':
+          description: Invalid tenant id, unreadable body, or malformed payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '401':
+          description: Signature verification failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '404':
+          description: Tenant not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '503':
+          description: Voice path not configured (no storage/greeting provider) or ingest failed — Telnyx should retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+  /webhooks/stripe-billing:
+    post:
+      operationId: webhookStripeBilling
+      summary: Stripe Billing webhook (platform subscription)
+      description: >
+        Stripe POSTs raw JSON here for Reeve's own platform subscription. The `stripe-signature`
+        header is verified before anything is parsed or applied. Verified applied/duplicate/
+        ignored/unmapped events return 200.
+      tags: [webhooks]
+      parameters:
+        - $ref: '#/components/parameters/StripeSignatureHeader'
+      requestBody:
+        required: true
+        description: Raw Stripe event JSON (signature is computed over the raw bytes).
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Verified event applied/duplicate/ignored/unmapped. Body {ok:true,...result}.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookOk'
+        '400':
+          description: Unreadable body or malformed verified payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '401':
+          description: Invalid Stripe signature.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '503':
+          description: Webhook not configured (adapter/signing secret missing) or processing failed — Stripe should retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+  /webhooks/housecallpro/{tenant_id}:
+    post:
+      operationId: webhookHousecallPro
+      summary: Housecall Pro FSM webhook
+      description: >
+        Per-tenant Housecall Pro webhook (operators paste a unique URL per tenant). HCP signs
+        the body with HMAC-SHA256 using the per-app signing secret the operator configured;
+        the `x-housecall-signature` header carries `sha256=<hex>`. Reeve verifies before
+        parsing, updates FSM job correlation, and emits an `fsm.job_updated` audit event.
+      tags: [webhooks]
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          description: Reeve tenant UUID (routing key).
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/HousecallSignatureHeader'
+      requestBody:
+        required: true
+        description: Raw Housecall Pro webhook event JSON.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  accepted:
+                    type: boolean
+                    const: true
+                required: [accepted]
+        '400':
+          description: Invalid tenant_id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '401':
+          description: Signature invalid or unknown event kind.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '404':
+          description: No active Housecall Pro connection for this tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '412':
+          description: Webhook signing secret not configured for this tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+
+  # ==================================================================
+  # Marketing
+  # ==================================================================
+  /beta-interest:
+    post:
+      operationId: betaInterest
+      summary: Beta-interest lead capture
+      description: >
+        The marketing site (reeve.tools) POSTs this form. The lead is durably stored, and —
+        when a founder tenant is configured — synthesized as an inbound email so the whole
+        lead-handling flow runs through Reeve's real pipeline. Success is a 303 to the
+        marketing thanks page; failures return minimal HTML error pages. In-memory per-IP
+        rate limit (5/hour) → 429.
+      tags: [marketing]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BetaInterestForm'
+      responses:
+        '303':
+          description: Captured — redirect to the marketing thanks page.
+          headers:
+            Location:
+              schema:
+                type: string
+        '400':
+          description: Form could not be parsed (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+        '422':
+          description: Validation failed (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+        '429':
+          description: Per-IP rate limit exceeded (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+        '500':
+          description: Persistence failed (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+
+  # ==================================================================
+  # Demo chat
+  # ==================================================================
+  /demo-chat:
+    post:
+      operationId: demoChat
+      summary: Public demo-chat turn
+      description: >
+        A visitor turn against the demo tenant. JSON in, JSON out. A per-tab session id is
+        carried in the `X-Reeve-Session-Id` header (not a cookie). Layered cost caps
+        (fast-failure heuristics, IP blacklist, session lock, daily $ ceiling, supervisor
+        intent/quality checks) determine the outcome, reported via the `status` field. When
+        the demo tenant/transport is unconfigured the endpoint returns 503 with
+        status=disabled. CORS-restricted to the marketing origins.
+      tags: [demo]
+      parameters:
+        - $ref: '#/components/parameters/ReeveSessionHeader'
+        - name: Origin
+          in: header
+          required: false
+          description: CORS origin; echoed back only if in the allowlist (reeve.tools, reeve-www.fly.dev, localhost:4321).
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                message:
+                  type: string
+                  description: The visitor's message (max 2000 chars; longer is rejected).
+              required: [message]
+      responses:
+        '200':
+          description: >
+            A turn was processed. `status` is one of ok | soft_rejected | locked | unavailable.
+            `reply` is the text to show the visitor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemoChatReply'
+        '400':
+          description: Body was not JSON, or message was empty. status=bad_request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemoChatReply'
+        '403':
+          description: IP is blacklisted. status=blocked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemoChatReply'
+        '422':
+          description: Rejected by the fast-failure input filter. status=rejected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemoChatReply'
+        '503':
+          description: Demo chat is not configured in this environment. status=disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DemoChatReply'
+    options:
+      operationId: demoChatPreflight
+      summary: CORS preflight for demo-chat
+      tags: [demo]
+      responses:
+        '204':
+          description: Preflight OK (CORS headers applied when Origin is allowlisted).
+
+  # ==================================================================
+  # Compliance gateway (operator session required)
+  # ==================================================================
+  /operator/customers/{id}/export:
+    get:
+      operationId: customerExport
+      summary: Export all data for a customer (SAR)
+      description: >
+        Owner-only compliance export. Gathers everything Reeve holds about the customer and
+        its merged aliases into a single JSON document (with signed URLs for recordings).
+        Requires an authenticated operator session with the `owner` role; tenant-scoped via
+        RLS. Returns a Content-Disposition attachment.
+      tags: [compliance]
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/CustomerIdPath'
+      responses:
+        '200':
+          description: The customer data export.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: attachment; filename="customer-{id}.json"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerExport'
+        '404':
+          description: Customer not found (or id not a UUID).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+  /operator/customers/{id}/delete:
+    post:
+      operationId: customerDelete
+      summary: Delete all data for a customer
+      description: >
+        Owner-only comprehensive delete (customer records, merged aliases, and an R2
+        recording sweep). Requires an authenticated operator session with the `owner` role.
+        Returns an HTML confirmation fragment (HTMX target), not JSON.
+      tags: [compliance]
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/CustomerIdPath'
+      responses:
+        '200':
+          description: Deleted — HTML confirmation fragment.
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          description: Customer not found (HTML fragment).
+          content:
+            text/html:
+              schema:
+                type: string
+        '500':
+          description: Delete failed (HTML fragment; details in server logs).
+          content:
+            text/html:
+              schema:
+                type: string
+
+  # ==================================================================
+  # Admin inject harness (staging / pre-launch only)
+  # ==================================================================
+  /admin/inject/status:
+    get:
+      operationId: adminInjectStatus
+      summary: List active injected failures
+      description: >
+        Staging/pre-launch only — never mounted in production. Bearer-gated. Returns the
+        currently active injected failures.
+      tags: [admin]
+      security:
+        - adminInjectBearer: []
+      responses:
+        '200':
+          description: Active injects.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  active:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      properties:
+                        kind:
+                          type: string
+                        remainingSeconds:
+                          type: integer
+                      required: [kind, remainingSeconds]
+                required: [active]
+        '401':
+          description: Missing or wrong Bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+  /admin/inject/{kind}:
+    post:
+      operationId: adminInjectSet
+      summary: Inject a failure condition
+      description: >
+        Flips an in-memory failure flag (with auto-expiry) so alert/pager wiring can be
+        rehearsed. Only `health.db_unreachable` is injectable today (makes /health/ready
+        return 503). Staging/pre-launch only.
+      tags: [admin]
+      security:
+        - adminInjectBearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [health.db_unreachable]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                duration_seconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 600
+                  default: 180
+      responses:
+        '200':
+          description: Injected.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  ok:
+                    type: boolean
+                  kind:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+        '400':
+          description: Unknown inject kind or duration out of range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '401':
+          description: Missing or wrong Bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '429':
+          description: Cumulative injection cap for this kind would be exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+    delete:
+      operationId: adminInjectClear
+      summary: Clear an injected failure
+      tags: [admin]
+      security:
+        - adminInjectBearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [health.db_unreachable]
+      responses:
+        '200':
+          description: Cleared (idempotent).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  ok:
+                    type: boolean
+                  cleared:
+                    type: boolean
+                required: [ok, cleared]
+        '400':
+          description: Unknown inject kind.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+        '401':
+          description: Missing or wrong Bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookError'
+
+components:
+  securitySchemes:
+    operatorSession:
+      type: apiKey
+      in: cookie
+      name: reeve_session
+      description: >
+        Operator session cookie established at login. The compliance gateway additionally
+        requires the operator to hold the `owner` role. Not a public API.
+    adminInjectBearer:
+      type: http
+      scheme: bearer
+      description: >
+        ADMIN_INJECT_TOKEN, compared in constant time. Only accepted on staging/pre-launch
+        deploys (NODE_ENV != production).
+
+  parameters:
+    Slug:
+      name: slug
+      in: path
+      required: true
+      description: Tenant public slug (lowercased server-side).
+      schema:
+        type: string
+    TenantIdPath:
+      name: tenantId
+      in: path
+      required: true
+      description: Reeve tenant UUID (routing key; not bound by the webhook signature).
+      schema:
+        type: string
+        format: uuid
+    CustomerIdPath:
+      name: id
+      in: path
+      required: true
+      description: Customer UUID.
+      schema:
+        type: string
+        format: uuid
+    TelnyxSignatureHeader:
+      name: telnyx-signature-ed25519
+      in: header
+      required: true
+      description: Base64 Ed25519 signature over `{telnyx-timestamp}|{raw_body}`.
+      schema:
+        type: string
+    TelnyxTimestampHeader:
+      name: telnyx-timestamp
+      in: header
+      required: true
+      description: Unix timestamp signed alongside the body.
+      schema:
+        type: string
+    StripeSignatureHeader:
+      name: stripe-signature
+      in: header
+      required: true
+      description: Stripe webhook signature header (t=…,v1=…).
+      schema:
+        type: string
+    HousecallSignatureHeader:
+      name: x-housecall-signature
+      in: header
+      required: true
+      description: HMAC-SHA256 of the raw body, formatted `sha256=<hex>`.
+      schema:
+        type: string
+    ReeveSessionHeader:
+      name: X-Reeve-Session-Id
+      in: header
+      required: false
+      description: Per-tab demo-chat session UUID. A new session is created if absent/invalid.
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    LivenessBody:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          const: ok
+        version:
+          type: string
+          example: 0.5.6
+        env:
+          type: string
+          description: NODE_ENV (production, staging, development, test).
+      required: [status, version, env]
+    ReadinessBody:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        version:
+          type: string
+        env:
+          type: string
+        checks:
+          type: object
+          additionalProperties: false
+          properties:
+            db:
+              type: string
+              enum: [ok, unreachable]
+          required: [db]
+      required: [status, version, env, checks]
+    SmokeBody:
+      type: object
+      additionalProperties: false
+      description: Structured smoke-check result. 200 when status=ok, 503 when status=degraded.
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        check:
+          type: string
+          description: Stable check identifier (e.g. audit-chain-intact).
+        detail:
+          type: object
+          additionalProperties: true
+          description: Check-specific diagnostic detail.
+      required: [status, check]
+    AboutBody:
+      type: object
+      additionalProperties: false
+      properties:
+        component:
+          type: string
+          const: reeve
+        version:
+          type: string
+        deps:
+          type: object
+          additionalProperties:
+            type: string
+          description: Stack dependency name → version (e.g. @stack/aegis → 0.1.1).
+        circuit:
+          type: object
+          additionalProperties: false
+          properties:
+            name:
+              type: string
+            version:
+              type: integer
+          required: [name, version]
+      required: [component, version, deps, circuit]
+    AttestationReceipt:
+      type: object
+      additionalProperties: false
+      properties:
+        batch_id:
+          type: string
+        first_event_id:
+          type: string
+        last_event_id:
+          type: string
+        root_hash:
+          type: string
+        prev_root_hash:
+          type: [string, 'null']
+        signer_key_id:
+          type: string
+        signature:
+          type: string
+          description: Base64 Ed25519 signature.
+        signed_at:
+          type: string
+          format: date-time
+        r2_key:
+          type: [string, 'null']
+        r2_uploaded_at:
+          type: [string, 'null']
+          format: date-time
+      required:
+        - batch_id
+        - first_event_id
+        - last_event_id
+        - root_hash
+        - prev_root_hash
+        - signer_key_id
+        - signature
+        - signed_at
+        - r2_key
+        - r2_uploaded_at
+    BookingForm:
+      type: object
+      additionalProperties: false
+      properties:
+        service:
+          type: string
+          description: Selected service name (empty = "Other / not sure").
+        preferred_window_text:
+          type: string
+          description: Free-text preferred window ("Tue afternoon", "ASAP", …).
+        name:
+          type: string
+          description: Customer name (required).
+        email:
+          type: string
+          description: Customer email (email or phone required).
+        phone:
+          type: string
+          description: Customer phone (email or phone required).
+        notes:
+          type: string
+        website:
+          type: string
+          description: Honeypot — must be empty. A non-empty value yields a silent thanks redirect.
+      required: [name]
+    BetaInterestForm:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          description: Required. Must be a plausible email.
+        business_name:
+          type: string
+          description: Required. Max 200 chars.
+        vertical:
+          type: string
+        notes:
+          type: string
+          description: Max 5000 chars.
+        source:
+          type: string
+          description: Submitting page; selects which thanks URL to redirect to.
+      required: [email, business_name]
+    DemoChatReply:
+      type: object
+      additionalProperties: true
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - soft_rejected
+            - locked
+            - unavailable
+            - bad_request
+            - rejected
+            - blocked
+            - disabled
+        reply:
+          type: string
+          description: Text to show the visitor.
+        askForEmail:
+          type: boolean
+          description: Present (true) when the demo is inviting the visitor to leave an email.
+        messageCount:
+          type: integer
+          description: Present on status=ok.
+        messageBudget:
+          type: integer
+          description: Present on status=ok.
+      required: [status, reply]
+    WebhookOk:
+      type: object
+      additionalProperties: true
+      description: >
+        Generic webhook success envelope. Always includes ok=true; additional fields vary by
+        event (e.g. messageId, customerCreated, duplicate, ignored, kind, or Stripe processing
+        result fields).
+      properties:
+        ok:
+          type: boolean
+          const: true
+      required: [ok]
+    WebhookError:
+      type: object
+      additionalProperties: true
+      description: Generic error envelope used across webhook, compliance, and admin JSON responses.
+      properties:
+        error:
+          type: string
+      required: [error]
+    CustomerExport:
+      type: object
+      additionalProperties: false
+      description: >
+        SAR export: everything Reeve holds about a customer and its merged aliases. Each
+        collection is an array of raw table rows; recordings carry short-lived signed URLs.
+      properties:
+        tenantId:
+          type: string
+          format: uuid
+        canonicalCustomerId:
+          type: string
+          format: uuid
+        aliasCustomerIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        exportedAt:
+          type: string
+          format: date-time
+        customers:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        emails:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        phones:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        addresses:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        conversations:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        messages:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        bookings:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        invoices:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        payments:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        externalInvoices:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        externalPayments:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        voiceCalls:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        recordings:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              objectKey:
+                type: string
+              signedUrl:
+                type: string
+            required: [objectKey, signedUrl]
+        recordingErrors:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            properties:
+              customerId:
+                type: string
+                format: uuid
+              error:
+                type: string
+            required: [customerId, error]
+        actions:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      required:
+        - tenantId
+        - canonicalCustomerId
+        - aliasCustomerIds
+        - exportedAt
+        - customers
+        - emails
+        - phones
+        - addresses
+        - conversations
+        - messages
+        - bookings
+        - invoices
+        - payments
+        - externalInvoices
+        - externalPayments
+        - voiceCalls
+        - recordings
+        - recordingErrors
+        - actions
