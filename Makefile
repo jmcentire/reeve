@@ -7,7 +7,7 @@ TEST_DATABASE_URL ?= postgres://reeve:reeve_dev_password@localhost:5432/reeve_te
 export DATABASE_URL
 
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
-        depcruise seed-lint verify build hooks-install \
+        depcruise seed-lint design-check verify build hooks-install \
         preflight containment-probe pre-deploy audit-prod check-release-evidence \
         check-enterprise-evidence check-additive-only \
         ledger-publish ledger-publish-dry-run \
@@ -29,6 +29,7 @@ help:
 	@echo "  lint               Run Biome linter"
 	@echo "  depcruise          Static module-boundary + import-cycle gate (GAP-F-010)"
 	@echo "  seed-lint          Forbid runtime-timestamp==literal + hardcoded seed dates"
+	@echo "  design-check       Design-system contrast gate (contracts: soundness + conformance)"
 	@echo "  lint-fix           Auto-fix lint issues"
 	@echo "  type-check         Run TypeScript type checker"
 	@echo "  audit-prod         Audit production dependencies"
@@ -56,8 +57,17 @@ hooks-install:
 	git config core.hooksPath .githooks
 	@echo "Git hooks wired to .githooks/ — pre-push will run 'make verify'."
 
-verify: lint depcruise seed-lint type-check test build audit-prod
+verify: lint depcruise seed-lint design-check type-check test build audit-prod
 	@echo "All pre-push gates passed."
+
+# Design-system-as-policy gate (plan 05, Phases 4-5). Runs the contrast rule
+# engine over the ID-anchored component contracts: SOUNDNESS (every declared
+# bg/fg token pair meets WCAG AA) + CONFORMANCE (the color classes each
+# governed component actually emits inside its contracted id-subtree are a
+# subset of that contract's declared tokens). Pure data + math + renderToString;
+# no DB. Fails the verify gate on a contrast violation or a contract drift.
+design-check:
+	@npx tsx ops/scripts/check-design-contrast.ts
 
 # Timestamp lint (plan 04, Phase 0). Forbids runtime-timestamp == static-literal
 # assertions in tests/** and hardcoded `new Date('literal')` seed data in

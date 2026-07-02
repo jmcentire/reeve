@@ -71,7 +71,7 @@ export function notificationsRoutes(): Hono {
 
 // ---- Rendering ----
 
-const InboxPage: FC<{ readonly items: readonly OperatorNotification[] }> = ({ items }) => (
+export const InboxPage: FC<{ readonly items: readonly OperatorNotification[] }> = ({ items }) => (
   <Shell title="Notifications · Reeve" htmx="1.9.10">
     <main class="mx-auto max-w-2xl p-8">
       <header class="mb-6 flex items-baseline justify-between">

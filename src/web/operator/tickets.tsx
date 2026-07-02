@@ -183,7 +183,7 @@ function priorityClass(p: TicketPriority): string {
     case 'medium':
       return 'bg-stone-100 text-stone-700 ring-stone-200';
     case 'low':
-      return 'bg-slate-100 text-slate-600 ring-slate-200';
+      return 'bg-sky-100 text-sky-600 ring-sky-200';
   }
 }
 

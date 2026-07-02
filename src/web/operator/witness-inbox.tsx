@@ -165,7 +165,7 @@ const DecisionCard: FC<{ readonly decision: Decision }> = ({ decision }) => {
           <span class="bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">two-person</span>
         ) : null}
         {decision.firstOperator ? (
-          <span class="bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded">first answer in</span>
+          <span class="bg-sky-100 text-sky-800 px-1.5 py-0.5 rounded">first answer in</span>
         ) : null}
       </div>
       {decision.kind === 'reeve.action.review' ? (
