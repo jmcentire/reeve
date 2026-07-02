@@ -25,25 +25,28 @@ export const cardStyle: ComponentStyle = {
   id: 'rv-card',
   css: `.rv-card {
   background: var(--color-white);
-  color: var(--color-neutral-900);
-  border: 1px solid var(--color-neutral-200);
-  border-radius: 0.5rem;
-  padding: 1rem;
-  font-family: var(--font-sans);
+  color: var(--color-slate-900);
+  border: var(--border-width) solid var(--color-slate-200);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  font-family: var(--font-body);
 }
 .rv-card__header {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--color-neutral-900);
+  font-family: var(--font-display);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  color: var(--color-slate-900);
 }
 .rv-card__body {
-  margin-top: 0.5rem;
-  font-size: 0.875rem;
-  color: var(--color-neutral-700);
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--color-slate-700);
 }`,
   colorPairs: [
-    { bg: { base: 'white' }, fg: { role: 'neutral', shade: 900 } },
-    { bg: { base: 'white' }, fg: { role: 'neutral', shade: 700 } },
+    { bg: { base: 'white' }, fg: { role: 'slate', shade: 900 } },
+    { bg: { base: 'white' }, fg: { role: 'slate', shade: 700 } },
   ],
 };

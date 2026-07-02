@@ -69,42 +69,42 @@ export const formFieldStyle: ComponentStyle = {
   css: `.rv-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  font-family: var(--font-sans);
+  gap: var(--space-1);
+  font-family: var(--font-body);
 }
 .rv-field__label {
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--color-neutral-700);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-slate-700);
 }
 .rv-field__required {
   color: var(--color-danger-700);
 }
 .rv-field__input {
-  border: 1px solid var(--color-neutral-300);
-  border-radius: 0.375rem;
-  padding: 0.375rem 0.5rem;
-  font-family: var(--font-sans);
-  font-size: 0.875rem;
-  color: var(--color-neutral-900);
+  border: var(--border-width) solid var(--color-slate-300);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: var(--color-slate-900);
   background: var(--color-white);
 }
 .rv-field__input:focus-visible {
-  outline: 2px solid var(--color-info-600);
+  outline: var(--focus-ring-width) solid var(--color-brand-600);
   outline-offset: 1px;
-  border-color: var(--color-info-600);
+  border-color: var(--color-brand-600);
 }
 .rv-field__input[aria-invalid="true"] {
   border-color: var(--color-danger-700);
 }
 .rv-field__error {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--color-danger-700);
 }`,
   colorPairs: [
-    { bg: { base: 'white' }, fg: { role: 'neutral', shade: 900 } },
-    { bg: { base: 'white' }, fg: { role: 'neutral', shade: 700 } },
+    { bg: { base: 'white' }, fg: { role: 'slate', shade: 900 } },
+    { bg: { base: 'white' }, fg: { role: 'slate', shade: 700 } },
     { bg: { base: 'white' }, fg: { role: 'danger', shade: 700 } },
   ],
 };

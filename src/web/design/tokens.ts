@@ -25,8 +25,44 @@
 // test scans src/web and fails if any off-palette family (slate/blue/indigo/…)
 // is re-introduced.
 
-/** The semantic color roles. Every governed color resolves to one of these. */
-export type Role = 'neutral' | 'positive' | 'warning' | 'danger' | 'dangerAlt' | 'info';
+// ---------------------------------------------------------------------------
+// The "Dispatch" design language (Phase-1 Slice 1, kindex 274ff788bff1).
+//
+// The six roles above (neutral=stone … info=sky) are the LEGACY palette: they
+// back the coexisting Tailwind pages and their conformance/soundness gates
+// (palette-tokens.test, check-design-contrast). They are frozen — the
+// family->role resolver (ROLE_BY_FAMILY / resolveColorUtility) must keep
+// resolving stone/emerald/amber/red/rose/sky and MUST NOT resolve slate/teal,
+// or the "guard is live" assertions in palette-tokens.test break.
+//
+// The Dispatch language for the NEW `.rv-*` component library is expressed as
+// THREE ADDITIVE roles used only by those components (never by the resolver,
+// so they are absent from ROLE_BY_FAMILY on purpose):
+//   brand  — a single confident deep reeve-TEAL, the primary/brand accent
+//            (brand-700 = #0e7c6b, ~5.10:1 on white → AA for a primary button).
+//   slate  — a COOL slate neutral ramp (surfaces + text), deliberately NOT the
+//            warm legacy stone; the Dispatch workhorse.
+//   steel  — a MUTED steel-blue for the `info` semantic, distinct from the
+//            bright legacy sky.
+// The status semantics reuse the legacy families that already match the brief:
+// positive=emerald (approved), warning=amber (held), danger=red (blocked).
+// ---------------------------------------------------------------------------
+
+/**
+ * The semantic color roles. `neutral|positive|warning|danger|dangerAlt|info`
+ * are the frozen legacy palette (back the coexisting Tailwind pages + gates);
+ * `brand|slate|steel` are the additive Dispatch roles the `.rv-*` library uses.
+ */
+export type Role =
+  | 'neutral'
+  | 'positive'
+  | 'warning'
+  | 'danger'
+  | 'dangerAlt'
+  | 'info'
+  | 'brand'
+  | 'slate'
+  | 'steel';
 
 /** Base surfaces that are not part of a shaded family. */
 export type BaseColor = 'white' | 'black';
@@ -141,6 +177,59 @@ export const palette: Readonly<Record<Role, RolePalette>> = {
       950: '#082f49',
     },
   },
+  // --- Dispatch roles (additive; not in ROLE_BY_FAMILY — see the note above) ---
+  brand: {
+    // Deep reeve-TEAL. brand-700 (#0e7c6b) is the brief's anchor, tuned to
+    // ~5.10:1 on white so the primary button clears WCAG AA with white text.
+    family: 'teal',
+    shades: {
+      50: '#edfbf7',
+      100: '#cff3ea',
+      200: '#a1e6d7',
+      300: '#6bd2bd',
+      400: '#33b6a0',
+      500: '#14a08d',
+      600: '#108b79',
+      700: '#0e7c6b',
+      800: '#0c6357',
+      900: '#0b4f46',
+      950: '#052e29',
+    },
+  },
+  slate: {
+    // The COOL neutral workhorse — blue-grey, deliberately not warm stone.
+    family: 'slate',
+    shades: {
+      50: '#f8fafc',
+      100: '#f1f5f9',
+      200: '#e2e8f0',
+      300: '#cbd5e1',
+      400: '#94a3b8',
+      500: '#64748b',
+      600: '#475569',
+      700: '#334155',
+      800: '#1e293b',
+      900: '#0f172a',
+      950: '#020617',
+    },
+  },
+  steel: {
+    // Muted steel-blue — the calm `info` accent, distinct from the bright sky.
+    family: 'steel',
+    shades: {
+      50: '#eef2f7',
+      100: '#dbe3ee',
+      200: '#bccbdd',
+      300: '#93a8c2',
+      400: '#6a83a3',
+      500: '#4d6689',
+      600: '#3d5372',
+      700: '#33455d',
+      800: '#2b394c',
+      900: '#26313f',
+      950: '#171d26',
+    },
+  },
 };
 
 /** Canonical hex for the non-shaded base surfaces. */
@@ -157,15 +246,95 @@ export const BASE_HEX: Readonly<Record<BaseColor, string>> = {
  * use, so the built stylesheet and the CDN agree during migration; `mono` is
  * the monospace stack for code / identifiers.
  */
-export type FontToken = 'sans' | 'mono';
+// Dispatch typography: `body` (a legible humanist sans — legibility wins for
+// running text), `display` (a grotesque with quiet character for headings), and
+// `mono` (a clean mono the ledger surfaces DATA in — ids, amounts, phone/email,
+// audit hashes — the "precise record" signal). `sans` is kept as a coexistence
+// alias of `body` (the emit-css gate + legacy pages reference --font-sans). Each
+// display/body stack leads with a private family name ('Reeve …') so a
+// self-hosted, same-origin face can drop in later with no token change; today
+// it falls through to a system stack (no remote CDN — keeps CSP tight).
+export type FontToken = 'body' | 'sans' | 'display' | 'mono';
 
 export const fonts: Readonly<Record<FontToken, string>> = {
+  body: "'Reeve Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
   sans: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+  display:
+    "'Reeve Display', system-ui, 'Segoe UI Variable', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
   mono: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
 };
 
 /** The font tokens in a stable emission order. */
-export const FONT_TOKENS: readonly FontToken[] = ['sans', 'mono'];
+export const FONT_TOKENS: readonly FontToken[] = ['body', 'sans', 'display', 'mono'];
+
+// ---------------------------------------------------------------------------
+// The Dispatch SCALE tokens (Phase-1 Slice 1). Beyond colors + fonts, a design
+// SYSTEM needs one shared scale so components compose from tokens, not scattered
+// literals (the brief: "one scale, tokens everywhere"). These emit as :root
+// custom properties alongside the color/font tokens; every `.rv-*` component
+// references them via var(--…) so spacing/type/radius stay consistent and a
+// single change re-tunes the whole language. Values are plain CSS lengths /
+// numbers (never colors), sourced here — the one governed home.
+// ---------------------------------------------------------------------------
+
+/** A named scale: token suffix -> CSS value, emitted in declaration order. */
+export type ScaleGroup = Readonly<Record<string, string>>;
+
+/** Spacing scale (a 4px base grid) — padding, gaps, insets. */
+export const space: ScaleGroup = {
+  '0': '0',
+  '1': '0.25rem',
+  '2': '0.5rem',
+  '3': '0.75rem',
+  '4': '1rem',
+  '5': '1.25rem',
+  '6': '1.5rem',
+  '8': '2rem',
+  '10': '2.5rem',
+  '12': '3rem',
+};
+
+/** Radius scale — crisp and small (not pill-everywhere, not zero). */
+export const radius: ScaleGroup = {
+  none: '0',
+  sm: '0.1875rem',
+  md: '0.3125rem',
+  lg: '0.5rem',
+  pill: '9999px',
+};
+
+/** Type size scale (rem, 16px base) — a deliberate modular ramp. */
+export const textSize: ScaleGroup = {
+  xs: '0.75rem',
+  sm: '0.875rem',
+  base: '1rem',
+  lg: '1.125rem',
+  xl: '1.375rem',
+  '2xl': '1.75rem',
+  '3xl': '2.25rem',
+};
+
+/** Font weights — named so components never hardcode a magic number. */
+export const weight: ScaleGroup = {
+  regular: '400',
+  medium: '500',
+  semibold: '600',
+  bold: '700',
+};
+
+/** Line-height scale (unitless). */
+export const leading: ScaleGroup = {
+  tight: '1.2',
+  snug: '1.35',
+  normal: '1.5',
+};
+
+/** Primitive widths: hairline borders, the action-card status edge, focus ring. */
+export const measure: ScaleGroup = {
+  'border-width': '1px',
+  'edge-width': '4px',
+  'focus-ring-width': '2px',
+};
 
 /**
  * Site-wide font-color tokens a module MAY legitimately apply to its own fonts

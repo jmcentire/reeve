@@ -24,27 +24,51 @@ else is component-scoped. **No JavaScript is required to render**: the server
 emits complete HTML; JS (HTMX) is a progressive enhancement over the same
 endpoints, never a prerequisite.
 
-## The visual language (starting palette)
+## The visual language — "Dispatch"
 
-The palette is the landed six-role, stone-neutral / emerald-positive scheme
-(`src/web/design/tokens.ts` — the single source of truth). Semantic roles, not
-raw colors:
+`src/web/design/tokens.ts` is the single source of truth. It carries TWO layers:
+
+**Legacy roles** (frozen — they back the coexisting Tailwind pages and the
+family→role resolver the conformance/soundness gates run over them; do not
+touch):
 
 | Role        | Family  | Use |
 |-------------|---------|-----|
-| `neutral`   | stone   | surfaces + body text (the workhorse) |
-| `positive`  | emerald | success / approved / primary action |
-| `warning`   | amber   | needs-attention / sensitive / in-progress |
+| `neutral`   | stone   | legacy surfaces + body text |
+| `positive`  | emerald | success / approved |
+| `warning`   | amber   | needs-attention / sensitive |
 | `danger`    | red     | error / overdue / destructive |
 | `dangerAlt` | rose    | restricted-review accent |
-| `info`      | sky     | informational / standard-review |
+| `info`      | sky     | legacy informational / standard-review |
 
-Fonts: `--font-sans` (the UI stack) and `--font-mono` (identifiers / code).
+**Dispatch roles** (additive; used ONLY by the `.rv-*` library — the design
+language for reeve's console: trustworthy, calm, in-control, low-cognitive-load):
+
+| Role       | Ramp           | Use |
+|------------|----------------|-----|
+| `slate`    | cool blue-grey | surfaces + text — the workhorse (deliberately NOT warm stone) |
+| `brand`    | deep teal      | the single confident primary/brand accent, used sparingly (`brand-700` = `#0e7c6b`) |
+| `steel`    | muted steel-blue | the `info` semantic (calm, distinct from bright sky) |
+| `positive` | emerald        | approved (status-edge) — reused from legacy |
+| `warning`  | amber          | held (status-edge) — reused from legacy |
+| `danger`   | red            | blocked / destructive (status-edge) — reused from legacy |
+
+**Scale tokens** (also `:root` custom properties, the one shared scale — "one
+scale, tokens everywhere"): `--space-*` (4px grid), `--radius-*` (crisp small),
+`--text-*` (type ramp), `--weight-*`, `--leading-*`, `--border-width`,
+`--edge-width` (the action-card status edge), `--focus-ring-width`.
+
+**Fonts:** `--font-body` (a legible humanist sans — legibility wins for running
+text), `--font-display` (a grotesque with quiet character for headings),
+`--font-mono` (the ledger's DATA face: ids, amounts, phone/email, audit-chain
+hashes — the "precise record" signal), plus `--font-sans` (a coexistence alias
+of body). All are same-origin system stacks leading with a private `'Reeve …'`
+family so a self-hosted face can drop in later — no remote CDN, tight CSP.
 
 Every color in component CSS is a `var(--color-<role>-<shade>)` or
-`var(--color-white|black)`; every font is a `var(--font-*)`. **Never a raw hex.**
-Every foreground/background pair MUST pass WCAG AA (4.5:1 normal text, 3:1
-large/UI) — proven by the contrast gate.
+`var(--color-white|black)`; every font is a `var(--font-*)`; spacing/type/radius
+use the scale tokens. **Never a raw hex.** Every foreground/background pair MUST
+pass WCAG AA (4.5:1 normal text, 3:1 large/UI) — proven by the contrast gate.
 
 ## The build: tokens → `:root`, components → CSS → `design.css`
 
@@ -69,18 +93,38 @@ anchor class, and a **`ComponentStyle`** (`{ id, css, colorPairs }`) — the
 token-only CSS anchored to that class + the bg/fg pairs it declares. Adding one =
 adding its module to `components/index.ts` (the one governed entry point).
 
-Catalog (Phase 0):
+Catalog (Dispatch library):
 
+- **PageHeader** (`.rv-page-header`) — a `<header>` landmark: brand wordmark, the
+  page `<h1>` + context, and the operator's role + current "hat".
+- **Nav** (`.rv-nav`) / **BackLink** (`.rv-back-link`) — real `<a>` navigation;
+  current page via `aria-current="page"`.
+- **Section** (`.rv-section`) — a `<section>` named by its `<h2>` (aria-labelledby).
+- **Card** (`.rv-card`) — a `<section>` surface with an optional `<h2>` + body.
 - **Button** (`.rv-button`) — a real `<button>`; variant on `data-variant`
-  (`primary|secondary|danger`).
-- **Card** (`.rv-card`) — a `<section>` with an optional `<h2>` header + body.
-- **Badge** (`.rv-badge`) — an inline `<span>`; tone on `data-tone`.
-- **FormField** (`.rv-field`) — accessible label↔input binding, `aria-required`,
-  `aria-invalid` + `aria-describedby` → a `role="alert"` error node.
-- **ReviewQueueItem** (`.rv-review-item`) — the end-to-end reference: a semantic
-  `<article>` composing Badge + Button, review-class accent via
-  `data-review-class`, actions as real `<form method="post">` posts (no JS
-  required). This is the pattern a migrated page follows.
+  (`primary`=brand / `secondary`=slate / `danger`).
+- **FormField** (`.rv-field`) / **Select** (`.rv-select`) / **Textarea**
+  (`.rv-textarea`) — accessible label↔control binding, `aria-required`,
+  `aria-invalid` + `aria-describedby` → a `role="alert"` error node; server-rendered
+  selection/value (no JS).
+- **Badge** (`.rv-badge`) — an inline `<span>`; tone on `data-tone`
+  (`neutral|positive|warning|danger|info|brand`), aligned to the status colors.
+- **DataList** (`.rv-data-list`) — a `<dl>` identity / key-value panel; values in
+  the mono face via `mono` (the "precise record" signal).
+- **Table** (`.rv-table`) — a real `<table>` (`<caption>`/`<thead scope>`/`<tbody>`)
+  for the roster / tickets lists; numeric columns in mono.
+- **Callout** (`.rv-callout`) — the status boxes: `data-tone`
+  (`info|caution|danger|positive`); danger defaults to `role="alert"`.
+- **EmptyState** (`.rv-empty-state`) — the "nothing here yet — do X" pattern.
+- **FilterTabs** (`.rv-filter-tabs`) — the tickets status filter as real link tabs;
+  active via `aria-current="true"`.
+- **ReviewQueueItem** (`.rv-review-item`) — the review-class reference: a semantic
+  `<article>` composing Badge + Button, sensitivity accent via `data-review-class`.
+- **ActionCard** (`.rv-action-card`) — **the signature.** reeve's core loop: a
+  proposed action as an `<article>` with a LEFT STATUS-EDGE keyed on `data-status`
+  (proposed=teal, approved=emerald, held=amber, blocked=red), scannable mono facts
+  (composed DataList), a status Badge (state is never color alone), and approve /
+  decline as real `<form method="post">` posts. No JavaScript required.
 
 ### Worked example — a correct component
 
@@ -93,10 +137,10 @@ export const Button: FC<ButtonProps> = ({ variant = 'primary', type = 'button', 
 // DESIGN: token-only CSS anchored to .rv-button; NO raw hex, NO utilities.
 export const buttonStyle: ComponentStyle = {
   id: 'rv-button',
-  css: `.rv-button { font-family: var(--font-sans); /* … */ }
-.rv-button[data-variant="primary"] { background: var(--color-positive-700); color: var(--color-white); }`,
+  css: `.rv-button { font-family: var(--font-body); padding: var(--space-2) var(--space-4); }
+.rv-button[data-variant="primary"] { background: var(--color-brand-700); color: var(--color-white); }`,
   // Declared pairs — every one must pass the WCAG AA contrast gate.
-  colorPairs: [{ bg: { role: 'positive', shade: 700 }, fg: { base: 'white' } }],
+  colorPairs: [{ bg: { role: 'brand', shade: 700 }, fg: { base: 'white' } }],
 };
 ```
 

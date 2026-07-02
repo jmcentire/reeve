@@ -10,7 +10,7 @@
 import type { Child, FC } from 'hono/jsx';
 import type { ComponentStyle } from './types.js';
 
-export type BadgeTone = 'neutral' | 'positive' | 'warning' | 'danger' | 'info';
+export type BadgeTone = 'neutral' | 'positive' | 'warning' | 'danger' | 'info' | 'brand';
 
 export interface BadgeProps {
   readonly tone?: BadgeTone;
@@ -28,16 +28,17 @@ export const badgeStyle: ComponentStyle = {
   css: `.rv-badge {
   display: inline-flex;
   align-items: center;
-  padding: 0.125rem 0.5rem;
-  border-radius: 9999px;
-  font-family: var(--font-sans);
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1rem;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  letter-spacing: 0.01em;
 }
 .rv-badge[data-tone="neutral"] {
-  background: var(--color-neutral-100);
-  color: var(--color-neutral-700);
+  background: var(--color-slate-100);
+  color: var(--color-slate-700);
 }
 .rv-badge[data-tone="positive"] {
   background: var(--color-positive-100);
@@ -52,14 +53,19 @@ export const badgeStyle: ComponentStyle = {
   color: var(--color-danger-800);
 }
 .rv-badge[data-tone="info"] {
-  background: var(--color-info-100);
-  color: var(--color-info-800);
+  background: var(--color-steel-100);
+  color: var(--color-steel-800);
+}
+.rv-badge[data-tone="brand"] {
+  background: var(--color-brand-100);
+  color: var(--color-brand-800);
 }`,
   colorPairs: [
-    { bg: { role: 'neutral', shade: 100 }, fg: { role: 'neutral', shade: 700 } },
+    { bg: { role: 'slate', shade: 100 }, fg: { role: 'slate', shade: 700 } },
     { bg: { role: 'positive', shade: 100 }, fg: { role: 'positive', shade: 800 } },
     { bg: { role: 'warning', shade: 100 }, fg: { role: 'warning', shade: 900 } },
     { bg: { role: 'danger', shade: 100 }, fg: { role: 'danger', shade: 800 } },
-    { bg: { role: 'info', shade: 100 }, fg: { role: 'info', shade: 800 } },
+    { bg: { role: 'steel', shade: 100 }, fg: { role: 'steel', shade: 800 } },
+    { bg: { role: 'brand', shade: 100 }, fg: { role: 'brand', shade: 800 } },
   ],
 };

@@ -36,29 +36,30 @@ export const buttonStyle: ComponentStyle = {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  padding: 0.375rem 0.75rem;
-  border: 1px solid transparent;
-  border-radius: 0.375rem;
-  font-family: var(--font-sans);
-  font-size: 0.875rem;
-  font-weight: 500;
-  line-height: 1.25rem;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-md);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
   cursor: pointer;
 }
 .rv-button[data-variant="primary"] {
-  background: var(--color-positive-700);
+  background: var(--color-brand-700);
   color: var(--color-white);
 }
 .rv-button[data-variant="primary"]:hover {
-  background: var(--color-positive-800);
+  background: var(--color-brand-800);
 }
 .rv-button[data-variant="secondary"] {
-  background: var(--color-neutral-200);
-  color: var(--color-neutral-900);
+  background: var(--color-slate-100);
+  color: var(--color-slate-900);
+  border-color: var(--color-slate-300);
 }
 .rv-button[data-variant="secondary"]:hover {
-  background: var(--color-neutral-300);
+  background: var(--color-slate-200);
 }
 .rv-button[data-variant="danger"] {
   background: var(--color-danger-700);
@@ -68,7 +69,7 @@ export const buttonStyle: ComponentStyle = {
   background: var(--color-danger-800);
 }
 .rv-button:focus-visible {
-  outline: 2px solid var(--color-info-600);
+  outline: var(--focus-ring-width) solid var(--color-brand-600);
   outline-offset: 2px;
 }
 .rv-button:disabled {
@@ -76,8 +77,8 @@ export const buttonStyle: ComponentStyle = {
   cursor: not-allowed;
 }`,
   colorPairs: [
-    { bg: { role: 'positive', shade: 700 }, fg: { base: 'white' } },
-    { bg: { role: 'neutral', shade: 200 }, fg: { role: 'neutral', shade: 900 } },
+    { bg: { role: 'brand', shade: 700 }, fg: { base: 'white' } },
+    { bg: { role: 'slate', shade: 100 }, fg: { role: 'slate', shade: 900 } },
     { bg: { role: 'danger', shade: 700 }, fg: { base: 'white' } },
   ],
 };

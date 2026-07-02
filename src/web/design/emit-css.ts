@@ -22,8 +22,15 @@ import {
   FONT_TOKENS,
   type FontToken,
   type Role,
+  type ScaleGroup,
   fonts,
+  leading,
+  measure,
   palette,
+  radius,
+  space,
+  textSize,
+  weight,
 } from './tokens.js';
 
 /** `dangerAlt` → `danger-alt`; all other roles are already kebab. */
@@ -45,6 +52,20 @@ export function baseVarName(base: BaseColor): string {
 export function fontVarName(token: FontToken): string {
   return `--font-${token}`;
 }
+
+/**
+ * The Dispatch scale groups, each with its `:root` var-name prefix, in emission
+ * order. `measure` uses an empty prefix — its keys already carry their full
+ * suffix (`--border-width`, `--edge-width`, `--focus-ring-width`).
+ */
+const SCALE_GROUPS: readonly (readonly [prefix: string, group: ScaleGroup])[] = [
+  ['--space-', space],
+  ['--radius-', radius],
+  ['--text-', textSize],
+  ['--weight-', weight],
+  ['--leading-', leading],
+  ['--', measure],
+];
 
 /** Shades of one role, ascending numeric. */
 function shadesOf(role: Role): number[] {
@@ -73,6 +94,11 @@ export function emitRootBlock(): string {
   }
   for (const token of FONT_TOKENS) {
     lines.push(`  ${fontVarName(token)}: ${fonts[token]};`);
+  }
+  for (const [prefix, group] of SCALE_GROUPS) {
+    for (const [key, value] of Object.entries(group)) {
+      lines.push(`  ${prefix}${key}: ${value};`);
+    }
   }
   lines.push('}');
   return lines.join('\n');

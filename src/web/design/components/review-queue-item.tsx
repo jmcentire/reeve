@@ -91,20 +91,20 @@ export const reviewQueueItemStyle: ComponentStyle = {
   css: `.rv-review-item {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: var(--space-3);
   background: var(--color-white);
-  color: var(--color-neutral-900);
-  border: 1px solid var(--color-neutral-200);
-  border-left-width: 4px;
-  border-radius: 0.5rem;
-  padding: 1rem;
-  font-family: var(--font-sans);
+  color: var(--color-slate-900);
+  border: var(--border-width) solid var(--color-slate-200);
+  border-left-width: var(--edge-width);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  font-family: var(--font-body);
 }
 .rv-review-item[data-review-class="routine"] {
-  border-left-color: var(--color-neutral-400);
+  border-left-color: var(--color-slate-400);
 }
 .rv-review-item[data-review-class="standard"] {
-  border-left-color: var(--color-info-500);
+  border-left-color: var(--color-steel-500);
 }
 .rv-review-item[data-review-class="sensitive"] {
   border-left-color: var(--color-warning-500);
@@ -116,41 +116,44 @@ export const reviewQueueItemStyle: ComponentStyle = {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 1rem;
+  gap: var(--space-4);
 }
 .rv-review-item__source {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--color-neutral-500);
+  color: var(--color-slate-500);
 }
 .rv-review-item__subject {
-  margin: 0.25rem 0 0;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--color-neutral-900);
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-display);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  color: var(--color-slate-900);
 }
 .rv-review-item__text {
   margin: 0;
-  font-size: 0.875rem;
-  color: var(--color-neutral-700);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--color-slate-700);
   white-space: pre-wrap;
 }
 .rv-review-item__actions {
   display: flex;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 .rv-review-item__action {
   margin: 0;
 }
 .rv-review-item__note {
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   font-style: italic;
-  color: var(--color-neutral-500);
+  color: var(--color-slate-500);
 }`,
   colorPairs: [
-    { bg: { base: 'white' }, fg: { role: 'neutral', shade: 900 } },
-    { bg: { base: 'white' }, fg: { role: 'neutral', shade: 700 } },
-    { bg: { base: 'white' }, fg: { role: 'neutral', shade: 500 } },
+    { bg: { base: 'white' }, fg: { role: 'slate', shade: 900 } },
+    { bg: { base: 'white' }, fg: { role: 'slate', shade: 700 } },
+    { bg: { base: 'white' }, fg: { role: 'slate', shade: 500 } },
   ],
 };
