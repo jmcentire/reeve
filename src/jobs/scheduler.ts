@@ -21,6 +21,10 @@ import {
   runAllAlarmsOnce,
 } from '../alarms/index.js';
 import { loadEnv } from '../config/env.js';
+// Software-factory demo substrate (plan 06, Phase 3): the TTL reaper cron. jobs/
+// may import factory/ (jobs → factory is allowed); teardown.ts imports only
+// persistence, so scheduler → teardown forms no cycle back into jobs.
+import { reapExpiredDemos } from '../factory/demo/teardown.js';
 import {
   type NotificationPublisher,
   createNotificationPublisher,
@@ -75,6 +79,10 @@ const CREDENTIAL_HEALTH_CRON = '*/30 * * * *'; // every 30 minutes
 const BOOKING_SYNC_CYCLE_NAME = 'reeve.reconcile-booking-fsm-sync';
 const BOOKING_SYNC_CRON = '*/5 * * * *'; // every 5 minutes
 const ALARM_CYCLE_NAME = 'reeve.run-alarms';
+// Software-factory demo reaper (plan 06, Phase 3): guarantees no demo outlives
+// its TTL even if the user never returns. Every 15 minutes.
+const FACTORY_DEMO_REAP_CYCLE_NAME = 'reeve.factory-demo-reaper';
+const FACTORY_DEMO_REAP_CRON = '*/15 * * * *';
 const DEFAULT_CRON = '* * * * *'; // every minute
 // Morning summary fires at the top of each quarter hour. Tenant-local
 // 6 AM lands in the 06:00–06:14 window for everyone, regardless of
@@ -112,6 +120,8 @@ export interface StartSchedulerOptions {
   readonly bookingSyncCron?: string;
   // Override the alarm-evaluation cron (tests). Default: every minute.
   readonly alarmCron?: string;
+  // Software-factory demo reaper cron (tests). Default: every 15 min.
+  readonly factoryDemoReapCron?: string;
 }
 
 export async function startScheduler(options: StartSchedulerOptions = {}): Promise<void> {
@@ -275,6 +285,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await ensureQueue(CREDENTIAL_HEALTH_CYCLE_NAME);
   await ensureQueue(BOOKING_SYNC_CYCLE_NAME);
   await ensureQueue(ALARM_CYCLE_NAME);
+  await ensureQueue(FACTORY_DEMO_REAP_CYCLE_NAME);
 
   await boss.work(MORNING_SUMMARY_CYCLE_NAME, async () => {
     const start = Date.now();
@@ -419,6 +430,25 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
     }
   });
 
+  // Software-factory demo reaper (plan 06, Phase 3): tear down every demo past
+  // its TTL, so no ephemeral demo tenant outlives its expiry even if the user
+  // never returns. A per-demo failure is logged + counted, never fatal.
+  await boss.work(FACTORY_DEMO_REAP_CYCLE_NAME, async () => {
+    const start = Date.now();
+    try {
+      const report = await reapExpiredDemos();
+      if (report.tornDown > 0 || report.failed > 0) {
+        logger.info(
+          { ...report, duration_ms: Date.now() - start },
+          'factory-demo reaper cycle complete',
+        );
+      }
+    } catch (err) {
+      logger.error({ err }, 'factory-demo reaper cycle failed at the top level');
+      throw err;
+    }
+  });
+
   const gmailCron = options.gmailCron ?? DEFAULT_CRON;
   const calendarCron = options.calendarCron ?? DEFAULT_CRON;
   const outboundCron = options.outboundCron ?? DEFAULT_CRON;
@@ -430,6 +460,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const credentialHealthCron = options.credentialHealthCron ?? CREDENTIAL_HEALTH_CRON;
   const bookingSyncCron = options.bookingSyncCron ?? BOOKING_SYNC_CRON;
   const alarmCron = options.alarmCron ?? DEFAULT_CRON;
+  const factoryDemoReapCron = options.factoryDemoReapCron ?? FACTORY_DEMO_REAP_CRON;
   if (hasGoogleOauth) {
     await boss.schedule(GMAIL_CYCLE_NAME, gmailCron);
     await boss.schedule(CALENDAR_CYCLE_NAME, calendarCron);
@@ -446,6 +477,7 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   await boss.schedule(CREDENTIAL_HEALTH_CYCLE_NAME, credentialHealthCron);
   await boss.schedule(BOOKING_SYNC_CYCLE_NAME, bookingSyncCron);
   await boss.schedule(ALARM_CYCLE_NAME, alarmCron);
+  await boss.schedule(FACTORY_DEMO_REAP_CYCLE_NAME, factoryDemoReapCron);
 
   // GAP-F-014: also reconcile ONCE on startup. A crash that left
   // in_flight rows shouldn't wait a full cron interval for recovery; the
