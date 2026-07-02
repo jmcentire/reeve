@@ -43,6 +43,28 @@ export interface ActionCardProps {
   readonly declineLabel?: string;
   /** When false, the card is view-only (this role cannot decide). */
   readonly decidable?: boolean;
+  /**
+   * Optional HTMX progressive-enhancement target (an id selector like
+   * `#action-<id>`). When set, each decision <form> ALSO carries hx-post (=its
+   * own action), hx-target, and hx-swap so a JS client swaps just this card;
+   * with JS off the same <form method="post"> submits natively (the route
+   * 303-redirects). Omit it and the card is a pure no-JS form — the default.
+   */
+  readonly hxTarget?: string;
+  /** HTMX swap strategy for the enhanced forms. Defaults to 'outerHTML'. */
+  readonly hxSwap?: string;
+  /** HTMX confirm prompt on the decline form (enhancement only; no-JS skips it). */
+  readonly declineConfirm?: string;
+  /**
+   * Optional "edit the draft" affordance target (the edit-form URL). When set, a
+   * quiet third link renders alongside approve/decline — a REAL `<a href>` that
+   * works with JS off (it navigates to a full edit page). When `hxTarget` is set,
+   * htmx ALSO enhances it (hx-get → swap this card in place). Refining the draft
+   * before approving is core to the loop; it stays secondary to the two decisions.
+   */
+  readonly editAction?: string;
+  /** Label for the edit affordance. Defaults to 'Edit draft'. */
+  readonly editLabel?: string;
 }
 
 const STATUS_TONE: Readonly<Record<ActionStatus, BadgeTone>> = {
@@ -72,6 +94,11 @@ export const ActionCard: FC<ActionCardProps> = ({
   approveLabel = 'Approve',
   declineLabel = 'Decline',
   decidable = true,
+  hxTarget,
+  hxSwap = 'outerHTML',
+  declineConfirm,
+  editAction,
+  editLabel = 'Edit draft',
 }) => (
   <article id={id} class="rv-action-card" data-status={status}>
     <header class="rv-action-card__header">
@@ -91,16 +118,42 @@ export const ActionCard: FC<ActionCardProps> = ({
     ) : null}
     {decidable ? (
       <footer class="rv-action-card__actions">
-        <form class="rv-action-card__action" method="post" action={approveAction}>
+        <form
+          class="rv-action-card__action"
+          method="post"
+          action={approveAction}
+          hx-post={hxTarget !== undefined ? approveAction : undefined}
+          hx-target={hxTarget}
+          hx-swap={hxTarget !== undefined ? hxSwap : undefined}
+        >
           <Button variant="primary" type="submit">
             {approveLabel}
           </Button>
         </form>
-        <form class="rv-action-card__action" method="post" action={declineAction}>
+        <form
+          class="rv-action-card__action"
+          method="post"
+          action={declineAction}
+          hx-post={hxTarget !== undefined ? declineAction : undefined}
+          hx-target={hxTarget}
+          hx-swap={hxTarget !== undefined ? hxSwap : undefined}
+          hx-confirm={hxTarget !== undefined ? declineConfirm : undefined}
+        >
           <Button variant="secondary" type="submit">
             {declineLabel}
           </Button>
         </form>
+        {editAction !== undefined ? (
+          <a
+            class="rv-action-card__edit"
+            href={editAction}
+            hx-get={hxTarget !== undefined ? editAction : undefined}
+            hx-target={hxTarget}
+            hx-swap={hxTarget !== undefined ? hxSwap : undefined}
+          >
+            {editLabel}
+          </a>
+        ) : null}
       </footer>
     ) : (
       <p class="rv-action-card__note">View only — your role can see this but can't decide on it.</p>
@@ -178,10 +231,27 @@ export const actionCardStyle: ComponentStyle = {
   font-size: var(--text-xs);
   font-style: italic;
   color: var(--color-slate-500);
+}
+.rv-action-card__edit {
+  margin-left: auto;
+  align-self: center;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-slate-600);
+  text-decoration: underline;
+}
+.rv-action-card__edit:hover {
+  color: var(--color-slate-900);
+}
+.rv-action-card__edit:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-brand-600);
+  outline-offset: 2px;
 }`,
   colorPairs: [
     { bg: { base: 'white' }, fg: { role: 'slate', shade: 900 } },
     { bg: { base: 'white' }, fg: { role: 'slate', shade: 700 } },
+    { bg: { base: 'white' }, fg: { role: 'slate', shade: 600 } },
     { bg: { base: 'white' }, fg: { role: 'slate', shade: 500 } },
   ],
 };

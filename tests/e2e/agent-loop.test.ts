@@ -303,10 +303,11 @@ describe('Phase 1 agent loop end-to-end', () => {
     const action = mustBeDefined(pending[0]);
     expect(action.actionType).toBe('send_email_reply');
 
-    // 4. Operator approves via the review-queue HTTP endpoint.
+    // 4. Operator approves via the review-queue HTTP endpoint (htmx path:
+    //    HX-Request → resolved-card fragment; the no-JS path 303-redirects).
     const approveRes = await app.request(`/operator/actions/${action.id}/approve`, {
       method: 'POST',
-      headers: { Cookie: op.cookie },
+      headers: { Cookie: op.cookie, 'HX-Request': 'true' },
     });
     expect(approveRes.status).toBe(200);
     const approveHtml = await approveRes.text();

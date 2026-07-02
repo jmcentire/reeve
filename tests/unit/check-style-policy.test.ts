@@ -74,9 +74,11 @@ describe('runChecks', () => {
   });
 
   it('does NOT flag a utility class on an allow-listed Tailwind page', () => {
+    // settings.tsx is still on the pre-migration allow-list (dashboard.tsx +
+    // review-queue.tsx were removed once they migrated to the .rv-* library).
     const v = runChecks([
       {
-        path: 'src/web/operator/dashboard.tsx',
+        path: 'src/web/operator/settings.tsx',
         content: '<main class="mx-auto flex px-4">x</main>',
       },
     ]);

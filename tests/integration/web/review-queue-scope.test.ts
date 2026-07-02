@@ -127,8 +127,16 @@ describe('review-queue item-level endpoints honor apprentice assignment scope', 
 
     const asA = mount(await authFor(tenant, appA));
     expect((await asA.request(`/operator/actions/${action.id}/edit-form`)).status).toBe(200);
+    // htmx path (HX-Request) returns the resolved fragment with 200; the no-JS
+    // path 303-redirects instead (covered in the e2e no-JS test). Either proves
+    // the assigned apprentice is ALLOWED to approve — the scope check passed.
     expect(
-      (await asA.request(`/operator/actions/${action.id}/approve`, { method: 'POST' })).status,
+      (
+        await asA.request(`/operator/actions/${action.id}/approve`, {
+          method: 'POST',
+          headers: { 'HX-Request': 'true' },
+        })
+      ).status,
     ).toBe(200);
   });
 });

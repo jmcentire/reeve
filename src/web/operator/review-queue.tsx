@@ -1,12 +1,17 @@
-// Operator review-queue UI. Server-rendered Hono JSX with Tailwind CDN
-// styling and HTMX for partial swaps — the operator approves, edits, or
-// rejects a pending action and only that card re-renders.
+// Operator review-queue UI. Server-rendered Hono JSX composed entirely from the
+// .rv-* Dispatch component library (design-system plan 05, Phase-1 Slice 2) —
+// ZERO Tailwind utilities, no raw hex, no inline style. Each pending action is
+// the SIGNATURE ActionCard; the operator approves or rejects a draft.
 //
-// Phase 1 v0: every action arrives with disposition='pending'. The
-// review queue is the only UI surface that moves an action to
-// approved | edited | rejected. Sprint 5 part 5d adds the outbound
-// shipper that picks up approved/edited actions and hands them to the
-// right adapter.
+// NO JAVASCRIPT IS REQUIRED. The decision controls are real
+// `<form method="post" action="/operator/actions/:id/{approve,reject}">` posts:
+// with JS off the form submits natively and the route 303-redirects back to the
+// queue (Post/Redirect/Get). HTMX is progressive enhancement only — the same
+// forms also carry hx-post/hx-target so a JS client swaps just the one card, and
+// the route returns the swapped-in fragment when the `HX-Request` header is set.
+//
+// Phase 1 v0: every action arrives with disposition='pending'. The review queue
+// is the only UI surface that moves an action to approved | edited | rejected.
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
@@ -28,6 +33,18 @@ import {
 import { activatePricingModelFromAction } from '../../persistence/pricing-models.js';
 import { actionTypeAppliesForTenant } from '../../plugins/tenant-scope.js';
 import { requireAuth } from '../auth/middleware.js';
+import {
+  ActionCard,
+  Badge,
+  Button,
+  Callout,
+  type DataListEntry,
+  EmptyState,
+  FormField,
+  Page,
+  PageHeader,
+  Textarea,
+} from '../design/components/index.js';
 import { Shell } from '../design/shell.js';
 
 export function reviewQueueRoutes(): Hono {
@@ -67,7 +84,7 @@ export function reviewQueueRoutes(): Hono {
       return c.html(<NotFoundFragment />, 404);
     }
     return c.html(
-      <ActionCard
+      <PendingActionCard
         action={action}
         role={auth.operator.role}
         viewerOperatorId={auth.operator.id}
@@ -89,14 +106,26 @@ export function reviewQueueRoutes(): Hono {
     if (!canDecide(action, auth.operator.role, auth.operator.id)) {
       return c.html(<ErrorFragment message="Your role cannot edit this action." />, 403);
     }
-    return c.html(<EditFormCard action={action} />);
+    // JS-optional: htmx swaps the card body for the inline edit form; a no-JS
+    // client (the "Edit draft" link is a real <a href>) gets a FULL editable page.
+    if (isHtmx(c)) return c.html(<EditFormCard action={action} />);
+    return c.html(
+      <EditFormPage
+        action={action}
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
+      />,
+    );
   });
 
-  // HTMX: approve. Returns the resolved-state card to swap in.
+  // Approve. Progressive enhancement + no-JS both supported:
+  //   - HX-Request present (htmx) → return the resolved-state card fragment to
+  //     swap in place (behavior as before).
+  //   - HX-Request absent (JS off, native <form> submit) → same mutation, then
+  //     303-redirect back to the queue (Post/Redirect/Get).
   // For action types that activate downstream state (currently:
-  // propose_pricing_model → pricing_models table), the post-decision
-  // hook fires here. The hook is idempotent — safe to invoke even if
-  // the action is not one of those types.
+  // propose_pricing_model → pricing_models table), the post-decision hook fires
+  // here. The hook is idempotent — safe even when the action is not one of those.
   app.post('/operator/actions/:id/approve', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
@@ -117,13 +146,14 @@ export function reviewQueueRoutes(): Hono {
       });
       await activatePricingModelFromAction(auth.tenantId, updated.id);
       void emitDecisionFeedback({ tenantId: auth.tenantId, action: updated });
-      return c.html(<ResolvedCard action={updated} />);
+      if (isHtmx(c)) return c.html(<ResolvedCard action={updated} />);
+      return c.redirect('/operator/review-queue', 303);
     } catch (err) {
       return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
     }
   });
 
-  // HTMX: reject. Returns the resolved-state card.
+  // Reject. Same HX-Request branch + no-JS 303-redirect as approve.
   app.post('/operator/actions/:id/reject', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
@@ -143,23 +173,23 @@ export function reviewQueueRoutes(): Hono {
         operatorId: auth.operator.id,
       });
       void emitDecisionFeedback({ tenantId: auth.tenantId, action: updated });
-      return c.html(<ResolvedCard action={updated} />);
+      if (isHtmx(c)) return c.html(<ResolvedCard action={updated} />);
+      return c.redirect('/operator/review-queue', 303);
     } catch (err) {
       return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
     }
   });
 
-  // HTMX: edit. Form-encoded body fields land here; we package them as
-  // payload_final and ship as 'edited'.
+  // Edit. Form-encoded body fields land here; we package them as payload_final
+  // and ship as 'edited'. Same HX-Request branch + no-JS 303-redirect on success.
   //
-  // Two payload shapes are supported. Most action types (send_email_reply
-  // and friends) have a flat shape — the form fields map 1:1 to payload
-  // keys. For nested shapes (notably propose_pricing_model with an
-  // `entries` array), the form may submit a single `_payload_json` field
-  // carrying the entire structured payload as a JSON string; if present,
-  // it replaces the field-by-field reconstruction. v0 limit: we don't
-  // yet ship a structured editor for nested payloads — design-partner
-  // operators paste JSON. A bespoke editor is a later UI sprint.
+  // Two payload shapes are supported. Most action types (send_email_reply and
+  // friends) have a flat shape — the form fields map 1:1 to payload keys. For
+  // nested shapes (notably propose_pricing_model with an `entries` array), the
+  // form may submit a single `_payload_json` field carrying the entire
+  // structured payload as a JSON string; if present, it replaces the
+  // field-by-field reconstruction. v0 limit: no structured editor for nested
+  // payloads yet — design-partner operators paste JSON.
   app.post('/operator/actions/:id/edit', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
@@ -203,7 +233,8 @@ export function reviewQueueRoutes(): Hono {
       });
       await activatePricingModelFromAction(auth.tenantId, updated.id);
       void emitDecisionFeedback({ tenantId: auth.tenantId, action: updated });
-      return c.html(<ResolvedCard action={updated} />);
+      if (isHtmx(c)) return c.html(<ResolvedCard action={updated} />);
+      return c.redirect('/operator/review-queue', 303);
     } catch (err) {
       return c.html(<ErrorFragment message={errorMessage(err)} />, 409);
     }
@@ -212,110 +243,101 @@ export function reviewQueueRoutes(): Hono {
   return app;
 }
 
+/** True when the request is an htmx AJAX request (progressive enhancement). */
+function isHtmx(c: { req: { header(name: string): string | undefined } }): boolean {
+  return c.req.header('HX-Request') !== undefined;
+}
+
 export const ReviewQueuePage: FC<{
   actions: readonly Action[];
   operatorName: string;
   operatorRole: OperatorRole;
   viewerOperatorId: OperatorId;
 }> = ({ actions, operatorName, operatorRole, viewerOperatorId }) => (
-  <Shell
-    title="Review queue · Reeve"
-    htmx="2.0.3"
-    bodyClass="bg-stone-50 text-stone-900 antialiased"
-  >
-    <main class="mx-auto max-w-3xl px-4 py-8">
-      <header class="flex items-baseline justify-between">
-        <h1 class="text-2xl font-semibold">Review queue</h1>
-        <span class="text-sm text-stone-500">
-          Signed in as {operatorName} · {operatorRole.replace('_', ' ')}
-        </span>
-      </header>
-      <p class="mt-1 text-sm text-stone-600">
-        {actions.length === 0
-          ? 'Nothing pending in your queue.'
-          : `${actions.length} pending action${actions.length === 1 ? '' : 's'}.`}
-      </p>
-      <ul class="mt-6 flex flex-col gap-3" id="queue-list">
+  <Shell title="Review queue · Reeve" htmx="2.0.3">
+    <PageHeader
+      brand="Reeve"
+      title="Review queue"
+      context={`Signed in as ${operatorName}`}
+      role={formatRole(operatorRole)}
+    />
+    <Page>
+      {actions.length === 0 ? (
+        <EmptyState
+          title="Nothing pending in your queue."
+          description="When Reeve drafts an action that needs your call, it appears here to approve or reject. The review queue is the only place an action moves out of pending."
+        />
+      ) : (
+        <p>{`${actions.length} pending action${actions.length === 1 ? '' : 's'} awaiting your review.`}</p>
+      )}
+      <ul id="queue-list">
         {actions.map((a) => (
-          <li key={a.id} id={cardId(a.id)}>
-            <ActionCard action={a} role={operatorRole} viewerOperatorId={viewerOperatorId} />
+          <li key={a.id}>
+            <PendingActionCard action={a} role={operatorRole} viewerOperatorId={viewerOperatorId} />
           </li>
         ))}
       </ul>
-    </main>
+    </Page>
   </Shell>
 );
 
-const ActionCard: FC<{
+// A pending action rendered as the signature ActionCard: a teal "proposed"
+// status-edge, scannable mono facts (To, review class, the agent/hypervisor
+// rationale), the draft body as the summary, and approve/reject as real no-JS
+// forms that htmx also enhances (hx-post + hx-target to swap this one card).
+const PendingActionCard: FC<{
   action: Action;
   role: OperatorRole;
   viewerOperatorId: OperatorId;
   expanded?: boolean;
 }> = ({ action, role, viewerOperatorId, expanded }) => {
-  const accent = reviewClassAccent(action.reviewClass);
-  const decidable = canDecide(action, role, viewerOperatorId);
+  const anchor = cardId(action.id);
+  const summary = proposalSummary(action, expanded ?? false);
   return (
-    <article
-      id={cardId(action.id)}
-      class={`rounded-lg border ${accent.border} ${accent.bg} p-4 shadow-sm`}
-    >
-      <header class="flex items-baseline justify-between">
-        <div>
-          <span class="text-xs uppercase tracking-wide text-stone-500">
-            {action.proposedBy} · {action.actionType}
-          </span>
-          <h2 class="mt-1 text-base font-semibold text-stone-900">{previewSubject(action)}</h2>
-        </div>
-        <span
-          class={`rounded-full px-2 py-0.5 text-xs font-medium ${accent.badgeBg} ${accent.badgeText}`}
-        >
-          {action.reviewClass}
-        </span>
-      </header>
-
-      <ProposalBody action={action} expanded={expanded ?? false} />
-
-      <Rationale action={action} />
-
-      {decidable ? (
-        <footer class="mt-4 flex items-center gap-2">
-          <button
-            type="button"
-            class="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
-            hx-post={`/operator/actions/${action.id}/approve`}
-            hx-target={`#${cardId(action.id)}`}
-            hx-swap="outerHTML"
-          >
-            Approve as-is
-          </button>
-          <button
-            type="button"
-            class="rounded-md bg-stone-200 px-3 py-1.5 text-sm font-medium text-stone-900 hover:bg-stone-300"
-            hx-get={`/operator/actions/${action.id}/edit-form`}
-            hx-target={`#${cardId(action.id)}`}
-            hx-swap="outerHTML"
-          >
-            Edit
-          </button>
-          <button
-            type="button"
-            class="ml-auto rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
-            hx-post={`/operator/actions/${action.id}/reject`}
-            hx-target={`#${cardId(action.id)}`}
-            hx-swap="outerHTML"
-            hx-confirm="Reject this draft? The customer won't receive a reply through reeve."
-          >
-            Reject
-          </button>
-        </footer>
-      ) : (
-        <footer class="mt-4 text-xs italic text-stone-500">
-          View-only — your role can see this but cannot decide on it.
-        </footer>
-      )}
-    </article>
+    <ActionCard
+      id={anchor}
+      actionType={action.actionType}
+      proposedBy={action.proposedBy}
+      subject={previewSubject(action)}
+      status="proposed"
+      facts={actionFacts(action)}
+      approveAction={`/operator/actions/${action.id}/approve`}
+      declineAction={`/operator/actions/${action.id}/reject`}
+      declineLabel="Reject"
+      decidable={canDecide(action, role, viewerOperatorId)}
+      hxTarget={`#${anchor}`}
+      declineConfirm="Reject this draft? The customer won't receive a reply through reeve."
+      editAction={`/operator/actions/${action.id}/edit-form`}
+      {...(summary !== undefined ? { summary } : {})}
+    />
   );
 };
+
+/** The scannable key facts for an action, in the mono "precise record" face. */
+function actionFacts(action: Action): DataListEntry[] {
+  const payload = action.payload as { to?: string };
+  const facts: DataListEntry[] = [];
+  if (typeof payload.to === 'string' && payload.to.length > 0) {
+    facts.push({ term: 'To', value: payload.to, mono: true });
+  }
+  facts.push({ term: 'Review class', value: action.reviewClass, mono: true });
+  const rationale = action.rationale as Record<string, unknown>;
+  if (typeof rationale.agent_reasoning === 'string' && rationale.agent_reasoning.length > 0) {
+    facts.push({ term: 'Agent reasoning', value: rationale.agent_reasoning });
+  }
+  if (typeof rationale.hypervisor_reason === 'string' && rationale.hypervisor_reason.length > 0) {
+    facts.push({ term: 'Hypervisor', value: rationale.hypervisor_reason });
+  }
+  return facts;
+}
+
+/** The draft body as the card summary (truncated in the list, full when expanded). */
+function proposalSummary(action: Action, expanded: boolean): string | undefined {
+  const payload = action.payload as { body?: string };
+  const body = payload.body ?? '';
+  if (body.length === 0) return undefined;
+  return expanded ? body : truncate(body, 320);
+}
 
 function isVisibleToRole(
   action: Action,
@@ -352,181 +374,112 @@ function withinAssignmentScope(
   return true;
 }
 
-// Edit form is requested via HTMX; replaces the card body with an inline
-// form. Submit posts to /edit, which swaps the resolved card back in.
+// The no-JS full page for editing a draft: the same EditFormCard, wrapped in the
+// Shell + Dispatch chrome. A JS-off operator reaches this by following the real
+// "Edit draft" <a href> on the ActionCard; the form inside posts to /edit which
+// 303-redirects back to the queue. Zero utilities.
+const EditFormPage: FC<{
+  action: Action;
+  operatorName: string;
+  operatorRole: OperatorRole;
+}> = ({ action, operatorName, operatorRole }) => (
+  <Shell title="Edit draft · Reeve" htmx="2.0.3">
+    <PageHeader
+      brand="Reeve"
+      title="Edit draft"
+      context={`Signed in as ${operatorName}`}
+      role={formatRole(operatorRole)}
+    />
+    <Page>
+      <EditFormCard action={action} />
+    </Page>
+  </Shell>
+);
+
+// Edit form: htmx swaps the card body for this inline form; a no-JS client gets
+// it inside a full page (EditFormPage). Submit posts to /edit (fragment for
+// htmx, 303-to-queue for no-JS). Cancel is a real <a> back to the queue (no-JS)
+// that htmx enhances to restore the single card in place. It composes the
+// FormField + Textarea + Button primitives; the anchor id is preserved so the
+// swap targets the same card. No utilities, no raw hex, no inline style.
 export const EditFormCard: FC<{ action: Action }> = ({ action }) => {
   const payload = action.payload as { to?: string; subject?: string; body?: string };
+  const anchor = cardId(action.id);
   return (
-    <article
-      id={cardId(action.id)}
-      class="rounded-lg border border-amber-200 bg-amber-50 p-4 shadow-sm"
-    >
-      <header class="flex items-baseline justify-between">
-        <span class="text-xs uppercase tracking-wide text-stone-500">
-          Editing {action.actionType}
-        </span>
-        <span class="text-xs text-stone-500">{action.reviewClass}</span>
+    <article id={anchor} class="rv-action-card" data-status="held">
+      <header class="rv-action-card__header">
+        <div class="rv-action-card__heading">
+          <p class="rv-action-card__kicker">Editing · {action.actionType}</p>
+          <h2 class="rv-action-card__title">{previewSubject(action)}</h2>
+        </div>
+        <Badge tone="warning">{action.reviewClass}</Badge>
       </header>
       <form
-        class="mt-3 flex flex-col gap-2"
+        method="post"
+        action={`/operator/actions/${action.id}/edit`}
         hx-post={`/operator/actions/${action.id}/edit`}
-        hx-target={`#${cardId(action.id)}`}
+        hx-target={`#${anchor}`}
         hx-swap="outerHTML"
       >
-        <label class="flex flex-col gap-1 text-sm">
-          <span class="text-stone-600">To</span>
-          <input
-            class="rounded border border-stone-300 px-2 py-1 text-sm"
-            type="text"
-            name="to"
-            value={payload.to ?? ''}
-          />
-        </label>
-        <label class="flex flex-col gap-1 text-sm">
-          <span class="text-stone-600">Subject</span>
-          <input
-            class="rounded border border-stone-300 px-2 py-1 text-sm"
-            type="text"
-            name="subject"
-            value={payload.subject ?? ''}
-          />
-        </label>
-        <label class="flex flex-col gap-1 text-sm">
-          <span class="text-stone-600">Body</span>
-          {/* Inline children — JSX-on-newline inside a textarea preserves
-              the indentation as part of the rendered value. */}
-          <textarea
-            class="min-h-[8rem] rounded border border-stone-300 px-2 py-1 text-sm"
-            name="body"
-          >
-            {payload.body ?? ''}
-          </textarea>
-        </label>
-        <div class="mt-2 flex items-center gap-2">
-          <button
-            type="submit"
-            class="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
-          >
+        <FormField id={`edit-to-${action.id}`} name="to" label="To" value={payload.to ?? ''} />
+        <FormField
+          id={`edit-subject-${action.id}`}
+          name="subject"
+          label="Subject"
+          value={payload.subject ?? ''}
+        />
+        <Textarea
+          id={`edit-body-${action.id}`}
+          name="body"
+          label="Body"
+          value={payload.body ?? ''}
+          rows={8}
+        />
+        <div class="rv-action-card__actions">
+          <Button variant="primary" type="submit">
             Approve edited
-          </button>
-          <button
-            type="button"
-            class="rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
+          </Button>
+          {/* Cancel: a real link back to the queue (works with JS off); htmx
+              enhances it to restore just this card in place, no change made. */}
+          <a
+            class="rv-button"
+            data-variant="secondary"
+            href="/operator/review-queue"
             hx-get={`/operator/actions/${action.id}`}
-            hx-target={`#${cardId(action.id)}`}
+            hx-target={`#${anchor}`}
             hx-swap="outerHTML"
           >
             Cancel
-          </button>
+          </a>
         </div>
       </form>
     </article>
   );
 };
 
-const ResolvedCard: FC<{ action: Action }> = ({ action }) => {
-  const tone =
-    action.disposition === 'rejected'
-      ? 'border-stone-300 bg-stone-100 text-stone-600'
-      : 'border-emerald-200 bg-emerald-50 text-emerald-900';
-  return (
-    <article id={cardId(action.id)} class={`rounded-lg border ${tone} p-3 text-sm`}>
-      <span class="font-medium">{action.disposition}</span>
-      {action.payloadFinal ? <span class="ml-1 text-stone-600">(edited)</span> : null}
-      <span class="ml-2 text-stone-500">— {action.actionType}</span>
-    </article>
-  );
-};
-
-const NotFoundFragment: FC = () => (
-  <div class="rounded-md border border-stone-300 bg-white p-3 text-sm text-stone-600">
-    Not found.
-  </div>
+// The post-decision fragment (htmx swap): the same anchor id, a Callout stating
+// the outcome. No-JS never reaches this — it 303-redirects to the re-rendered
+// queue instead, where the decided action has left the pending list.
+const ResolvedCard: FC<{ action: Action }> = ({ action }) => (
+  <article id={cardId(action.id)}>
+    <Callout tone={action.disposition === 'rejected' ? 'info' : 'positive'}>
+      {`${action.disposition} — ${action.actionType}`}
+    </Callout>
+  </article>
 );
+
+const NotFoundFragment: FC = () => <Callout tone="danger" title="Not found." />;
 
 const ErrorFragment: FC<{ message: string }> = ({ message }) => (
-  <div class="rounded-md border border-rose-300 bg-rose-50 p-3 text-sm text-rose-800">
-    {message}
-  </div>
+  <Callout tone="danger">{message}</Callout>
 );
 
-const ProposalBody: FC<{ action: Action; expanded: boolean }> = ({ action, expanded }) => {
-  const payload = action.payload as { to?: string; subject?: string; body?: string };
-  return (
-    <div class="mt-3 rounded-md border border-stone-200 bg-white p-3 text-sm">
-      {payload.to ? (
-        <p class="text-xs text-stone-500">
-          To <span class="font-mono text-stone-700">{payload.to}</span>
-        </p>
-      ) : null}
-      {payload.subject ? <p class="mt-0.5 text-stone-900 font-medium">{payload.subject}</p> : null}
-      <pre class="mt-2 whitespace-pre-wrap font-sans text-stone-800">
-        {expanded ? (payload.body ?? '') : truncate(payload.body ?? '', 320)}
-      </pre>
-    </div>
-  );
-};
-
-const Rationale: FC<{ action: Action }> = ({ action }) => {
-  const r = action.rationale as Record<string, unknown>;
-  const reasoning = typeof r.agent_reasoning === 'string' ? r.agent_reasoning : null;
-  const decisionReason = typeof r.hypervisor_reason === 'string' ? r.hypervisor_reason : null;
-  if (!reasoning && !decisionReason) return null;
-  return (
-    <details class="mt-3 text-xs text-stone-600">
-      <summary class="cursor-pointer text-stone-500 hover:text-stone-700">Why this draft</summary>
-      <div class="mt-2 space-y-1">
-        {reasoning ? (
-          <p>
-            <span class="font-medium text-stone-700">Agent:</span> {reasoning}
-          </p>
-        ) : null}
-        {decisionReason ? (
-          <p>
-            <span class="font-medium text-stone-700">Hypervisor:</span> {decisionReason}
-          </p>
-        ) : null}
-      </div>
-    </details>
-  );
-};
-
-function reviewClassAccent(rc: Action['reviewClass']): {
-  border: string;
-  bg: string;
-  badgeBg: string;
-  badgeText: string;
-} {
-  switch (rc) {
-    case 'routine':
-      return {
-        border: 'border-stone-200',
-        bg: 'bg-white',
-        badgeBg: 'bg-stone-100',
-        badgeText: 'text-stone-700',
-      };
-    case 'standard':
-      return {
-        border: 'border-sky-200',
-        bg: 'bg-white',
-        badgeBg: 'bg-sky-100',
-        badgeText: 'text-sky-800',
-      };
-    case 'sensitive':
-      return {
-        border: 'border-amber-200',
-        bg: 'bg-amber-50',
-        badgeBg: 'bg-amber-100',
-        badgeText: 'text-amber-900',
-      };
-    case 'restricted':
-      return {
-        border: 'border-rose-300',
-        bg: 'bg-rose-50',
-        badgeBg: 'bg-rose-100',
-        badgeText: 'text-rose-900',
-      };
-  }
+/** `read_only` → `Read Only`; the header's role chip label. */
+function formatRole(role: OperatorRole): string {
+  return role
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
 }
 
 function previewSubject(action: Action): string {

@@ -73,11 +73,11 @@ const UTILITY_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/web/operator/audit-chain.tsx',
   'src/web/operator/chat.tsx',
   'src/web/operator/customers.tsx',
-  'src/web/operator/dashboard.tsx',
+  // dashboard.tsx + review-queue.tsx migrated off utilities (plan 05 Phase-1
+  // Slice 2) — removed from the allow-list; they must now be utility-free.
   'src/web/operator/integrations.tsx',
   'src/web/operator/notifications.tsx',
   'src/web/operator/public-profile.tsx',
-  'src/web/operator/review-queue.tsx',
   'src/web/operator/roles.tsx',
   'src/web/operator/settings.tsx',
   'src/web/operator/team.tsx',

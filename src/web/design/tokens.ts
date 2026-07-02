@@ -337,6 +337,15 @@ export const measure: ScaleGroup = {
 };
 
 /**
+ * Layout measures — the widths that shape the page container. `content-max` is
+ * the centered content column (~768px = the legacy `max-w-3xl` the migrated
+ * operator pages used); the `Page` component reads it via `var(--content-max)`.
+ */
+export const layout: ScaleGroup = {
+  'content-max': '48rem',
+};
+
+/**
  * Site-wide font-color tokens a module MAY legitimately apply to its own fonts
  * (plan 05 Phase 3 policy statement). A module may use these on text in its own
  * context; what it may NOT do is invent a color outside the token set or pair

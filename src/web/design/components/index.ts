@@ -18,6 +18,7 @@ import { FilterTabs, filterTabsStyle } from './filter-tabs.js';
 import { FormField, formFieldStyle } from './form-field.js';
 import { Nav, navStyle } from './nav.js';
 import { PageHeader, pageHeaderStyle } from './page-header.js';
+import { Page, pageStyle } from './page.js';
 import { ReviewQueueItem, reviewQueueItemStyle } from './review-queue-item.js';
 import { Section, sectionStyle } from './section.js';
 import { Select, selectStyle } from './select.js';
@@ -47,6 +48,8 @@ export { FormField } from './form-field.js';
 export type { FormFieldProps } from './form-field.js';
 export { Nav } from './nav.js';
 export type { NavItem, NavProps } from './nav.js';
+export { Page } from './page.js';
+export type { PageProps } from './page.js';
 export { PageHeader } from './page-header.js';
 export type { PageHeaderProps } from './page-header.js';
 export { ReviewQueueItem } from './review-queue-item.js';
@@ -84,6 +87,7 @@ export const componentStyles: readonly ComponentStyle[] = [
   backLinkStyle,
   filterTabsStyle,
   // Composed / page-level
+  pageStyle,
   pageHeaderStyle,
   sectionStyle,
   reviewQueueItemStyle,
@@ -105,6 +109,7 @@ export const libraryComponents = {
   Nav,
   BackLink,
   FilterTabs,
+  Page,
   PageHeader,
   Section,
   ReviewQueueItem,

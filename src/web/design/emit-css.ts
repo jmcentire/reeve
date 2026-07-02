@@ -24,6 +24,7 @@ import {
   type Role,
   type ScaleGroup,
   fonts,
+  layout,
   leading,
   measure,
   palette,
@@ -65,6 +66,7 @@ const SCALE_GROUPS: readonly (readonly [prefix: string, group: ScaleGroup])[] = 
   ['--weight-', weight],
   ['--leading-', leading],
   ['--', measure],
+  ['--', layout],
 ];
 
 /** Shades of one role, ascending numeric. */

@@ -22,6 +22,7 @@ import { FormField } from '../../../../src/web/design/components/form-field.js';
 import { componentStyles } from '../../../../src/web/design/components/index.js';
 import { Nav } from '../../../../src/web/design/components/nav.js';
 import { PageHeader } from '../../../../src/web/design/components/page-header.js';
+import { Page } from '../../../../src/web/design/components/page.js';
 import { ReviewQueueItem } from '../../../../src/web/design/components/review-queue-item.js';
 import { Section } from '../../../../src/web/design/components/section.js';
 import { Select } from '../../../../src/web/design/components/select.js';
@@ -211,6 +212,103 @@ describe('ActionCard (the signature)', () => {
     }
   });
 
+  it('adds htmx enhancement to both forms when hxTarget is set (still a real no-JS post)', async () => {
+    const html = await render(
+      ActionCard({
+        id: 'action-7',
+        actionType: 'send_email_reply',
+        proposedBy: 'receptionist',
+        subject: 's',
+        status: 'proposed',
+        approveAction: '/operator/actions/action-7/approve',
+        declineAction: '/operator/actions/action-7/reject',
+        declineLabel: 'Reject',
+        hxTarget: '#action-7',
+        declineConfirm: 'Reject this draft?',
+      }),
+    );
+    // the real no-JS form is preserved…
+    expect(html).toContain('method="post" action="/operator/actions/action-7/approve"');
+    // …and the same form ALSO carries the htmx enhancement.
+    expect(html).toContain('hx-post="/operator/actions/action-7/approve"');
+    expect(html).toContain('hx-target="#action-7"');
+    expect(html).toContain('hx-swap="outerHTML"');
+    expect(html).toContain('hx-post="/operator/actions/action-7/reject"');
+    expect(html).toContain('hx-confirm="Reject this draft?"');
+    expect(findUtilityClasses(html)).toEqual([]);
+  });
+
+  it('omits htmx attributes entirely when hxTarget is not set (pure no-JS)', async () => {
+    const html = await render(
+      ActionCard({
+        id: 'action-8',
+        actionType: 't',
+        proposedBy: 'p',
+        subject: 's',
+        status: 'proposed',
+        approveAction: '/a',
+        declineAction: '/d',
+      }),
+    );
+    expect(html).not.toContain('hx-post');
+    expect(html).not.toContain('hx-target');
+    expect(html).not.toContain('hx-swap');
+  });
+
+  it('renders a real no-JS "Edit draft" link when editAction is set; htmx enhances it', async () => {
+    const enhanced = await render(
+      ActionCard({
+        id: 'action-7',
+        actionType: 't',
+        proposedBy: 'p',
+        subject: 's',
+        status: 'proposed',
+        approveAction: '/a',
+        declineAction: '/d',
+        editAction: '/operator/actions/action-7/edit-form',
+        hxTarget: '#action-7',
+      }),
+    );
+    // a REAL link (works with JS off) that htmx ALSO enhances via hx-get.
+    expect(enhanced).toContain(
+      'class="rv-action-card__edit" href="/operator/actions/action-7/edit-form"',
+    );
+    expect(enhanced).toContain('hx-get="/operator/actions/action-7/edit-form"');
+    expect(enhanced).toContain('Edit draft');
+    expect(findUtilityClasses(enhanced)).toEqual([]);
+
+    // with no hxTarget the edit link is a pure no-JS <a> — no hx-get.
+    const plain = await render(
+      ActionCard({
+        id: 'x',
+        actionType: 't',
+        proposedBy: 'p',
+        subject: 's',
+        status: 'proposed',
+        approveAction: '/a',
+        declineAction: '/d',
+        editAction: '/e',
+      }),
+    );
+    expect(plain).toContain('href="/e"');
+    expect(plain).not.toContain('hx-get');
+  });
+
+  it('omits the edit affordance when editAction is not set', async () => {
+    const html = await render(
+      ActionCard({
+        id: 'x',
+        actionType: 't',
+        proposedBy: 'p',
+        subject: 's',
+        status: 'proposed',
+        approveAction: '/a',
+        declineAction: '/d',
+      }),
+    );
+    expect(html).not.toContain('rv-action-card__edit');
+  });
+
   it('renders a view-only note (no forms) when not decidable', async () => {
     const html = await render(
       ActionCard({
@@ -226,6 +324,15 @@ describe('ActionCard (the signature)', () => {
     );
     expect(html).toContain('rv-action-card__note');
     expect(html).not.toContain('<form');
+  });
+});
+
+describe('Page', () => {
+  it('renders a <main> landmark with the anchor class, carrying no design', async () => {
+    const html = await render(Page({ children: 'content' }));
+    expect(html).toContain('<main class="rv-page">');
+    expect(html).toContain('content');
+    expect(findUtilityClasses(html)).toEqual([]);
   });
 });
 
@@ -439,6 +546,7 @@ describe('rendered components carry no design in markup', () => {
     pageHeader: () =>
       PageHeader({ brand: 'Reeve', title: 'T', context: 'c', role: 'Owner', hat: 'Operations' }),
     nav: () => Nav({ items: [{ label: 'Home', href: '/', current: true }] }),
+    page: () => Page({ children: 'content' }),
     backLink: () => BackLink({ href: '/b', label: 'Back' }),
     section: () => Section({ id: 's', title: 'T', description: 'd', children: 'b' }),
     table: () =>

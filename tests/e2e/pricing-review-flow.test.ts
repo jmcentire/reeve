@@ -110,7 +110,7 @@ describe('pricing review flow end-to-end', () => {
 
     const res = await app.request(`/operator/actions/${action.id}/approve`, {
       method: 'POST',
-      headers: { Cookie: op.cookie },
+      headers: { Cookie: op.cookie, 'HX-Request': 'true' },
     });
     expect(res.status).toBe(200);
 
@@ -153,6 +153,7 @@ describe('pricing review flow end-to-end', () => {
       headers: {
         Cookie: op.cookie,
         'Content-Type': 'application/x-www-form-urlencoded',
+        'HX-Request': 'true',
       },
       body: new URLSearchParams({ _payload_json: JSON.stringify(corrected) }),
     });
@@ -176,7 +177,7 @@ describe('pricing review flow end-to-end', () => {
 
     const res = await app.request(`/operator/actions/${action.id}/reject`, {
       method: 'POST',
-      headers: { Cookie: op.cookie },
+      headers: { Cookie: op.cookie, 'HX-Request': 'true' },
     });
     expect(res.status).toBe(200);
 

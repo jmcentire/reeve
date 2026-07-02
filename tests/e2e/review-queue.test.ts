@@ -108,7 +108,9 @@ describe('review queue end-to-end', () => {
     expect(html).toContain('standard');
   });
 
-  it('approves a pending action via POST /approve and returns the resolved card', async () => {
+  // HTMX path (HX-Request present): the endpoint returns the resolved-state card
+  // fragment to swap in place. The no-JS path is proven separately below.
+  it('approves a pending action via POST /approve and returns the resolved card (htmx)', async () => {
     const op = await signUpAndAuthenticate('approve');
     const session = await sessionFromCookie(op.cookie);
     const action = await createAction(session.tenantId as never, {
@@ -120,15 +122,16 @@ describe('review queue end-to-end', () => {
     });
     const res = await app.request(`/operator/actions/${action.id}/approve`, {
       method: 'POST',
-      headers: { Cookie: op.cookie },
+      headers: { Cookie: op.cookie, 'HX-Request': 'true' },
     });
     expect(res.status).toBe(200);
     const html = await res.text();
+    // fragment (not a redirect): the resolved card carries the outcome + anchor id
     expect(html).toContain('approved');
     expect(html).toContain(`action-${action.id}`);
   });
 
-  it('rejects a pending action via POST /reject', async () => {
+  it('rejects a pending action via POST /reject and returns a fragment (htmx)', async () => {
     const op = await signUpAndAuthenticate('reject');
     const session = await sessionFromCookie(op.cookie);
     const action = await createAction(session.tenantId as never, {
@@ -140,11 +143,100 @@ describe('review queue end-to-end', () => {
     });
     const res = await app.request(`/operator/actions/${action.id}/reject`, {
       method: 'POST',
-      headers: { Cookie: op.cookie },
+      headers: { Cookie: op.cookie, 'HX-Request': 'true' },
     });
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('rejected');
+  });
+
+  // NO-JS PATH (crux): a plain native <form> submit carries NO HX-Request header.
+  // The endpoint performs the same mutation and 303-redirects back to the queue
+  // (Post/Redirect/Get) — proving the review queue operates fully with JS off.
+  it('no-JS: POST /approve without HX-Request performs the approval and 303-redirects', async () => {
+    const op = await signUpAndAuthenticate('nojs-approve');
+    const session = await sessionFromCookie(op.cookie);
+    const action = await createAction(session.tenantId as never, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.7,
+      payload: { to: 'a@b.example', subject: 'hi', body: 'x' },
+    });
+    const res = await app.request(`/operator/actions/${action.id}/approve`, {
+      method: 'POST',
+      headers: { Cookie: op.cookie }, // no HX-Request: a native form submit
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toBe('/operator/review-queue');
+    // the mutation really happened: the action has left the pending queue.
+    const queue = await app.request('/operator/review-queue', { headers: { Cookie: op.cookie } });
+    expect(queue.status).toBe(200);
+    expect(await queue.text()).toMatch(/Nothing pending/i);
+  });
+
+  it('no-JS: POST /reject without HX-Request performs the rejection and 303-redirects', async () => {
+    const op = await signUpAndAuthenticate('nojs-reject');
+    const session = await sessionFromCookie(op.cookie);
+    const action = await createAction(session.tenantId as never, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.7,
+      payload: { to: 'a@b.example', subject: 'hi', body: 'x' },
+    });
+    const res = await app.request(`/operator/actions/${action.id}/reject`, {
+      method: 'POST',
+      headers: { Cookie: op.cookie }, // no HX-Request
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toBe('/operator/review-queue');
+    const queue = await app.request('/operator/review-queue', { headers: { Cookie: op.cookie } });
+    expect(await queue.text()).toMatch(/Nothing pending/i);
+  });
+
+  // NO-JS EDIT FLOW (the restored capability): the operator must be able to edit
+  // the agent's draft before approving it, with JS off. GET /edit-form (no
+  // HX-Request) returns a FULL editable page; POST /edit (no HX-Request) applies
+  // the edit and 303-redirects to the queue.
+  it('no-JS: GET /edit-form renders a full editable page and POST /edit applies + 303-redirects', async () => {
+    const op = await signUpAndAuthenticate('nojs-edit');
+    const session = await sessionFromCookie(op.cookie);
+    const action = await createAction(session.tenantId as never, {
+      proposedBy: 'receptionist',
+      actionType: 'send_email_reply',
+      reviewClass: 'standard',
+      confidence: 0.7,
+      payload: { to: 'a@b.example', subject: 'orig subj', body: 'orig body' },
+    });
+
+    // GET /edit-form with NO HX-Request → a FULL page (Shell + editable form),
+    // not a bare fragment: the draft body is in a Textarea and the form posts to /edit.
+    const formRes = await app.request(`/operator/actions/${action.id}/edit-form`, {
+      headers: { Cookie: op.cookie },
+    });
+    expect(formRes.status).toBe(200);
+    const formHtml = await formRes.text();
+    expect(formHtml).toContain('<html lang="en">'); // a full page, not a fragment
+    expect(formHtml).toContain('Edit draft');
+    expect(formHtml).toContain('orig body'); // the draft body, editable in the Textarea
+    expect(formHtml).toContain(`/operator/actions/${action.id}/edit`); // form → /edit
+
+    // POST /edit with NO HX-Request → apply the edit, then 303 back to the queue.
+    const editRes = await app.request(`/operator/actions/${action.id}/edit`, {
+      method: 'POST',
+      headers: { Cookie: op.cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        to: 'a@b.example',
+        subject: 'edited subj',
+        body: 'edited body that is final',
+      }),
+    });
+    expect(editRes.status).toBe(303);
+    expect(editRes.headers.get('Location')).toBe('/operator/review-queue');
+    // the edit applied: the action left the pending queue.
+    const queue = await app.request('/operator/review-queue', { headers: { Cookie: op.cookie } });
+    expect(await queue.text()).toMatch(/Nothing pending/i);
   });
 
   it('serves the edit form on GET /edit-form and accepts the edited body via POST /edit', async () => {
@@ -171,6 +263,7 @@ describe('review queue end-to-end', () => {
       headers: {
         Cookie: op.cookie,
         'Content-Type': 'application/x-www-form-urlencoded',
+        'HX-Request': 'true',
       },
       body: new URLSearchParams({
         to: 'a@b.example',
@@ -195,12 +288,12 @@ describe('review queue end-to-end', () => {
     });
     const ok = await app.request(`/operator/actions/${action.id}/approve`, {
       method: 'POST',
-      headers: { Cookie: op.cookie },
+      headers: { Cookie: op.cookie, 'HX-Request': 'true' },
     });
     expect(ok.status).toBe(200);
     const conflict = await app.request(`/operator/actions/${action.id}/approve`, {
       method: 'POST',
-      headers: { Cookie: op.cookie },
+      headers: { Cookie: op.cookie, 'HX-Request': 'true' },
     });
     expect(conflict.status).toBe(409);
   });
