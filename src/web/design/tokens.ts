@@ -150,6 +150,24 @@ export const BASE_HEX: Readonly<Record<BaseColor, string>> = {
 };
 
 /**
+ * The font tokens. Alongside colors, fonts are THE ONLY truly-global design
+ * concern (plan 05 Zen-Garden model): a `:root` custom property that any
+ * component may reference via `var(--font-*)`, never a per-component literal.
+ * `sans` matches the Tailwind `font-sans` stack the coexisting pages already
+ * use, so the built stylesheet and the CDN agree during migration; `mono` is
+ * the monospace stack for code / identifiers.
+ */
+export type FontToken = 'sans' | 'mono';
+
+export const fonts: Readonly<Record<FontToken, string>> = {
+  sans: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+  mono: "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
+};
+
+/** The font tokens in a stable emission order. */
+export const FONT_TOKENS: readonly FontToken[] = ['sans', 'mono'];
+
+/**
  * Site-wide font-color tokens a module MAY legitimately apply to its own fonts
  * (plan 05 Phase 3 policy statement). A module may use these on text in its own
  * context; what it may NOT do is invent a color outside the token set or pair

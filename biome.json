@@ -14,7 +14,8 @@
       "contracts/**",
       "decomposition/**",
       "tests-from-pact/**",
-      "src/from-pact/**"
+      "src/from-pact/**",
+      "src/web/public/assets/**"
     ]
   },
   "overrides": [

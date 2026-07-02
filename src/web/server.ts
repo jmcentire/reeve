@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
 import { registerBatonEventContract } from '@stack/covenant/contracts/reeve-baton-event.contract';
 import { type Context, Hono } from 'hono';
 import PgBoss from 'pg-boss';
@@ -170,6 +171,14 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // point looking up the operator if we're going to refuse the write.
   app.use('*', scramReadonlyMiddleware);
   app.use('*', sessionMiddleware);
+
+  // Same-origin static assets (Zen-Garden foundation, plan 05 Phase 0). Serves
+  // the built /assets/design.css (and any future built asset) from the public
+  // dir alongside the Tailwind CDN during the migration. `root` is cwd-relative
+  // and serveStatic rejects absolute paths, so pick it from where THIS module
+  // runs: dist/ in a compiled deploy (staging/prod), src/ under tsx (dev/test).
+  const assetRoot = import.meta.url.includes('/dist/') ? './dist/web/public' : './src/web/public';
+  app.use('/assets/*', serveStatic({ root: assetRoot }));
 
   // Liveness: process is up. Always 200 unless the runtime is broken
   // enough that the request loop itself can't respond. Fly's liveness

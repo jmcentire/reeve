@@ -12,6 +12,11 @@ RUN npm ci
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build
+# The built Zen-Garden stylesheet (plan 05) is a committed non-TS asset that
+# tsc does not emit; copy it into dist so server.ts can serve /assets/design.css
+# same-origin from the compiled image (assetRoot = ./dist/web/public in prod).
+RUN mkdir -p dist/web/public/assets \
+  && cp src/web/public/assets/design.css dist/web/public/assets/design.css
 
 FROM node:20-alpine AS runtime
 WORKDIR /app

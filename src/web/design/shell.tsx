@@ -63,9 +63,14 @@ export const Shell: FC<ShellProps> = (p) => {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{p.title}</title>
-        {/* Phase-1 temporary: the Tailwind Play CDN. Phase 2 replaces this
-            with a built, same-origin stylesheet. */}
+        {/* Phase-1 temporary: the Tailwind Play CDN. A later phase replaces
+            this with the built same-origin stylesheet below as pages migrate. */}
         <script src="https://cdn.tailwindcss.com" />
+        {/* Zen-Garden foundation (plan 05, Phase 0): the built, same-origin
+            component stylesheet (:root color/font tokens + component CSS). It
+            COEXISTS with Tailwind — its `.rv-*` rules match only library
+            components, so it is zero-pixel for the current utility pages. */}
+        <link rel="stylesheet" href="/assets/design.css" />
         {htmxVersion ? <script src={`https://unpkg.com/htmx.org@${htmxVersion}`} /> : null}
         {p.head}
       </head>

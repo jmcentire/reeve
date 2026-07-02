@@ -7,7 +7,7 @@ TEST_DATABASE_URL ?= postgres://reeve:reeve_dev_password@localhost:5432/reeve_te
 export DATABASE_URL
 
 .PHONY: help install dev test test-integration test-e2e lint lint-fix type-check \
-        depcruise seed-lint design-check verify build hooks-install \
+        depcruise seed-lint design-check design-css design-css-check style-check verify build hooks-install \
         preflight containment-probe pre-deploy audit-prod check-release-evidence \
         check-enterprise-evidence check-additive-only \
         ledger-publish ledger-publish-dry-run \
@@ -30,6 +30,8 @@ help:
 	@echo "  depcruise          Static module-boundary + import-cycle gate (GAP-F-010)"
 	@echo "  seed-lint          Forbid runtime-timestamp==literal + hardcoded seed dates"
 	@echo "  design-check       Design-system contrast gate (contracts: soundness + conformance)"
+	@echo "  design-css         Regenerate src/web/public/assets/design.css from tokens + components"
+	@echo "  style-check        Zen-Garden where-rules lint (no utilities/hex/inline-style/token-defs outside design/)"
 	@echo "  lint-fix           Auto-fix lint issues"
 	@echo "  type-check         Run TypeScript type checker"
 	@echo "  audit-prod         Audit production dependencies"
@@ -57,8 +59,26 @@ hooks-install:
 	git config core.hooksPath .githooks
 	@echo "Git hooks wired to .githooks/ — pre-push will run 'make verify'."
 
-verify: lint depcruise seed-lint design-check type-check test build audit-prod
+verify: lint depcruise seed-lint design-check style-check design-css-check type-check test build audit-prod
 	@echo "All pre-push gates passed."
+
+# Zen-Garden where-rules lint (plan 05, Phase 0). The STATIC half of the
+# restricted write-path: fails on a utility class off the pre-migration
+# allow-list, or a raw hex / inline <style> / design-token definition outside
+# src/web/design/**. Pure runChecks + thin main (mirrors check-prod-env.ts).
+style-check:
+	@npx tsx ops/scripts/check-style-policy.ts
+
+# Regenerate the built stylesheet from tokens.ts (:root vars) + the component
+# library CSS. The output src/web/public/assets/design.css is committed.
+design-css:
+	@npx tsx ops/scripts/build-design-css.ts
+
+# Fail-closed staleness guard: verify the committed design.css matches what the
+# emitter produces now (catches tokens/components changed without re-running
+# `make design-css`). Part of `make verify`.
+design-css-check:
+	@npx tsx ops/scripts/build-design-css.ts --check
 
 # Design-system-as-policy gate (plan 05, Phases 4-5). Runs the contrast rule
 # engine over the ID-anchored component contracts: SOUNDNESS (every declared
@@ -164,6 +184,9 @@ build:
 	npm run build
 	@# Copy non-TS assets the runtime imports via import.meta.url
 	@mkdir -p dist/agents/prompts && cp -r src/agents/prompts/. dist/agents/prompts/
+	@# Copy the built Zen-Garden stylesheet (served same-origin from /assets/*
+	@# in a dist deploy). Mirrors the Dockerfile copy for the prod image.
+	@mkdir -p dist/web/public/assets && cp src/web/public/assets/design.css dist/web/public/assets/design.css
 
 migrate:
 	@DBMATE_NO_DUMP_SCHEMA=true ./ops/scripts/migrate.sh up

@@ -35,6 +35,19 @@ If a Wander task interleaves with reeve work, switch contexts cleanly — never 
 - **Customer messages are untrusted input.** Every agent role prompt includes the untrusted-input frame.
 - **Append-only event log.** Application role has no UPDATE/DELETE on `events`. Verified by integration test.
 
+## Styling (Zen Garden) — Hard Rules
+
+Reeve's UI follows the CSS-Zen-Garden model (plan 05; `docs/design/standards.md`): **STRUCTURE / DATA / DESIGN are separate.** Phase 0 (the foundation) is **additive** — it COEXISTS with the current Tailwind pages; do NOT migrate pages or remove the Tailwind CDN (that is Phase 1+).
+
+- **Separation.** Markup carries *meaning*, never design. Elements are semantic + accessible (correct element types, landmarks, ARIA, stable anchor ids/classes). Design is CSS anchored to a component's class/id.
+- **The only globals are COLORS and FONTS** — `:root` custom properties emitted from `src/web/design/tokens.ts`. Everything else is component-scoped.
+- **Tokens only, no raw values.** In component CSS use only `var(--color-*)` / `var(--font-*)`. **No raw hex, no inline `style`, no utility classes** in `src/web/design/components/**` or any migrated page. (Allow-listed exceptions for raw-hex/inline-`<style>`: the pre-auth surface `web/auth/routes.tsx` + HTML-email files.)
+- **The single governed home.** Only `src/web/design/**` may define tokens, component CSS, or rules. A feature module (or factory-generated module) may **compose** approved components + tokens but may **not** add or alter a design primitive.
+- **No JavaScript required to render.** Server-rendered HTML is complete on its own; HTMX is progressive enhancement over the same endpoints, never a prerequisite.
+- **A new component needs a contract + component CSS that passes the gates.** Add it under `src/web/design/components/**` as `{ semantic markup + stable anchor class; token-only CSS; declared `colorPairs` }`, register it in `components/index.ts`, run `make design-css` (commit the regenerated `src/web/public/assets/design.css`). It must pass the **contrast gate** (`make design-check`) and the **where-rules gate** (`make style-check`), both in `make verify`.
+- **Design-library changes go through an independent, human-reviewed workflow** — never the feature pipeline. `ops/scripts/check-style-policy.ts` (static) + `check-additive-only.ts` enforce that a feature/factory diff touches zero design primitives.
+- The pre-migration utility allow-list in `check-style-policy.ts` **shrinks** as pages migrate; a migrated page is removed and must then be utility-free.
+
 ## Module Dependency Rules
 
 Enforced by Biome (lint check fails CI on cycle):
