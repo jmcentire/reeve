@@ -28,6 +28,21 @@ export interface OperatorChatRoutesConfig {
   readonly pricingBootstrapEnqueue?: PricingBootstrapEnqueue;
 }
 
+// Progressive enhancement (JS convenience, never required — the Send button still
+// works without it): Enter submits the composer, Shift+Enter inserts a newline.
+// The operator can toggle it off via the checkbox; the preference persists in
+// localStorage, default on. Static string, no interpolation.
+const ENTER_TO_SEND_JS =
+  "(function(){var f=document.getElementById('chat-composer');if(!f)return;" +
+  "var t=f.querySelector('textarea'),c=document.getElementById('chat-enter-to-send');" +
+  "if(!t||!c)return;var K='reeve.chat.enterToSend',s=localStorage.getItem(K);" +
+  "c.checked=s===null?true:s==='1';" +
+  "c.addEventListener('change',function(){localStorage.setItem(K,c.checked?'1':'0');});" +
+  "t.addEventListener('keydown',function(e){" +
+  "if(e.key==='Enter'&&!e.shiftKey&&c.checked){e.preventDefault();" +
+  "if(typeof f.requestSubmit==='function'){f.requestSubmit();}" +
+  "else{f.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));}}});})();";
+
 export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
   const app = new Hono();
 
@@ -177,6 +192,7 @@ export const ChatPage: FC<{
       </section>
 
       <form
+        id="chat-composer"
         class="mt-4 flex items-end gap-2"
         hx-post="/operator/chat/turn"
         hx-target="#chat-thread"
@@ -196,6 +212,18 @@ export const ChatPage: FC<{
           Send
         </button>
       </form>
+      <label class="mt-2 flex w-fit items-center gap-2 text-xs text-stone-500">
+        <input
+          type="checkbox"
+          id="chat-enter-to-send"
+          class="h-3.5 w-3.5 rounded border-stone-300"
+        />
+        Press Enter to send · Shift+Enter for a new line
+      </label>
+      <script
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: static client enhancement, no interpolation
+        dangerouslySetInnerHTML={{ __html: ENTER_TO_SEND_JS }}
+      />
     </main>
   </Shell>
 );
