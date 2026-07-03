@@ -34,6 +34,7 @@ const RENDERERS: Readonly<Record<string, () => Promise<string>>> = {
         operatorName: 'Ada',
         operatorRole: 'owner',
         viewerOperatorId: operatorId('operator-1'),
+        businessName: 'Acme Plumbing',
       }),
     ),
   'inbox-section': () => renderToHtml(InboxPage({ items: [] })),

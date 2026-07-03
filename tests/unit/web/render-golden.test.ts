@@ -95,6 +95,7 @@ describe('rendered page goldens (post-Shell-migration)', () => {
         operatorName: 'Ada',
         operatorRole: 'owner',
         viewerOperatorId: operatorId('operator-1'),
+        businessName: 'Acme Plumbing',
       }),
     );
     expect(html).toContain('https://unpkg.com/htmx.org@2.0.3');
