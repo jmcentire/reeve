@@ -23,6 +23,7 @@ import {
 import { getTenantById } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
+import { OperatorHeader } from './page-chrome.js';
 
 export interface AnalystRoutesConfig {
   readonly transport: AgentTransport;
@@ -40,7 +41,13 @@ export function analystRoutes(config: AnalystRoutesConfig): Hono {
       return c.html(<NotPermitted role={auth.operator.role} />, 403);
     }
     const analyses = await listBusinessAnalyses(auth.tenantId, { limit: 20 });
-    return c.html(<AnalystPage operatorName={auth.operator.displayName} analyses={analyses} />);
+    return c.html(
+      <AnalystPage
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
+        analyses={analyses}
+      />,
+    );
   });
 
   app.post('/operator/analyst/turn', async (c) => {
@@ -93,7 +100,13 @@ export function analystRoutes(config: AnalystRoutesConfig): Hono {
     const id = c.req.param('id');
     const analysis = await getBusinessAnalysisById(auth.tenantId, id);
     if (!analysis) return c.html(<NotFound />, 404);
-    return c.html(<ReportPage analysis={analysis} />);
+    return c.html(
+      <ReportPage
+        analysis={analysis}
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
+      />,
+    );
   });
 
   return app;
@@ -139,24 +152,19 @@ const NotFound: FC = () => (
 
 interface AnalystPageProps {
   readonly operatorName: string;
+  readonly operatorRole: OperatorRole;
   readonly analyses: readonly BusinessAnalysis[];
 }
 
-const AnalystPage: FC<AnalystPageProps> = ({ operatorName, analyses }) => {
+const AnalystPage: FC<AnalystPageProps> = ({ operatorName, operatorRole, analyses }) => {
   void canSeeFinancials; // imported for the constraint check; referenced for the lint
   return (
     <Shell title="Analyst · Reeve" htmx="1.9.10">
+      <OperatorHeader title="Business analyst" operatorName={operatorName} role={operatorRole} />
       <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
-        <header class="flex items-baseline justify-between">
-          <h1 class="text-2xl font-semibold">Business analyst</h1>
-          <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-            ← dashboard
-          </a>
-        </header>
-        <p class="mt-1 text-sm text-stone-600">
-          Signed in as {operatorName}. Ask quantitative questions about your business — queue depth,
-          revenue, customer growth, ticket health. Answers are read-only and saved for later
-          reference.
+        <p class="text-sm text-stone-600">
+          Ask quantitative questions about your business — queue depth, revenue, customer growth,
+          ticket health. Answers are read-only and saved for later reference.
         </p>
 
         <section id="analyses-thread" class="mt-6 flex-1">
@@ -227,15 +235,20 @@ const AnalysisCard: FC<{ readonly analysis: BusinessAnalysis }> = ({ analysis })
   </article>
 );
 
-const ReportPage: FC<{ readonly analysis: BusinessAnalysis }> = ({ analysis }) => (
+const ReportPage: FC<{
+  readonly analysis: BusinessAnalysis;
+  readonly operatorName: string;
+  readonly operatorRole: OperatorRole;
+}> = ({ analysis, operatorName, operatorRole }) => (
   <Shell title="Analysis · Reeve" htmx={false}>
+    <OperatorHeader
+      title="Saved analysis"
+      operatorName={operatorName}
+      role={operatorRole}
+      backHref="/operator/analyst"
+      backLabel="Analyst"
+    />
     <main class="mx-auto max-w-2xl p-8">
-      <header class="mb-4 flex items-baseline justify-between">
-        <h1 class="text-xl font-semibold">Saved analysis</h1>
-        <a class="text-sm text-stone-500 hover:underline" href="/operator/analyst">
-          ← analyst
-        </a>
-      </header>
       <AnalysisCard analysis={analysis} />
     </main>
   </Shell>

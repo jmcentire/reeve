@@ -20,7 +20,7 @@
 import { describe, expect, it } from 'vitest';
 import { customerId, operatorId, tenantId } from '../../../src/domain/types.js';
 import { ChatPage } from '../../../src/web/operator/chat.js';
-import { CustomerProfilePage } from '../../../src/web/operator/customers.js';
+import { CustomerProfilePage, CustomersListPage } from '../../../src/web/operator/customers.js';
 import { DashboardPage } from '../../../src/web/operator/dashboard.js';
 import { ReviewQueuePage } from '../../../src/web/operator/review-queue.js';
 import { TeamPage } from '../../../src/web/operator/team.js';
@@ -57,6 +57,15 @@ const customerFixture = {
   phones: ['+15551234567'],
   messageCount: 3,
   voiceCallCount: 1,
+};
+
+const customerListFixture = {
+  id: customerId('customer-1'),
+  displayName: 'Bob Vance',
+  status: 'active' as const,
+  primaryContact: 'bob@example.com',
+  lastActivityAt: new Date('2026-01-02T00:00:00.000Z'),
+  createdAt: new Date('2026-01-01T00:00:00.000Z'),
 };
 
 describe('rendered page goldens (post-Shell-migration)', () => {
@@ -104,7 +113,9 @@ describe('rendered page goldens (post-Shell-migration)', () => {
   });
 
   it('witness-inbox', async () => {
-    const html = await renderToHtml(WitnessInboxPage({ operatorName: 'Ada', decisions: [] }));
+    const html = await renderToHtml(
+      WitnessInboxPage({ operatorName: 'Ada', operatorRole: 'owner', decisions: [] }),
+    );
     expect(html).toContain('<title>Witness Inbox — Reeve</title>');
     // no htmx tag on this page
     expect(html).not.toContain('unpkg.com/htmx');
@@ -168,6 +179,8 @@ describe('rendered page goldens (post-Shell-migration)', () => {
         invites: [],
         tenantName: 'Acme',
         currentOperatorId: operatorId('operator-1'),
+        operatorName: 'Ada',
+        operatorRole: 'owner',
       }),
     );
     expect(html).toContain('id="team-section"');
@@ -177,10 +190,28 @@ describe('rendered page goldens (post-Shell-migration)', () => {
 
   it('customers', async () => {
     const html = await renderToHtml(
-      CustomerProfilePage({ summary: customerFixture, operatorName: 'Ada' }),
+      CustomerProfilePage({
+        summary: customerFixture,
+        operatorName: 'Ada',
+        operatorRole: 'owner',
+        complianceEnabled: true,
+      }),
     );
     expect(html).toContain('id="delete-result"');
     expect(html).toContain('hx-target="#delete-result"');
     await expect(html).toMatchFileSnapshot('./snapshots/customers.html');
+  });
+
+  it('customers-list', async () => {
+    const html = await renderToHtml(
+      CustomersListPage({
+        customers: [customerListFixture],
+        operatorName: 'Ada',
+        operatorRole: 'owner',
+      }),
+    );
+    expect(html).toContain('href="/operator/customers/customer-1"');
+    expect(html).toContain('Bob Vance');
+    await expect(html).toMatchFileSnapshot('./snapshots/customers-list.html');
   });
 });

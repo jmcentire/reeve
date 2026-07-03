@@ -37,7 +37,8 @@ const RENDERERS: Readonly<Record<string, () => Promise<string>>> = {
         businessName: 'Acme Plumbing',
       }),
     ),
-  'inbox-section': () => renderToHtml(InboxPage({ items: [] })),
+  'inbox-section': () =>
+    renderToHtml(InboxPage({ items: [], operatorName: 'Ada', operatorRole: 'owner' })),
   'dashboard-bell': () =>
     renderToHtml(
       DashboardPage({

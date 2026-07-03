@@ -46,6 +46,7 @@ import { getTenantById } from '../../persistence/tenants.js';
 import { sendInviteEmail } from '../auth/invite-email.js';
 import { requireRole } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
+import { OperatorHeader } from './page-chrome.js';
 
 export interface TeamRoutesConfig {
   readonly emailSender: EmailSender;
@@ -85,6 +86,8 @@ export function teamRoutes(config: TeamRoutesConfig): Hono {
         invites={invites}
         tenantName={tenant?.name ?? 'your business'}
         currentOperatorId={auth.operator.id}
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
       />,
     );
   });
@@ -450,20 +453,20 @@ interface TeamSectionProps {
   readonly banner?: { success?: string; error?: string };
 }
 
-export const TeamPage: FC<Omit<TeamSectionProps, 'banner'>> = (props) => (
+export const TeamPage: FC<
+  Omit<TeamSectionProps, 'banner'> & {
+    readonly operatorName: string;
+    readonly operatorRole: OperatorRole;
+  }
+> = ({ operatorName, operatorRole, ...section }) => (
   <Shell title="Team · Reeve" htmx="1.9.10">
+    <OperatorHeader title="Team" operatorName={operatorName} role={operatorRole} />
     <main class="mx-auto max-w-3xl p-8">
-      <header class="mb-6 flex items-baseline justify-between">
-        <h1 class="text-2xl font-semibold">Team</h1>
-        <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-          ← dashboard
-        </a>
-      </header>
       <p class="mb-6 text-sm text-stone-600">
         Invite teammates and manage their roles. Only the tenant owner sees this page.
       </p>
       <section id="team-section">
-        <TeamSection {...props} />
+        <TeamSection {...section} />
       </section>
     </main>
   </Shell>

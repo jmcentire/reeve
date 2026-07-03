@@ -28,6 +28,7 @@ import {
 } from '../../persistence/tickets.js';
 import { requireAuth, requireRole } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
+import { OperatorHeader } from './page-chrome.js';
 
 // Tickets are operator work items (follow-ups, reminders, parts orders).
 // Creating and mutating them is a work-shaped action, so the mutation
@@ -61,7 +62,9 @@ export function ticketsRoutes(): Hono {
   app.get('/operator/tickets/new', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
-    return c.html(<NewTicketPage operatorName={auth.operator.displayName} />);
+    return c.html(
+      <NewTicketPage operatorName={auth.operator.displayName} operatorRole={auth.operator.role} />,
+    );
   });
 
   // POST /operator/tickets — create.
@@ -218,19 +221,12 @@ export const TicketsPage: FC<{
   currentFilter: TicketStatus | null;
 }> = ({ tickets, operatorName, operatorRole, currentFilter }) => (
   <Shell title="Tickets · Reeve" htmx="2.0.3" bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <OperatorHeader title="Tickets" operatorName={operatorName} role={operatorRole} />
     <main class="mx-auto max-w-4xl px-4 py-8">
-      <header class="flex items-baseline justify-between">
-        <div>
-          <h1 class="text-2xl font-semibold">Tickets</h1>
-          <p class="mt-1 text-sm text-stone-600">
-            Follow-ups, reminders, and parts orders. Things that aren't a draftable reply but still
-            need your attention.
-          </p>
-        </div>
-        <span class="text-sm text-stone-500">
-          Signed in as {operatorName} · {operatorRole.replace('_', ' ')}
-        </span>
-      </header>
+      <p class="text-sm text-stone-600">
+        Follow-ups, reminders, and parts orders. Things that aren't a draftable reply but still need
+        your attention.
+      </p>
 
       <div class="mt-6 flex items-center gap-3">
         <FilterLink filter={null} current={currentFilter} label="All" />
@@ -381,13 +377,19 @@ const CancelButton: FC<{ ticketId: TicketId }> = ({ ticketId }) => (
   </form>
 );
 
-const NewTicketPage: FC<{ operatorName: string }> = ({ operatorName }) => (
+const NewTicketPage: FC<{ operatorName: string; operatorRole: OperatorRole }> = ({
+  operatorName,
+  operatorRole,
+}) => (
   <Shell title="New ticket · Reeve" htmx={false} bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <OperatorHeader
+      title="New ticket"
+      operatorName={operatorName}
+      role={operatorRole}
+      backHref="/operator/tickets"
+      backLabel="Tickets"
+    />
     <main class="mx-auto max-w-2xl px-4 py-8">
-      <header class="flex items-baseline justify-between">
-        <h1 class="text-2xl font-semibold">New ticket</h1>
-        <span class="text-sm text-stone-500">{operatorName}</span>
-      </header>
       <form action="/operator/tickets" method="post" class="mt-6 flex flex-col gap-4">
         <label class="flex flex-col gap-1">
           <span class="text-sm font-medium text-stone-700">Title</span>
@@ -459,15 +461,15 @@ const TicketDetailPage: FC<{
     htmx="2.0.3"
     bodyClass="bg-stone-50 text-stone-900 antialiased"
   >
+    <OperatorHeader
+      title="Ticket"
+      operatorName={operatorName}
+      role={operatorRole}
+      backHref="/operator/tickets"
+      backLabel="Tickets"
+    />
     <main class="mx-auto max-w-3xl px-4 py-8">
-      <p class="text-xs text-stone-500">
-        <a href="/operator/tickets" class="hover:underline">
-          ← Tickets
-        </a>
-        {' · '}
-        {operatorName} · {operatorRole.replace('_', ' ')}
-      </p>
-      <div class="mt-3" id={ticketCardId(ticket.id)}>
+      <div id={ticketCardId(ticket.id)}>
         <TicketCard ticket={ticket} role={operatorRole} />
       </div>
 

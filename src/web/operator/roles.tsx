@@ -32,9 +32,11 @@ import {
   type RoleDefinition,
   listRoles,
 } from '../../domain/role-catalog.js';
+import type { OperatorRole } from '../../domain/types.js';
 import { type VerticalArchetype, getVertical } from '../../domain/vertical-catalog.js';
 import { getOnboardingState } from '../../persistence/tenant-onboarding.js';
 import { requireRole } from '../auth/middleware.js';
+import { OperatorHeader } from './page-chrome.js';
 
 export function rolesRoutes(): Hono {
   const app = new Hono();
@@ -45,7 +47,12 @@ export function rolesRoutes(): Hono {
     const roles = listRoles();
     const archetype = await loadVerticalArchetype(auth.tenantId);
     return c.html(
-      <RolesPage roles={roles} operatorName={auth.operator.displayName} archetype={archetype} />,
+      <RolesPage
+        roles={roles}
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
+        archetype={archetype}
+      />,
     );
   });
 
@@ -70,14 +77,12 @@ async function loadVerticalArchetype(
 const RolesPage: FC<{
   roles: readonly RoleDefinition[];
   operatorName: string;
+  operatorRole: OperatorRole;
   archetype: VerticalArchetype | null;
-}> = ({ roles, operatorName, archetype }) => (
+}> = ({ roles, operatorName, operatorRole, archetype }) => (
   <Shell title="Roles · Reeve" htmx={false} bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <OperatorHeader title="Agent roles" operatorName={operatorName} role={operatorRole} />
     <main class="mx-auto max-w-4xl px-4 py-8">
-      <header class="flex items-baseline justify-between">
-        <h1 class="text-2xl font-semibold">Agent roles</h1>
-        <span class="text-sm text-stone-500">Signed in as {operatorName}</span>
-      </header>
       {archetype ? <VerticalBanner archetype={archetype} /> : null}
       <p class="mt-4 text-sm text-stone-600">
         Each role declares three things: <span class="font-medium">tools</span> it can call to read

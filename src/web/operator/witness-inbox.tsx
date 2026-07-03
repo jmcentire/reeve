@@ -14,9 +14,11 @@ import type { Decision } from '@stack/witness';
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
 import { ALARM_PAGE_WITNESS_KIND, ALARM_PAGE_WITNESS_ROLE } from '../../alarms/page-operator.js';
+import type { OperatorRole } from '../../domain/types.js';
 import { isPlatformAdminEmail } from '../admin/platform-admin.js';
 import { requireAuth } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
+import { OperatorHeader } from './page-chrome.js';
 
 let cachedWitness: ReturnType<typeof createWitness> | undefined;
 function getWitness(): ReturnType<typeof createWitness> {
@@ -47,7 +49,13 @@ export function witnessInboxRoutes(): Hono {
       tenantId: auth.tenantId,
       isPlatformAdmin,
     });
-    return c.html(<WitnessInboxPage operatorName={auth.operator.displayName} decisions={scoped} />);
+    return c.html(
+      <WitnessInboxPage
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
+        decisions={scoped}
+      />,
+    );
   });
 
   app.post('/operator/witness/:id/acknowledge', async (c) => {
@@ -110,16 +118,16 @@ function decisionTenantId(decision: Decision): string | null {
 
 export const WitnessInboxPage: FC<{
   readonly operatorName: string;
+  readonly operatorRole: OperatorRole;
   readonly decisions: ReadonlyArray<Decision>;
 }> = (props) => (
   <Shell title="Witness Inbox — Reeve" htmx={false}>
+    <OperatorHeader
+      title="Witness inbox"
+      operatorName={props.operatorName}
+      role={props.operatorRole}
+    />
     <main class="mx-auto max-w-4xl p-8">
-      <header class="mb-6 flex items-baseline justify-between">
-        <h1 class="text-2xl font-semibold">Witness inbox</h1>
-        <a href="/operator/dashboard" class="text-sm text-stone-600 underline">
-          Back to dashboard
-        </a>
-      </header>
       <p class="text-stone-600 mb-6">
         Decisions awaiting human resolution across the stack.{' '}
         {props.decisions.length === 0

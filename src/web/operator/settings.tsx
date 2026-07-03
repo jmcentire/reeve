@@ -35,6 +35,7 @@ import {
 import { getTenantById, setTenantReceptionistVoiceProfile } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
+import { OperatorHeader } from './page-chrome.js';
 
 export function settingsRoutes(): Hono {
   const app = new Hono();
@@ -202,13 +203,8 @@ interface SettingsPageProps {
 
 const SettingsPage: FC<SettingsPageProps> = ({ tenant, operator, prefMatrix }) => (
   <Shell title="Settings · Reeve" htmx="1.9.10">
+    <OperatorHeader title="Settings" operatorName={operator.displayName} role={operator.role} />
     <main class="mx-auto max-w-2xl p-8">
-      <header class="mb-6 flex items-baseline justify-between">
-        <h1 class="text-2xl font-semibold">Settings</h1>
-        <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-          ← dashboard
-        </a>
-      </header>
       {tenant ? (
         <>
           <p class="mb-6 text-sm text-stone-600">

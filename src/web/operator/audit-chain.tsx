@@ -16,9 +16,11 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
+import type { OperatorRole } from '../../domain/types.js';
 import { verifyEventChain } from '../../persistence/event-chain.js';
 import { requireAuth } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
+import { OperatorHeader } from './page-chrome.js';
 
 export function auditChainRoutes(): Hono {
   const app = new Hono();
@@ -29,7 +31,9 @@ export function auditChainRoutes(): Hono {
     if (auth.operator.role !== 'owner') {
       return c.html(<NotPermitted />, 403);
     }
-    return c.html(<ChainPage operatorName={auth.operator.displayName} />);
+    return c.html(
+      <ChainPage operatorName={auth.operator.displayName} operatorRole={auth.operator.role} />,
+    );
   });
 
   app.post('/operator/audit-chain/verify', async (c) => {
@@ -55,14 +59,16 @@ const NotPermitted: FC = () => (
   </html>
 );
 
-const ChainPage: FC<{ readonly operatorName: string }> = ({ operatorName }) => (
+const ChainPage: FC<{ readonly operatorName: string; readonly operatorRole: OperatorRole }> = ({
+  operatorName,
+  operatorRole,
+}) => (
   <Shell title="Audit chain · Reeve" htmx="1.9.10">
+    <OperatorHeader title="Audit chain" operatorName={operatorName} role={operatorRole} />
     <main class="mx-auto max-w-2xl p-8">
-      <h1 class="text-2xl font-semibold">Audit chain</h1>
-      <p class="mt-1 text-sm text-stone-600">
-        Signed in as {operatorName}. Every event written to the audit log records the SHA-256 hash
-        of its predecessor and its own hash. The verifier walks the chain and recomputes; any
-        mismatch flags tampering.
+      <p class="text-sm text-stone-600">
+        Every event written to the audit log records the SHA-256 hash of its predecessor and its own
+        hash. The verifier walks the chain and recomputes; any mismatch flags tampering.
       </p>
       <div class="mt-6">
         <button

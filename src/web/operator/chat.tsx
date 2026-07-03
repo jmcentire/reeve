@@ -21,6 +21,7 @@ import { getTenantById } from '../../persistence/tenants.js';
 import { normalizeForLlm } from '../../transmogrifier/normalize.js';
 import { requireAuth } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
+import { OperatorHeader } from './page-chrome.js';
 import { ViewRenderer } from './views.js';
 
 export interface OperatorChatRoutesConfig {
@@ -160,28 +161,16 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
 
 export const ChatPage: FC<{
   operatorName: string;
-  operatorRole: string;
+  operatorRole: OperatorRole;
   activeHat: AgentHat;
   turns: readonly ChatTurn[];
 }> = ({ operatorName, operatorRole, activeHat, turns }) => (
   <Shell title="Chat · Reeve" htmx="2.0.3" bodyClass="bg-stone-50 text-stone-900 antialiased">
+    <OperatorHeader title="Chat with reeve" operatorName={operatorName} role={operatorRole} />
     <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
-      <header class="flex items-baseline justify-between">
-        <h1 class="text-2xl font-semibold">Chat with reeve</h1>
-        <nav class="flex items-baseline gap-4">
-          <a class="text-sm text-stone-500 hover:underline" href="/operator/review-queue">
-            review queue ↗
-          </a>
-          {operatorRole === 'owner' ? (
-            <a class="text-sm text-stone-500 hover:underline" href="/operator/roles">
-              roles ↗
-            </a>
-          ) : null}
-        </nav>
-      </header>
-      <p class="mt-1 text-sm text-stone-600">
-        Signed in as {operatorName}. Ask about a customer, look up recent activity, or have a quick
-        conversation about how things are going.
+      <p class="text-sm text-stone-600">
+        Ask about a customer, look up recent activity, or have a quick conversation about how things
+        are going.
       </p>
       <p class="mt-2 inline-flex w-fit rounded-full bg-stone-200 px-3 py-1 text-xs text-stone-700">
         Active hat: {activeHat}

@@ -12,7 +12,7 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
-import type { Tenant } from '../../domain/types.js';
+import type { OperatorRole, Tenant } from '../../domain/types.js';
 import { getVertical } from '../../domain/vertical-catalog.js';
 import { logger } from '../../observability/logger.js';
 import {
@@ -30,6 +30,7 @@ import {
 import { getTenantById, setTenantPublicContact } from '../../persistence/tenants.js';
 import { requireAuth } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
+import { OperatorHeader } from './page-chrome.js';
 
 export interface PublicProfileRoutesConfig {
   readonly baseUrl: string;
@@ -55,6 +56,8 @@ export function operatorPublicProfileRoutes(config: PublicProfileRoutesConfig): 
         tenant={tenant}
         slugSeed={slugSeed}
         baseUrl={config.baseUrl}
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
       />,
     );
   });
@@ -336,17 +339,21 @@ interface ProfileEditPageProps {
   readonly tenant: Tenant | null;
   readonly slugSeed: string;
   readonly baseUrl: string;
+  readonly operatorName: string;
+  readonly operatorRole: OperatorRole;
 }
 
-const ProfileEditPage: FC<ProfileEditPageProps> = ({ profile, tenant, slugSeed, baseUrl }) => (
+const ProfileEditPage: FC<ProfileEditPageProps> = ({
+  profile,
+  tenant,
+  slugSeed,
+  baseUrl,
+  operatorName,
+  operatorRole,
+}) => (
   <Shell title="Public profile · Reeve" htmx="1.9.10">
+    <OperatorHeader title="Public profile" operatorName={operatorName} role={operatorRole} />
     <main class="mx-auto max-w-2xl p-8">
-      <header class="mb-6 flex items-baseline justify-between">
-        <h1 class="text-2xl font-semibold">Public profile</h1>
-        <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-          ← dashboard
-        </a>
-      </header>
       <p class="mb-6 text-sm text-stone-600">
         A small landing page Reeve hosts for your business at <code>/p/your-slug</code>. Designed to
         be readable both for humans (browsers) and for AI agents (Schema.org JSON-LD + llms.txt).

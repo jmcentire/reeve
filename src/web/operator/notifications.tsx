@@ -9,6 +9,7 @@
 
 import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
+import type { OperatorRole } from '../../domain/types.js';
 import {
   type OperatorNotification,
   countUnreadFor,
@@ -18,6 +19,7 @@ import {
 } from '../../persistence/operator-notifications.js';
 import { requireAuth } from '../auth/middleware.js';
 import { Shell } from '../design/shell.js';
+import { OperatorHeader } from './page-chrome.js';
 
 export function notificationsRoutes(): Hono {
   const app = new Hono();
@@ -29,7 +31,13 @@ export function notificationsRoutes(): Hono {
       operatorId: auth.operator.id,
       limit: 50,
     });
-    return c.html(<InboxPage items={items} />);
+    return c.html(
+      <InboxPage
+        items={items}
+        operatorName={auth.operator.displayName}
+        operatorRole={auth.operator.role}
+      />,
+    );
   });
 
   app.get('/operator/notifications/bell', async (c) => {
@@ -71,15 +79,14 @@ export function notificationsRoutes(): Hono {
 
 // ---- Rendering ----
 
-export const InboxPage: FC<{ readonly items: readonly OperatorNotification[] }> = ({ items }) => (
+export const InboxPage: FC<{
+  readonly items: readonly OperatorNotification[];
+  readonly operatorName: string;
+  readonly operatorRole: OperatorRole;
+}> = ({ items, operatorName, operatorRole }) => (
   <Shell title="Notifications · Reeve" htmx="1.9.10">
+    <OperatorHeader title="Notifications" operatorName={operatorName} role={operatorRole} />
     <main class="mx-auto max-w-2xl p-8">
-      <header class="mb-6 flex items-baseline justify-between">
-        <h1 class="text-2xl font-semibold">Notifications</h1>
-        <a class="text-sm text-stone-500 hover:underline" href="/operator/dashboard">
-          ← dashboard
-        </a>
-      </header>
       <section id="inbox-section">
         <InboxSection items={items} />
       </section>

@@ -178,22 +178,34 @@ function formatRole(role: OperatorRole): string {
     .join(' ');
 }
 
-/** The operator's section navigation — real <a> links (no JS), role-gated. */
+// The operator's section navigation — real <a> links (no JS). Each link is
+// gated to the roles whose route actually admits them, so no operator is shown
+// a section that would 403 them (no dead-end links): review-queue / tickets /
+// settings / witness admit every role; customers / audit-chain / team /
+// public-profile / integrations / roles are owner-only; analyst is owner +
+// bookkeeper. The route handlers remain the authority; this just keeps the nav
+// honest.
 function operatorLinks(role: OperatorRole): NavItem[] {
+  const isOwner = role === 'owner';
   const items: NavItem[] = [
     { label: 'Review queue', href: '/operator/review-queue' },
     { label: 'Tickets', href: '/operator/tickets' },
-    { label: 'Customers', href: '/operator/customers' },
-    { label: 'Audit chain', href: '/operator/audit-chain' },
-    { label: 'Settings', href: '/operator/settings' },
-    { label: 'Team', href: '/operator/team' },
   ];
-  if (role === 'owner' || role === 'bookkeeper') {
+  if (isOwner) {
+    items.push({ label: 'Customers', href: '/operator/customers' });
+    items.push({ label: 'Audit chain', href: '/operator/audit-chain' });
+  }
+  items.push({ label: 'Settings', href: '/operator/settings' });
+  if (isOwner) {
+    items.push({ label: 'Team', href: '/operator/team' });
+  }
+  if (isOwner || role === 'bookkeeper') {
     items.push({ label: 'Analyst', href: '/operator/analyst' });
   }
-  if (role === 'owner') {
+  if (isOwner) {
     items.push({ label: 'Public profile', href: '/operator/settings/public-profile' });
     items.push({ label: 'Integrations', href: '/operator/integrations' });
+    items.push({ label: 'Roles', href: '/operator/roles' });
   }
   items.push({ label: 'Witness inbox', href: '/operator/witness' });
   return items;

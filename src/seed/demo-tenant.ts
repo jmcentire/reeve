@@ -27,15 +27,18 @@
 // other way around.
 
 import type { OperatorId, TenantId } from '../domain/types.js';
-import { operatorId as toOperatorId } from '../domain/types.js';
+import { customerId as toCustomerId, operatorId as toOperatorId } from '../domain/types.js';
 import { getVertical } from '../domain/vertical-catalog.js';
 import { logger } from '../observability/logger.js';
 import { customerCount, queueDepth } from '../persistence/analyst-projections.js';
+import { listCustomers } from '../persistence/customers.js';
 import { emitEventIn } from '../persistence/events.js';
 import { issueMagicLink } from '../persistence/magic-links.js';
 import { lookupOperatorByEmail } from '../persistence/operators.js';
 import { withTenant } from '../persistence/tenant-context.js';
-import { createTenant } from '../persistence/tenants.js';
+import { seedPublicProfileFromVertical } from '../persistence/tenant-public-profile-seeder.js';
+import { createTenant, setTenantPublicContact } from '../persistence/tenants.js';
+import { type CreateTicketArgs, createTicket } from '../persistence/tickets.js';
 import { buildSeedContext } from './corpus.js';
 // Side-effect import: register every first-party generator before we resolve
 // one by id (the same "import for registration" shape corpus.ts uses).
@@ -195,6 +198,49 @@ async function markOnboardingComplete(tenantId: TenantId, now: Date): Promise<vo
   });
 }
 
+// Populate the AUXILIARY operator surfaces so a demo lands on populated pages,
+// not empty ones: the public profile (tagline / services / FAQs), business hours
+// + public contact, and a few open support tickets linked to seeded customers.
+async function seedDemoSurfaces(spec: {
+  readonly tenantId: TenantId;
+  readonly archetype: string;
+  readonly contactEmail: string;
+}): Promise<number> {
+  await seedPublicProfileFromVertical(spec.tenantId, spec.archetype, {
+    recordFallbackTicket: false,
+  });
+  await setTenantPublicContact(spec.tenantId, {
+    hoursText: 'Mon–Fri 8am–6pm · Sat 9am–2pm · Closed Sunday',
+    contactEmail: spec.contactEmail,
+    contactPhone: '+1 (555) 010-2000',
+  });
+  const customers = await listCustomers(spec.tenantId);
+  const tickets: CreateTicketArgs[] = [
+    {
+      title: 'Follow up on the water-heater quote',
+      description: 'Customer asked for a written estimate — send it and confirm timing.',
+      priority: 'medium',
+      ...(customers[0] ? { customerId: toCustomerId(customers[0].id) } : {}),
+    },
+    {
+      title: 'Reschedule the Tuesday afternoon visit',
+      description: 'Customer wants to move to later in the week — check the calendar.',
+      priority: 'high',
+      ...(customers[1] ? { customerId: toCustomerId(customers[1].id) } : {}),
+    },
+    {
+      title: 'Return this morning’s missed call',
+      description: 'Voicemail about a recurring drain issue — call the customer back.',
+      priority: 'medium',
+      ...(customers[2] ? { customerId: toCustomerId(customers[2].id) } : {}),
+    },
+  ];
+  for (const ticket of tickets) {
+    await createTicket(spec.tenantId, ticket);
+  }
+  return tickets.length;
+}
+
 // Provision (or reuse) a seeded demo tenant + owner operator and mint a login
 // link. Idempotent by operator email.
 export async function provisionDemoTenant(
@@ -278,7 +324,11 @@ export async function provisionDemoTenant(
   });
   const seedResult = await generator.seed(ctx);
 
-  // 5. Mint the login link + snapshot live projections for the summary.
+  // 6. Populate the auxiliary surfaces (public profile, hours, tickets) so the
+  //    demo lands on populated Tickets / Public-profile pages, not empty ones.
+  await seedDemoSurfaces({ tenantId: tenant.id, archetype: args.archetype, contactEmail: email });
+
+  // 7. Mint the login link + snapshot live projections for the summary.
   const [customers, queue, link] = await Promise.all([
     customerCount(tenant.id, STAT_WINDOW_DAYS),
     queueDepth(tenant.id),

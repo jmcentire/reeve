@@ -385,12 +385,11 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
     });
   }
 
-  // Compliance gateway. Wired only when storage is available — the
-  // export and delete flows enumerate R2; without it they'd produce
-  // incomplete results.
-  if (storage) {
-    app.route('/', customerRoutes({ storage }));
-  }
+  // Customers surface. Mounted UNCONDITIONALLY so the roster + a customer
+  // profile are always reachable (viewing needs no object storage). Only the
+  // export/delete flows enumerate R2, so they degrade gracefully (a clear
+  // "not configured" response, never a 404) when storage is absent.
+  app.route('/', customerRoutes(storage ? { storage } : {}));
 
   // Webhooks. Wired only when a telephony adapter is configured —
   // the route would otherwise reject every signature.

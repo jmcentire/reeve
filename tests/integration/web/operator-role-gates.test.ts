@@ -126,6 +126,57 @@ describe('customers.tsx role gate (owner-only compliance gateway)', () => {
   });
 });
 
+describe('customers.tsx list + storage-optional decoupling', () => {
+  it('lists customers for the owner with NO object storage configured', async () => {
+    const tenant = await createTestTenant();
+    const owner = await makeOperator(tenant, 'owner', 'owner');
+    await createCustomer(tenant.id, { displayName: 'Acme Roster' });
+    // customerRoutes() with no storage — the roster + profile must still mount.
+    const app = mount(customerRoutes(), await authFor(tenant, owner));
+
+    const res = await app.request('/operator/customers');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('Acme Roster');
+  });
+
+  it('403s a read_only operator on the customers list', async () => {
+    const tenant = await createTestTenant();
+    await makeOperator(tenant, 'owner', 'owner');
+    const reader = await makeOperator(tenant, 'read_only', 'reader');
+    const app = mount(customerRoutes(), await authFor(tenant, reader));
+
+    const res = await app.request('/operator/customers');
+    expect(res.status).toBe(403);
+  });
+
+  it('serves a customer profile with NO object storage (view decoupled from R2)', async () => {
+    const tenant = await createTestTenant();
+    const owner = await makeOperator(tenant, 'owner', 'owner');
+    const customer = await createCustomer(tenant.id, { displayName: 'Acme View' });
+    const app = mount(customerRoutes(), await authFor(tenant, owner));
+
+    const res = await app.request(`/operator/customers/${customer.id}`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('Acme View');
+    // Storage absent → the export/delete controls are hidden (degraded, not 404).
+    expect(html).not.toContain(`/operator/customers/${customer.id}/export`);
+  });
+
+  it('export + delete degrade to 501 (not 404) when object storage is absent', async () => {
+    const tenant = await createTestTenant();
+    const owner = await makeOperator(tenant, 'owner', 'owner');
+    const customer = await createCustomer(tenant.id, { displayName: 'Acme NoR2' });
+    const app = mount(customerRoutes(), await authFor(tenant, owner));
+
+    const exportRes = await app.request(`/operator/customers/${customer.id}/export`);
+    expect(exportRes.status).toBe(501);
+    const del = await app.request(`/operator/customers/${customer.id}/delete`, { method: 'POST' });
+    expect(del.status).toBe(501);
+  });
+});
+
 describe('tickets.tsx role gate (work-action roles) + owner_id validation', () => {
   it('403s a read_only operator on create, status, and assign', async () => {
     const tenant = await createTestTenant();
