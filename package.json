@@ -14,7 +14,7 @@
     "seed": "tsx src/bin/seed.ts",
     "seed:demo": "tsx src/bin/seed-demo.ts",
     "mock:reeve": "tsx src/testing/openapi-mock.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node ops/scripts/copy-build-assets.mjs",
     "start": "node dist/web/server.js",
     "start:poller": "node dist/bin/poller.js",
     "test": "vitest run --project unit",

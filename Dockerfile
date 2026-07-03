@@ -11,6 +11,9 @@ COPY package.json package-lock.json* ./
 RUN npm ci
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
+# `npm run build` tails with ops/scripts/copy-build-assets.mjs (copies agent
+# prompt .md files into dist/), so the build stage needs ops/ present.
+COPY ops ./ops
 RUN npm run build
 # The built Zen-Garden stylesheet (plan 05) is a committed non-TS asset that
 # tsc does not emit; copy it into dist so server.ts can serve /assets/design.css
@@ -29,6 +32,10 @@ COPY package.json ./
 # server start. Without this, server.ts crashes on
 # bootstrapFirstPartyPlugins → ENOENT for /app/plugins.
 COPY plugins ./plugins
+# Factory identity reads /app/ops/factory/humans.json at runtime
+# (src/factory/identity.ts, ../../ops/factory relative to dist/factory) — tsc
+# doesn't carry it into dist, so ship it explicitly or the factory ENOENTs.
+COPY ops/factory ./ops/factory
 USER reeve
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

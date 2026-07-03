@@ -177,6 +177,24 @@ async function mintLoginLink(args: {
   };
 }
 
+// Mark onboarding COMPLETE so the demo opens straight into the operator console
+// instead of the 8-step setup wizard. The web routes gate on completedAt
+// (src/web/onboarding/routes.tsx); a demo represents an established business, so
+// all 8 steps are recorded done. Idempotent.
+async function markOnboardingComplete(tenantId: TenantId, now: Date): Promise<void> {
+  await withTenant(tenantId, async (client) => {
+    await client.query(
+      `INSERT INTO tenant_onboarding_state (tenant_id, current_step, completed_steps, completed_at)
+         VALUES ($1, 8, ARRAY[1,2,3,4,5,6,7,8]::integer[], $2)
+       ON CONFLICT (tenant_id) DO UPDATE
+         SET current_step = 8,
+             completed_steps = ARRAY[1,2,3,4,5,6,7,8]::integer[],
+             completed_at = COALESCE(tenant_onboarding_state.completed_at, EXCLUDED.completed_at)`,
+      [tenantId, now],
+    );
+  });
+}
+
 // Provision (or reuse) a seeded demo tenant + owner operator and mint a login
 // link. Idempotent by operator email.
 export async function provisionDemoTenant(
@@ -246,7 +264,11 @@ export async function provisionDemoTenant(
     now,
   });
 
-  // 4. Seed the rich corpus INTO this tenant (deterministic).
+  // 4. Mark onboarding complete so the demo opens in the working console, not
+  //    the 8-step setup wizard (the web routes gate on completedAt).
+  await markOnboardingComplete(tenant.id, now);
+
+  // 5. Seed the rich corpus INTO this tenant (deterministic).
   const ctx = buildSeedContext({
     masterSeed,
     index: 0,
