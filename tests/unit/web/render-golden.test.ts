@@ -14,7 +14,7 @@
 // every htmx anchor id lives — renders deterministically.
 //
 // Pages covered by FULL golden snapshot: dashboard, chat, review-queue,
-// witness-inbox, tickets, booking, profile, team, customers.
+// alarms, tickets, booking, profile, team, customers.
 // Every other page's ids are guarded by known-ids.test.ts (source scan).
 
 import { describe, expect, it } from 'vitest';
@@ -25,7 +25,7 @@ import { DashboardPage } from '../../../src/web/operator/dashboard.js';
 import { ReviewQueuePage } from '../../../src/web/operator/review-queue.js';
 import { TeamPage } from '../../../src/web/operator/team.js';
 import { TicketsPage } from '../../../src/web/operator/tickets.js';
-import { WitnessInboxPage } from '../../../src/web/operator/witness-inbox.js';
+import { AlarmsPage } from '../../../src/web/operator/witness-inbox.js';
 import { BookingPage } from '../../../src/web/public/booking.js';
 import { ProfilePage } from '../../../src/web/public/profile.js';
 
@@ -88,7 +88,7 @@ describe('rendered page goldens (post-Shell-migration)', () => {
 
   it('chat', async () => {
     const html = await renderToHtml(
-      ChatPage({ operatorName: 'Ada', operatorRole: 'owner', activeHat: 'operations', turns: [] }),
+      ChatPage({ operatorName: 'Ada', operatorRole: 'owner', turns: [] }),
     );
     expect(html).toContain('https://unpkg.com/htmx.org@2.0.3');
     expect(html).toContain('id="chat-thread"');
@@ -112,14 +112,14 @@ describe('rendered page goldens (post-Shell-migration)', () => {
     await expect(html).toMatchFileSnapshot('./snapshots/review-queue.html');
   });
 
-  it('witness-inbox', async () => {
+  it('alarms', async () => {
     const html = await renderToHtml(
-      WitnessInboxPage({ operatorName: 'Ada', operatorRole: 'owner', decisions: [] }),
+      AlarmsPage({ operatorName: 'Ada', operatorRole: 'owner', decisions: [] }),
     );
-    expect(html).toContain('<title>Witness Inbox — Reeve</title>');
+    expect(html).toContain('<title>Alarms — Reeve</title>');
     // no htmx tag on this page
     expect(html).not.toContain('unpkg.com/htmx');
-    await expect(html).toMatchFileSnapshot('./snapshots/witness-inbox.html');
+    await expect(html).toMatchFileSnapshot('./snapshots/alarms.html');
   });
 
   it('tickets', async () => {

@@ -24,9 +24,7 @@ async function renderToHtml(node: unknown): Promise<string> {
 /** contractId → a thunk that renders its component with a deterministic fixture. */
 const RENDERERS: Readonly<Record<string, () => Promise<string>>> = {
   'chat-thread': () =>
-    renderToHtml(
-      ChatPage({ operatorName: 'Ada', operatorRole: 'owner', activeHat: 'operations', turns: [] }),
-    ),
+    renderToHtml(ChatPage({ operatorName: 'Ada', operatorRole: 'owner', turns: [] })),
   'queue-list': () =>
     renderToHtml(
       ReviewQueuePage({

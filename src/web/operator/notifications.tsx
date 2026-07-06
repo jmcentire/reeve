@@ -24,20 +24,17 @@ import { OperatorHeader } from './page-chrome.js';
 export function notificationsRoutes(): Hono {
   const app = new Hono();
 
-  app.get('/operator/notifications', async (c) => {
+  // The standalone Notifications inbox is retired: it replicated the review
+  // queue's data in a second place. The full-page surface now folds into "To Do"
+  // (/operator/review-queue). Notification PERSISTENCE is untouched — jobs and
+  // the publisher still write rows, and the dashboard bell + mark-read fragments
+  // below still operate on the store. The InboxPage component is kept (the
+  // design-system inbox-section contract pins its #inbox-section anchor); this
+  // route just stops navigating to it as its own surface.
+  app.get('/operator/notifications', (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
-    const items = await listInboxFor(auth.tenantId, {
-      operatorId: auth.operator.id,
-      limit: 50,
-    });
-    return c.html(
-      <InboxPage
-        items={items}
-        operatorName={auth.operator.displayName}
-        operatorRole={auth.operator.role}
-      />,
-    );
+    return c.redirect('/operator/review-queue', 302);
   });
 
   app.get('/operator/notifications/bell', async (c) => {

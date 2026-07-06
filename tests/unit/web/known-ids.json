@@ -1,7 +1,6 @@
 {
-  "_comment": "FROZEN Phase-0 fixture (design-system plan 05). Enumerates every htmx swap-target id and every form-field id across the server-rendered web surface (src/web). The design-shell Phase-1 refactor moves each page's body content VERBATIM into the shared <Shell>, so every id below MUST still be present afterwards. known-ids.test.ts fails if any disappears from source — this is the hard zero-pixel guard, because htmx behavior depends on these ids not changing.",
+  "_comment": "FROZEN Phase-0 fixture (design-system plan 05). Enumerates every htmx swap-target id and every form-field id across the server-rendered web surface (src/web). The design-shell Phase-1 refactor moves each page's body content VERBATIM into the shared <Shell>, so every id below MUST still be present afterwards. known-ids.test.ts fails if any disappears from source — this is the hard zero-pixel guard, because htmx behavior depends on these ids not changing. (2026-07-05: #analyses-thread / analyses-thread removed — the standalone Analyst page it anchored was retired when Analyst folded into the Talk-to-Reeve chat.)",
   "hxTargets": [
-    "#analyses-thread",
     "#chain-status",
     "#chat-thread",
     "#delete-result",
@@ -13,7 +12,6 @@
     "#voice-profile-section"
   ],
   "elementIds": [
-    "analyses-thread",
     "chain-status",
     "chat-thread",
     "dashboard-bell",

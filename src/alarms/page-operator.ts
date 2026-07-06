@@ -55,7 +55,7 @@ export function createEmailAlarmPager(config: EmailAlarmPagerConfig): AlarmPager
   if (recipients.length === 0) {
     throw new Error('alarms: page-operator requires at least one recipient');
   }
-  const inboxUrl = new URL('/operator/witness', config.baseUrl).toString();
+  const inboxUrl = new URL('/operator/alarms', config.baseUrl).toString();
 
   return {
     async page(request): Promise<void> {

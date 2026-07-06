@@ -12,7 +12,6 @@ import { Hono } from 'hono';
 import type { FC } from 'hono/jsx';
 import { runAnalystTurn } from '../../agents/business-analyst.js';
 import type { AgentTransport } from '../../agents/runtime.js';
-import { canSeeFinancials } from '../../domain/operator-authority.js';
 import type { OperatorRole } from '../../domain/types.js';
 import { logger } from '../../observability/logger.js';
 import {
@@ -34,20 +33,19 @@ const ANALYST_ROLES: ReadonlySet<OperatorRole> = new Set(['owner', 'bookkeeper']
 export function analystRoutes(config: AnalystRoutesConfig): Hono {
   const app = new Hono();
 
-  app.get('/operator/analyst', async (c) => {
+  // The standalone Analyst surface is retired: the general "Talk to Reeve" chat
+  // (its finance hat, privilege-scoped) is the single front door for financial
+  // questions, so this page folds into chat. The business-analyst AGENT and the
+  // business_analyses persistence stay intact — POST /turn still records a saved
+  // analysis and the /reports/:id permalink still resolves, so saved analyses
+  // remain reachable (e.g. linked from a chat answer); they are just no longer a
+  // separate navigable surface. Redirect unconditionally: chat is open to every
+  // operator and financial access is gated INSIDE chat by the finance hat
+  // (canOperatorUseHat), not by this route.
+  app.get('/operator/analyst', (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
-    if (!ANALYST_ROLES.has(auth.operator.role)) {
-      return c.html(<NotPermitted role={auth.operator.role} />, 403);
-    }
-    const analyses = await listBusinessAnalyses(auth.tenantId, { limit: 20 });
-    return c.html(
-      <AnalystPage
-        operatorName={auth.operator.displayName}
-        operatorRole={auth.operator.role}
-        analyses={analyses}
-      />,
-    );
+    return c.redirect('/operator/chat', 302);
   });
 
   app.post('/operator/analyst/turn', async (c) => {
@@ -149,52 +147,6 @@ const NotFound: FC = () => (
     </body>
   </html>
 );
-
-interface AnalystPageProps {
-  readonly operatorName: string;
-  readonly operatorRole: OperatorRole;
-  readonly analyses: readonly BusinessAnalysis[];
-}
-
-const AnalystPage: FC<AnalystPageProps> = ({ operatorName, operatorRole, analyses }) => {
-  void canSeeFinancials; // imported for the constraint check; referenced for the lint
-  return (
-    <Shell title="Analyst · Reeve" htmx="1.9.10">
-      <OperatorHeader title="Business analyst" operatorName={operatorName} role={operatorRole} />
-      <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
-        <p class="text-sm text-stone-600">
-          Ask quantitative questions about your business — queue depth, revenue, customer growth,
-          ticket health. Answers are read-only and saved for later reference.
-        </p>
-
-        <section id="analyses-thread" class="mt-6 flex-1">
-          <AnalysesThread analyses={analyses} />
-        </section>
-
-        <form
-          class="mt-4 flex items-end gap-2"
-          hx-post="/operator/analyst/turn"
-          hx-target="#analyses-thread"
-          hx-swap="innerHTML"
-          hx-on--after-request="this.querySelector('textarea').value = ''"
-        >
-          <textarea
-            class="min-h-[3rem] flex-1 resize-y rounded-md border border-stone-300 bg-white p-2 text-sm focus:border-stone-500 focus:outline-none"
-            name="question"
-            placeholder="How are we doing this month? What's in the queue?"
-            required
-          />
-          <button
-            type="submit"
-            class="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-800"
-          >
-            Ask
-          </button>
-        </form>
-      </main>
-    </Shell>
-  );
-};
 
 export const AnalysesThread: FC<{ readonly analyses: readonly BusinessAnalysis[] }> = ({
   analyses,

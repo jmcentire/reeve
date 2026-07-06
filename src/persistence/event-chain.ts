@@ -272,6 +272,52 @@ export async function verifyEventChain(tenantId: TenantId): Promise<VerifyChainR
   });
 }
 
+// A recent audited (chained) event, for the operator-facing chain view. The
+// operator audit-chain page shows this alongside the verification status so
+// "see the chain" is literally possible — not just a pass/fail badge. Read-only;
+// RLS scopes to the current tenant via withTenant. Newest-first by chain_seq,
+// the same total monotonic order getChainHead uses. Pre-chain rows (this_hash='')
+// are excluded — they carry no linkage to display.
+export interface RecentChainEvent {
+  readonly id: string;
+  readonly eventType: string;
+  readonly actor: string;
+  readonly occurredAt: Date;
+  readonly thisHash: string;
+  readonly prevHash: string | null;
+}
+
+export async function listRecentChainEvents(
+  tenantId: TenantId,
+  limit = 20,
+): Promise<RecentChainEvent[]> {
+  return withTenant(tenantId, async (client) => {
+    const result = await client.query<{
+      id: string;
+      event_type: string;
+      actor: string;
+      occurred_at: Date;
+      this_hash: string;
+      prev_hash: string | null;
+    }>(
+      `SELECT id, event_type, actor, occurred_at, this_hash, prev_hash
+         FROM events
+        WHERE this_hash <> ''
+        ORDER BY chain_seq DESC
+        LIMIT $1`,
+      [limit],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      eventType: row.event_type,
+      actor: row.actor,
+      occurredAt: row.occurred_at,
+      thisHash: row.this_hash,
+      prevHash: row.prev_hash,
+    }));
+  });
+}
+
 // Canonical JSON. Sorts object keys alphabetically at every level so
 // the byte sequence is deterministic regardless of whatever order the
 // caller built the object in. Pulled out as a separate function

@@ -58,7 +58,6 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
       <ChatPage
         operatorName={auth.operator.displayName}
         operatorRole={auth.operator.role}
-        activeHat={activeHatFromTurns(turns)}
         turns={turns}
       />,
     );
@@ -72,6 +71,9 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
     const form = await c.req.formData();
     const message = (form.get('message') ?? '').toString().trim();
     if (!message) {
+      // No-JS native submit gets a Post/Redirect/Get back to the full page;
+      // htmx gets just the thread fragment to swap in place.
+      if (!isHtmx(c)) return c.redirect('/operator/chat', 303);
       const turns = await listChatTurns(auth.tenantId, auth.operator.id, {
         direction: 'asc',
         limit: 50,
@@ -149,6 +151,9 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
       });
     }
 
+    // No-JS native submit → Post/Redirect/Get to the full page (the turns are
+    // already persisted); htmx → the thread fragment for an in-place swap.
+    if (!isHtmx(c)) return c.redirect('/operator/chat', 303);
     const turns = await listChatTurns(auth.tenantId, auth.operator.id, {
       direction: 'asc',
       limit: 50,
@@ -159,30 +164,36 @@ export function operatorChatRoutes(config: OperatorChatRoutesConfig): Hono {
   return app;
 }
 
+/** True when the request is an htmx AJAX request (progressive enhancement). */
+function isHtmx(c: { req: { header(name: string): string | undefined } }): boolean {
+  return c.req.header('HX-Request') !== undefined;
+}
+
 export const ChatPage: FC<{
   operatorName: string;
   operatorRole: OperatorRole;
-  activeHat: AgentHat;
   turns: readonly ChatTurn[];
-}> = ({ operatorName, operatorRole, activeHat, turns }) => (
+}> = ({ operatorName, operatorRole, turns }) => (
   <Shell title="Chat · Reeve" htmx="2.0.3" bodyClass="bg-stone-50 text-stone-900 antialiased">
-    <OperatorHeader title="Chat with reeve" operatorName={operatorName} role={operatorRole} />
+    <OperatorHeader title="Talk to Reeve" operatorName={operatorName} role={operatorRole} />
     <main class="mx-auto flex min-h-screen max-w-3xl flex-col px-4 py-6">
       <p class="text-sm text-stone-600">
-        Ask about a customer, look up recent activity, or have a quick conversation about how things
-        are going.
-      </p>
-      <p class="mt-2 inline-flex w-fit rounded-full bg-stone-200 px-3 py-1 text-xs text-stone-700">
-        Active hat: {activeHat}
+        Ask about a customer, look up recent activity, ask how the business is doing, or just have a
+        quick conversation. Reeve figures out what you need — no modes to pick.
       </p>
 
       <section id="chat-thread" class="mt-6 flex-1">
         <ChatThread turns={turns} />
       </section>
 
+      {/* Real no-JS post (method/action) so the composer works with JS off — the
+          route persists the turn and 303-redirects back here (Post/Redirect/Get).
+          htmx enhances the same endpoint to swap just the thread region. */}
       <form
         id="chat-composer"
         class="mt-4 flex items-end gap-2"
+        method="post"
+        action="/operator/chat/turn"
         hx-post="/operator/chat/turn"
         hx-target="#chat-thread"
         hx-swap="innerHTML"

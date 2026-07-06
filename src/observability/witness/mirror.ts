@@ -10,9 +10,10 @@
 // is unavailable or the store throws, the action lifecycle still
 // works — operators can still resolve via the legacy review queue.
 // The dual-write is what enables the migration path: existing
-// operator UI keeps reading the actions table, and we add a
-// /operator/witness inbox that reads witness.listOpen for the
-// canonical view.
+// operator UI keeps reading the actions table via the review queue
+// ("To Do"). (The former /operator/witness inbox that read
+// witness.listOpen has been retired; only the platform alarm-page
+// ack surface at /operator/alarms still reads witness directly.)
 
 import type { Approval } from '@stack/witness';
 import { createWitness } from '@stack/witness';

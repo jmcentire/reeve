@@ -261,10 +261,10 @@ export const ReviewQueuePage: FC<{
   /** The tenant's business name — the "From" on an email proposal. */
   businessName: string;
 }> = ({ actions, operatorName, operatorRole, viewerOperatorId, businessName }) => (
-  <Shell title="Review queue · Reeve" htmx="2.0.3">
+  <Shell title="To Do · Reeve" htmx="2.0.3">
     <PageHeader
       brand="Reeve"
-      title="Review queue"
+      title="To Do"
       context={`Signed in as ${operatorName}`}
       role={formatRole(operatorRole)}
       nav={<BackLink href="/operator/dashboard" label="Dashboard" />}
@@ -273,7 +273,7 @@ export const ReviewQueuePage: FC<{
       {actions.length === 0 ? (
         <EmptyState
           title="Nothing pending in your queue."
-          description="When Reeve drafts an action that needs your call, it appears here to approve or reject. The review queue is the only place an action moves out of pending."
+          description="When Reeve drafts an action that needs your call, it appears here to approve or reject. This is the one place an action moves out of pending."
         />
       ) : (
         <p>{`${actions.length} pending action${actions.length === 1 ? '' : 's'} awaiting your review.`}</p>
@@ -778,7 +778,7 @@ const EditFormPage: FC<{
       title="Edit draft"
       context={`Signed in as ${operatorName}`}
       role={formatRole(operatorRole)}
-      nav={<BackLink href="/operator/review-queue" label="Review queue" />}
+      nav={<BackLink href="/operator/review-queue" label="To Do" />}
     />
     <Page>
       <EditFormCard action={action} />

@@ -121,8 +121,22 @@ describe('GET /operator/notifications/bell', () => {
   });
 });
 
-describe('GET /operator/notifications', () => {
-  it('renders the inbox with a row, then mark-read flips state', async () => {
+describe('GET /operator/notifications (retired surface → To Do)', () => {
+  // The standalone Notifications inbox page folded into the review queue
+  // ("To Do"); the full-page GET now redirects there. Persistence + the
+  // mark-read fragment endpoints below are untouched.
+  it('redirects the full inbox page to the review queue', async () => {
+    const owner = await signUpAndAuthenticate('notif-redirect');
+    const res = await app.request('/operator/notifications', {
+      headers: { Cookie: owner.cookie },
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('/operator/review-queue');
+  });
+});
+
+describe('notification fragments still operate on the store', () => {
+  it('mark-read flips a row to read via the fragment endpoint', async () => {
     const owner = await signUpAndAuthenticate('inbox');
     const inserted = await insertOperatorNotification(owner.tenantId as never, {
       operatorId: owner.operatorId as never,
@@ -130,32 +144,18 @@ describe('GET /operator/notifications', () => {
       title: 'New email reply needs your review',
       body: 'b',
     });
-    const get1 = await app.request('/operator/notifications', {
-      headers: { Cookie: owner.cookie },
-    });
-    expect(get1.status).toBe(200);
-    const html1 = await get1.text();
-    expect(html1).toContain('New email reply needs your review');
-    expect(html1).toContain('mark read');
-
     const post = await app.request(`/operator/notifications/${inserted.id}/read`, {
       method: 'POST',
       headers: { Cookie: owner.cookie },
     });
     expect(post.status).toBe(200);
     const fragment = await post.text();
-    // The row fragment after read shows the read marker.
+    // The row fragment after read shows the read marker, no "mark read" button.
     expect(fragment).toContain('read');
-
-    const get2 = await app.request('/operator/notifications', {
-      headers: { Cookie: owner.cookie },
-    });
-    const html2 = await get2.text();
-    // After re-reading the inbox, no "mark read" buttons remain.
-    expect(html2).not.toContain('mark read');
+    expect(fragment).not.toContain('mark read');
   });
 
-  it('mark-all-read clears every unread row', async () => {
+  it('mark-all-read clears every unread row via the fragment endpoint', async () => {
     const owner = await signUpAndAuthenticate('readall');
     for (let i = 0; i < 3; i += 1) {
       await insertOperatorNotification(owner.tenantId as never, {
@@ -170,11 +170,9 @@ describe('GET /operator/notifications', () => {
       headers: { Cookie: owner.cookie },
     });
     expect(post.status).toBe(200);
-    const get = await app.request('/operator/notifications', {
-      headers: { Cookie: owner.cookie },
-    });
-    const html = await get.text();
-    expect(html).not.toContain('mark read');
+    const fragment = await post.text();
+    // Every row is now read: no per-row "mark read" buttons remain.
+    expect(fragment).not.toContain('mark read');
   });
 });
 

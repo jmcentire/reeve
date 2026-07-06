@@ -7,7 +7,11 @@
 //   - pre-chain rows (this_hash='') are tolerated and skipped
 
 import { afterAll, describe, expect, it } from 'vitest';
-import { computeEventHash, verifyEventChain } from '../../../src/persistence/event-chain.js';
+import {
+  computeEventHash,
+  listRecentChainEvents,
+  verifyEventChain,
+} from '../../../src/persistence/event-chain.js';
 import { appendEvent } from '../../../src/persistence/events.js';
 import { closePool, getPool } from '../../../src/persistence/pool.js';
 import {
@@ -59,6 +63,31 @@ describe('events hash chain', () => {
     expect(result.tamperedReason).toBeNull();
     expect(result.chainedEvents).toBe(3);
     expect(result.preChainEvents).toBe(0);
+  });
+
+  it('listRecentChainEvents returns chained events newest-first with linkage (operator chain view)', async () => {
+    const tenant = await createTestTenant();
+    const a = await appendEvent(tenant.id, { eventType: 'e1', actor: 'system', payload: { x: 1 } });
+    const b = await appendEvent(tenant.id, {
+      eventType: 'e2',
+      actor: 'operator',
+      payload: { x: 2 },
+    });
+    const c = await appendEvent(tenant.id, { eventType: 'e3', actor: 'system', payload: { x: 3 } });
+
+    const recent = await listRecentChainEvents(tenant.id, 20);
+    // Newest first (chain_seq DESC).
+    expect(recent.map((e) => e.id)).toEqual([c.id, b.id, a.id]);
+    // Fields + hash linkage the operator chain view renders.
+    expect(recent[0]?.eventType).toBe('e3');
+    expect(recent[1]?.actor).toBe('operator');
+    expect(recent[0]?.thisHash).toBe(c.thisHash);
+    expect(recent[0]?.prevHash).toBe(b.thisHash);
+    expect(recent[2]?.prevHash).toBeNull();
+
+    // The limit is honored.
+    const limited = await listRecentChainEvents(tenant.id, 2);
+    expect(limited.map((e) => e.id)).toEqual([c.id, b.id]);
   });
 
   it('detects tampering when a payload is mutated post-write', async () => {

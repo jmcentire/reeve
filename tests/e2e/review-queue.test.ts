@@ -73,7 +73,7 @@ describe('review queue end-to-end', () => {
     });
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toMatch(/Review queue/);
+    expect(html).toMatch(/To Do/);
     expect(html).toMatch(/Nothing pending/i);
   });
 

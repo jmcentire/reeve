@@ -178,17 +178,22 @@ function formatRole(role: OperatorRole): string {
     .join(' ');
 }
 
-// The operator's section navigation — real <a> links (no JS). Each link is
-// gated to the roles whose route actually admits them, so no operator is shown
-// a section that would 403 them (no dead-end links): review-queue / tickets /
-// settings / witness admit every role; customers / audit-chain / team /
-// public-profile / integrations / roles are owner-only; analyst is owner +
-// bookkeeper. The route handlers remain the authority; this just keeps the nav
-// honest.
+// The operator's section navigation — real <a> links (no JS). Two front-door
+// surfaces lead the list: "To Do" (the review queue — everything awaiting the
+// operator's call) and "Talk to Reeve" (the general operator↔agent chat). The
+// rest are gated to the roles whose route actually admits them, so no operator
+// is shown a section that would 403 them (no dead-end links): review-queue /
+// chat / tickets / settings admit every role; customers / audit-chain / team /
+// public-profile / integrations / roles are owner-only. The retired surfaces —
+// Witness inbox, Notifications, and Analyst — are intentionally absent: Witness
+// and Notifications fold into To Do, and Analyst folds into Talk to Reeve (its
+// finance hat answers financial questions). The route handlers remain the
+// authority; this just keeps the nav honest.
 function operatorLinks(role: OperatorRole): NavItem[] {
   const isOwner = role === 'owner';
   const items: NavItem[] = [
-    { label: 'Review queue', href: '/operator/review-queue' },
+    { label: 'To Do', href: '/operator/review-queue' },
+    { label: 'Talk to Reeve', href: '/operator/chat' },
     { label: 'Tickets', href: '/operator/tickets' },
   ];
   if (isOwner) {
@@ -198,16 +203,10 @@ function operatorLinks(role: OperatorRole): NavItem[] {
   items.push({ label: 'Settings', href: '/operator/settings' });
   if (isOwner) {
     items.push({ label: 'Team', href: '/operator/team' });
-  }
-  if (isOwner || role === 'bookkeeper') {
-    items.push({ label: 'Analyst', href: '/operator/analyst' });
-  }
-  if (isOwner) {
     items.push({ label: 'Public profile', href: '/operator/settings/public-profile' });
     items.push({ label: 'Integrations', href: '/operator/integrations' });
     items.push({ label: 'Roles', href: '/operator/roles' });
   }
-  items.push({ label: 'Witness inbox', href: '/operator/witness' });
   return items;
 }
 

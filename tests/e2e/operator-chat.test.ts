@@ -94,7 +94,7 @@ describe('operator chat HTTP', () => {
     });
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain('Chat with reeve');
+    expect(html).toContain('Talk to Reeve');
     expect(html).toContain('No messages yet');
   });
 
@@ -113,6 +113,9 @@ describe('operator chat HTTP', () => {
       headers: {
         Cookie: op.cookie,
         'Content-Type': 'application/x-www-form-urlencoded',
+        // htmx path: return the thread fragment for an in-place swap. (The no-JS
+        // native-submit path is a Post/Redirect/Get, covered separately below.)
+        'HX-Request': 'true',
       },
       body: new URLSearchParams({ message: 'How are things looking?' }),
     });
@@ -130,6 +133,37 @@ describe('operator chat HTTP', () => {
     expect(afterHtml).toContain('Things look quiet');
   });
 
+  it('works with JS off: a native submit (no HX-Request) persists the turn and 303-redirects to the page', async () => {
+    const op = await signUpAndAuthenticate('nojs');
+    transport.responses = [
+      {
+        toolUses: [],
+        text: 'Sure — the queue is empty.',
+        stopReason: 'end_turn',
+        usage: { inputTokens: 5, outputTokens: 5 },
+      },
+    ];
+    // No 'HX-Request' header — simulates the browser's native <form> POST when
+    // htmx is unavailable. The composer form carries method="post"/action, so the
+    // turn is persisted and the route redirects back to the full page (PRG).
+    const res = await app.request('/operator/chat/turn', {
+      method: 'POST',
+      headers: {
+        Cookie: op.cookie,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ message: 'is the queue empty?' }),
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('Location')).toBe('/operator/chat');
+
+    // Following the redirect shows both the operator turn and the agent reply.
+    const after = await app.request('/operator/chat', { headers: { Cookie: op.cookie } });
+    const afterHtml = await after.text();
+    expect(afterHtml).toContain('is the queue empty?');
+    expect(afterHtml).toContain('Sure — the queue is empty.');
+  });
+
   it('an empty submission returns the current thread without invoking the agent', async () => {
     const op = await signUpAndAuthenticate('empty-sub');
     const beforeCalls = transport.calls.length;
@@ -138,6 +172,9 @@ describe('operator chat HTTP', () => {
       headers: {
         Cookie: op.cookie,
         'Content-Type': 'application/x-www-form-urlencoded',
+        // htmx path: return the thread fragment for an in-place swap. (The no-JS
+        // native-submit path is a Post/Redirect/Get, covered separately below.)
+        'HX-Request': 'true',
       },
       body: new URLSearchParams({ message: '   ' }),
     });
@@ -206,6 +243,9 @@ describe('operator chat HTTP', () => {
       headers: {
         Cookie: op.cookie,
         'Content-Type': 'application/x-www-form-urlencoded',
+        // htmx path: return the thread fragment for an in-place swap. (The no-JS
+        // native-submit path is a Post/Redirect/Get, covered separately below.)
+        'HX-Request': 'true',
       },
       body: new URLSearchParams({ message: "show me bob's account" }),
     });
@@ -235,6 +275,8 @@ describe('operator chat HTTP', () => {
         headers: {
           Cookie: op.cookie,
           'Content-Type': 'application/x-www-form-urlencoded',
+          // htmx path: the failure system-turn comes back in the thread fragment.
+          'HX-Request': 'true',
         },
         body: new URLSearchParams({ message: 'will fail' }),
       });

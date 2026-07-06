@@ -1,9 +1,13 @@
-// SEQ5 — the /operator/witness inbox must be tenant-scoped. witness_decisions
-// is a GLOBAL (non-RLS) table and mirror.ts mirrors EVERY tenant's pending
-// action into it, so authorizing reads by ROLE alone leaks every tenant's open
-// decisions to any operator holding the role. These tests pin the fix: a normal
-// operator sees only their own tenant's decisions, while the deliberate
-// platform-admin alarm-page path stays cross-tenant.
+// The general /operator/witness inbox is RETIRED (the two-surface operator-UI
+// collapse): it only ever mirrored reeve.action.review decisions and linked back
+// to the review queue, so it now redirects — a platform admin to /operator/alarms
+// (so old P1-alarm email links resolve), everyone else to /operator/review-queue
+// ("To Do"). The former SEQ5 cross-tenant leak (review decisions listed by role
+// alone) is therefore closed by construction: review decisions are no longer
+// listed on any operator surface here. The ONE remaining capability — acknowledging
+// a platform alarm page (kind reeve.alarm.page, PLATFORM-scoped, no tenant_id) —
+// lives on the platform-admin-only /operator/alarms surface, which lists ONLY
+// alarm-page decisions and is closed to non-admins.
 //
 // Real Postgres, no DB mocks: operators, sessions, and witness decisions are
 // created for real against the pg-backed DecisionStore the route reads.
@@ -137,52 +141,78 @@ async function openAlarmPageDecision(): Promise<string> {
 
 const idPrefix = (id: string) => id.slice(0, 8);
 
-describe('GET /operator/witness is tenant-scoped (SEQ5)', () => {
-  it('hides another tenant open decision from a normal operator', async () => {
+describe('/operator/witness redirects; /operator/alarms is the platform-admin ack surface', () => {
+  it('redirects a normal operator from /operator/witness to their To Do queue', async () => {
     const tenantA = await createTestTenant('tenantA');
-    const tenantB = await createTestTenant('tenantB');
     const opA = await makeOperator(tenantA, 'owner');
-
-    const ownDecision = await openReviewDecision(tenantA.id);
-    const foreignDecision = await openReviewDecision(tenantB.id);
-
     const res = await mount(await authFor(tenantA, opA)).request('/operator/witness');
-    expect(res.status).toBe(200);
-    const body = await res.text();
-
-    expect(body).toContain(idPrefix(ownDecision));
-    expect(body).not.toContain(idPrefix(foreignDecision));
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('/operator/review-queue');
   });
 
-  it('keeps the platform-admin alarm-page path cross-tenant while still scoping reviews', async () => {
+  it('redirects a platform admin from /operator/witness to /operator/alarms', async () => {
     const tenantA = await createTestTenant('tenantA');
-    const tenantB = await createTestTenant('tenantB');
+    const admin = await makeOperator(tenantA, 'owner', PLATFORM_ADMIN_EMAIL);
+    const res = await mount(await authFor(tenantA, admin)).request('/operator/witness');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('/operator/alarms');
+  });
+
+  it('shows a platform admin the open alarm page — and never a review decision — on /operator/alarms', async () => {
+    const tenantA = await createTestTenant('tenantA');
     const admin = await makeOperator(tenantA, 'owner', PLATFORM_ADMIN_EMAIL);
 
-    const ownReview = await openReviewDecision(tenantA.id);
-    const foreignReview = await openReviewDecision(tenantB.id);
     const alarmPage = await openAlarmPageDecision();
+    // A review decision (ordinary tenant work) must never surface on the alarm
+    // surface — the kind filter keeps it out even though the admin holds a role.
+    const review = await openReviewDecision(tenantA.id);
 
-    const res = await mount(await authFor(tenantA, admin)).request('/operator/witness');
+    const res = await mount(await authFor(tenantA, admin)).request('/operator/alarms');
     expect(res.status).toBe(200);
     const body = await res.text();
-
-    // Platform-global alarm page: still visible cross-tenant to the admin.
     expect(body).toContain(idPrefix(alarmPage));
-    // Own-tenant review: visible.
-    expect(body).toContain(idPrefix(ownReview));
-    // Foreign-tenant review: still scoped out, even for a platform admin.
-    expect(body).not.toContain(idPrefix(foreignReview));
+    expect(body).toContain('Acknowledge alarm');
+    expect(body).not.toContain(idPrefix(review));
   });
 
-  it('does not show a non-admin the alarm-page decision at all', async () => {
+  it('bounces a non-admin off /operator/alarms without disclosing the alarm', async () => {
     const tenantA = await createTestTenant('tenantA');
     const opA = await makeOperator(tenantA, 'owner');
+    const alarmPage = await openAlarmPageDecision();
+
+    const res = await mount(await authFor(tenantA, opA)).request('/operator/alarms');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('/operator/review-queue');
+    // Followed no-render: the redirect body must not carry the alarm id either.
+    expect(await res.text()).not.toContain(idPrefix(alarmPage));
+  });
+
+  it('lets a platform admin acknowledge an alarm page; a non-admin gets 404', async () => {
+    const tenantA = await createTestTenant('tenantA');
+    const admin = await makeOperator(tenantA, 'owner', PLATFORM_ADMIN_EMAIL);
+    // A second operator in the same tenant must NOT be an owner
+    // (operators_one_owner_per_tenant); a journeyman is a fine non-admin here.
+    const opA = await makeOperator(tenantA, 'journeyman');
 
     const alarmPage = await openAlarmPageDecision();
 
-    const res = await mount(await authFor(tenantA, opA)).request('/operator/witness');
-    const body = await res.text();
-    expect(body).not.toContain(idPrefix(alarmPage));
+    // Non-admin cannot acknowledge — 404, existence not disclosed.
+    const denied = await mount(await authFor(tenantA, opA)).request(
+      `/operator/alarms/${alarmPage}/acknowledge`,
+      { method: 'POST' },
+    );
+    expect(denied.status).toBe(404);
+
+    // Platform admin acknowledges → redirect back to the alarm surface.
+    const ack = await mount(await authFor(tenantA, admin)).request(
+      `/operator/alarms/${alarmPage}/acknowledge`,
+      { method: 'POST' },
+    );
+    expect(ack.status).toBe(302);
+    expect(ack.headers.get('Location')).toBe('/operator/alarms');
+
+    // Now resolved: it no longer appears among the open alarms.
+    const after = await mount(await authFor(tenantA, admin)).request('/operator/alarms');
+    expect(await after.text()).not.toContain(idPrefix(alarmPage));
   });
 });

@@ -105,8 +105,10 @@ describe('design-shell inventory (Phase-0 → Phase-1 delta)', () => {
       'src/web/operator/settings.tsx': ['htmx="1.9.10"'],
       'src/web/operator/public-profile.tsx': ['htmx="1.9.10"'],
       'src/web/operator/customers.tsx': ['htmx="2.0.3"'],
+      // analyst.tsx: the standalone Analyst page is retired (GET redirects to
+      // /operator/chat); only the saved-analysis permalink (ReportPage) remains.
+      'src/web/operator/analyst.tsx': ['htmx={false}'],
       // multi-page files carry more than one htmx choice:
-      'src/web/operator/analyst.tsx': ['htmx="1.9.10"', 'htmx={false}'],
       'src/web/operator/integrations.tsx': ['htmx={false}'],
       'src/web/operator/tickets.tsx': ['htmx="2.0.3"', 'htmx={false}'],
       'src/web/public/booking.tsx': ['htmx={false}'],

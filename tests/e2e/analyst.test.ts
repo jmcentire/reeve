@@ -115,31 +115,21 @@ async function loginAs(email: string): Promise<string> {
   return `${mustBeDefined(m?.[1])}=${mustBeDefined(m?.[2])}`;
 }
 
-describe('GET /operator/analyst', () => {
-  it('owner can open the analyst page', async () => {
+describe('GET /operator/analyst (folded into Talk to Reeve)', () => {
+  // The standalone Analyst surface is retired: the general chat's finance hat
+  // (privilege-scoped) is the single front door for financial questions. The
+  // page redirects to /operator/chat for EVERY role — access to financials is
+  // gated INSIDE chat by the finance hat (canOperatorUseHat), not by this route.
+  it('owner is redirected to /operator/chat', async () => {
     const owner = await signUpAndAuthenticate('analyst-own');
     const res = await app.request('/operator/analyst', {
       headers: { Cookie: owner.cookie },
     });
-    expect(res.status).toBe(200);
-    expect(await res.text()).toContain('Business analyst');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('/operator/chat');
   });
 
-  it('bookkeeper can open the analyst page', async () => {
-    const owner = await signUpAndAuthenticate('analyst-book-owner');
-    const bookkeeperEmail = uniq('bookkeeper');
-    await createOperator(owner.tenantId as never, {
-      email: bookkeeperEmail,
-      displayName: 'Book',
-      status: 'active',
-      role: 'bookkeeper',
-    });
-    const cookie = await loginAs(bookkeeperEmail);
-    const res = await app.request('/operator/analyst', { headers: { Cookie: cookie } });
-    expect(res.status).toBe(200);
-  });
-
-  it('journeyman is refused with 403', async () => {
+  it('a non-eligible role is also redirected (financials are gated inside chat)', async () => {
     const owner = await signUpAndAuthenticate('analyst-jay-owner');
     const jayEmail = uniq('jay');
     await createOperator(owner.tenantId as never, {
@@ -150,22 +140,8 @@ describe('GET /operator/analyst', () => {
     });
     const cookie = await loginAs(jayEmail);
     const res = await app.request('/operator/analyst', { headers: { Cookie: cookie } });
-    expect(res.status).toBe(403);
-    expect(await res.text()).toContain('owner-or-bookkeeper');
-  });
-
-  it('apprentice is refused with 403', async () => {
-    const owner = await signUpAndAuthenticate('analyst-app-owner');
-    const appEmail = uniq('app');
-    await createOperator(owner.tenantId as never, {
-      email: appEmail,
-      displayName: 'App',
-      status: 'active',
-      role: 'apprentice',
-    });
-    const cookie = await loginAs(appEmail);
-    const res = await app.request('/operator/analyst', { headers: { Cookie: cookie } });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('/operator/chat');
   });
 });
 
@@ -196,11 +172,14 @@ describe('POST /operator/analyst/turn', () => {
     expect(fragment).toContain('How big is the queue?');
     expect(fragment).toContain('Queue is empty.');
 
-    // Index reload shows the same.
-    const get = await app.request('/operator/analyst', {
+    // The saved analysis stays reachable via its permalink (the standalone
+    // Analyst index is retired — GET /operator/analyst now redirects into chat).
+    const permalink = fragment.match(/\/operator\/analyst\/reports\/[A-Za-z0-9-]+/)?.[0];
+    const report = await app.request(mustBeDefined(permalink, 'permalink'), {
       headers: { Cookie: owner.cookie },
     });
-    expect(await get.text()).toContain('Queue is empty.');
+    expect(report.status).toBe(200);
+    expect(await report.text()).toContain('Queue is empty.');
   });
 
   it('refuses the POST for a non-eligible role with 403', async () => {

@@ -1,13 +1,20 @@
-// /operator/witness — canonical inbox for human-in-the-loop
-// decisions across the Exemplar stack. Reeve's existing review
-// queue (/operator/review-queue) shows just Reeve actions; this
-// surface aggregates ALL open witness decisions for kinds Reeve
-// participates in.
+// src/web/operator/witness-inbox.tsx — repurposed to the minimal alarm-page
+// acknowledgment surface after the two-surface operator-UI collapse.
 //
-// Phase 2F migration target: when other Exemplar consumers (scram
-// confirmations, covenant policy approvals, signet rule changes)
-// also use witness, those decisions surface here too. Today the
-// only kind is reeve.action.review (mirrored from createAction).
+// The old general witness inbox (/operator/witness) is retired. It only ever
+// mirrored reeve.action.review decisions and linked BACK to the review queue —
+// pure redundancy with "To Do". So GET /operator/witness now redirects: a
+// platform admin lands on the alarm-ack surface (so pre-change P1-alarm email
+// links, which pointed at /operator/witness, still resolve); every other
+// operator lands on their To Do queue (/operator/review-queue).
+//
+// The ONE capability the inbox had that the review queue lacks — acknowledging a
+// platform P1 alarm page (kind reeve.alarm.page, role reeve_platform_admin) —
+// lives on at /operator/alarms. Alarm-page decisions are PLATFORM-scoped (no
+// tenant_id, only a platform admin is ever authorized), NOT per-tenant, so they
+// are deliberately NOT folded into the tenant-scoped To Do queue and this surface
+// is kept OUT of the primary operator nav. Witness persistence + stores are
+// untouched: mirror.ts still mirrors and the alarm pager still opens decisions.
 
 import { createWitness, getStore } from '@stack/witness';
 import type { Decision } from '@stack/witness';
@@ -33,32 +40,42 @@ function getWitness(): ReturnType<typeof createWitness> {
 export function witnessInboxRoutes(): Hono {
   const app = new Hono();
 
-  app.get('/operator/witness', async (c) => {
+  // Retired surface. Old links (bookmarks, and pre-change P1-alarm emails that
+  // pointed at /operator/witness) must not 404. Platform admins go to the alarm
+  // ack surface; every other operator goes to their To Do queue.
+  app.get('/operator/witness', (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
+    if (isPlatformAdminEmail(auth.operator.email)) return c.redirect('/operator/alarms', 302);
+    return c.redirect('/operator/review-queue', 302);
+  });
+
+  // Minimal alarm-page acknowledgment surface. Platform-admin only (a non-admin
+  // is bounced to their To Do queue — the surface's existence is not disclosed).
+  // Lists OPEN reeve.alarm.page decisions, each with an Acknowledge action.
+  app.get('/operator/alarms', async (c) => {
+    const auth = requireAuth(c);
+    if (auth instanceof Response) return auth;
+    if (!isPlatformAdminEmail(auth.operator.email)) {
+      return c.redirect('/operator/review-queue', 302);
+    }
     const witness = getWitness();
-    const isPlatformAdmin = isPlatformAdminEmail(auth.operator.email);
-    const roles = [auth.operator.role, ...(isPlatformAdmin ? [ALARM_PAGE_WITNESS_ROLE] : [])];
-    const open = await witness.listOpen(roles);
-    // SEQ5: witness_decisions is a GLOBAL (non-RLS) table and mirror.ts mirrors
-    // EVERY tenant's pending action into it, so listOpen(role) alone leaks other
-    // tenants' open decisions to any operator holding the role. Scope the normal
-    // per-operator inbox to the caller's tenant before rendering.
-    const scoped = scopeWitnessDecisions({
-      decisions: open,
-      tenantId: auth.tenantId,
-      isPlatformAdmin,
-    });
+    const open = await witness.listOpen([ALARM_PAGE_WITNESS_ROLE]);
+    // Belt-and-suspenders: alarm pages are platform-global (no tenant_id) and
+    // only a platform admin is ever handed ALARM_PAGE_WITNESS_ROLE, so listOpen
+    // already returns only their alarm pages — filter to the kind anyway so a
+    // future role reuse can never leak a different decision kind here.
+    const alarms = open.filter((decision) => decision.kind === ALARM_PAGE_WITNESS_KIND);
     return c.html(
-      <WitnessInboxPage
+      <AlarmsPage
         operatorName={auth.operator.displayName}
         operatorRole={auth.operator.role}
-        decisions={scoped}
+        decisions={alarms}
       />,
     );
   });
 
-  app.post('/operator/witness/:id/acknowledge', async (c) => {
+  app.post('/operator/alarms/:id/acknowledge', async (c) => {
     const auth = requireAuth(c);
     if (auth instanceof Response) return auth;
     if (!isPlatformAdminEmail(auth.operator.email)) return c.json({ error: 'not_found' }, 404);
@@ -77,73 +94,42 @@ export function witnessInboxRoutes(): Hono {
       decisionId: decision.id,
       operator: auth.operator.id,
       answer: { decision: 'approved', acknowledgement: true },
-      rationale: 'alarm acknowledged from Reeve Witness inbox',
+      rationale: 'alarm acknowledged from Reeve alarm surface',
     });
-    return c.redirect('/operator/witness');
+    return c.redirect('/operator/alarms', 302);
   });
 
   return app;
 }
 
-// Tenant-scope the witness inbox (SEQ5). The normal per-operator inbox is
-// restricted to decisions belonging to the caller's own tenant. The ONE
-// deliberate cross-tenant path — platform-admin alarm pages — stays intact:
-// those decisions are platform-global (no tenant_id) and a platform admin must
-// see every tenant's page. Exported so the invariant is unit-testable.
-export function scopeWitnessDecisions(args: {
-  readonly decisions: ReadonlyArray<Decision>;
-  readonly tenantId: string;
-  readonly isPlatformAdmin: boolean;
-}): Decision[] {
-  return args.decisions.filter((decision) => {
-    if (decision.kind === ALARM_PAGE_WITNESS_KIND) {
-      // Platform-global alarm pages: the authorized cross-tenant case. Only a
-      // platform admin is ever handed ALARM_PAGE_WITNESS_ROLE (so only they
-      // receive this kind from listOpen); keep it visible to them regardless of
-      // tenant. Belt-and-suspenders: re-check the admin flag here.
-      return args.isPlatformAdmin;
-    }
-    // Every other decision (today: reeve.action.review) is tenant-scoped.
-    // mirror.ts writes the owning tenant into input.tenant_id.
-    return decisionTenantId(decision) === args.tenantId;
-  });
-}
-
-function decisionTenantId(decision: Decision): string | null {
-  const input = decision.input;
-  if (input === null || typeof input !== 'object') return null;
-  const value = (input as Record<string, unknown>).tenant_id;
-  return typeof value === 'string' ? value : null;
-}
-
-export const WitnessInboxPage: FC<{
+export const AlarmsPage: FC<{
   readonly operatorName: string;
   readonly operatorRole: OperatorRole;
   readonly decisions: ReadonlyArray<Decision>;
 }> = (props) => (
-  <Shell title="Witness Inbox — Reeve" htmx={false}>
+  <Shell title="Alarms — Reeve" htmx={false}>
     <OperatorHeader
-      title="Witness inbox"
+      title="Alarm pages"
       operatorName={props.operatorName}
       role={props.operatorRole}
     />
     <main class="mx-auto max-w-4xl p-8">
       <p class="text-stone-600 mb-6">
-        Decisions awaiting human resolution across the stack.{' '}
+        Platform P1 alarm pages awaiting acknowledgment.{' '}
         {props.decisions.length === 0
           ? 'Nothing pending right now.'
-          : `${props.decisions.length} open decision${props.decisions.length === 1 ? '' : 's'}.`}
+          : `${props.decisions.length} open alarm${props.decisions.length === 1 ? '' : 's'}.`}
       </p>
 
       {props.decisions.length === 0 ? (
         <div class="rounded border border-stone-200 bg-white p-6 text-sm text-stone-600">
-          All clear. New decisions will surface here when an agent proposes a sensitive action or
-          another stack component asks for human approval.
+          All clear. A page shows up here when an alarm fires and the pager opens a decision for a
+          platform admin to acknowledge.
         </div>
       ) : (
         <ul class="space-y-3">
           {props.decisions.map((d) => (
-            <DecisionCard key={d.id} decision={d} />
+            <AlarmCard key={d.id} decision={d} />
           ))}
         </ul>
       )}
@@ -151,7 +137,7 @@ export const WitnessInboxPage: FC<{
   </Shell>
 );
 
-const DecisionCard: FC<{ readonly decision: Decision }> = ({ decision }) => {
+const AlarmCard: FC<{ readonly decision: Decision }> = ({ decision }) => {
   const created = new Date(decision.createdAt);
   const timeoutAt = new Date(decision.timeoutAt);
   const overdue = timeoutAt.getTime() < Date.now();
@@ -165,37 +151,15 @@ const DecisionCard: FC<{ readonly decision: Decision }> = ({ decision }) => {
       <p class="text-sm text-stone-700 mb-2">{inputSummary}</p>
       <div class="flex items-center gap-3 text-xs text-stone-500">
         <span>id: {decision.id.slice(0, 8)}…</span>
-        <span>roles: {decision.authorizedRoles.join(', ')}</span>
         <span class={overdue ? 'text-red-700' : ''}>
           {overdue ? 'overdue' : `expires ${timeoutAt.toLocaleString()}`}
         </span>
-        {decision.requiresTwoPerson ? (
-          <span class="bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">two-person</span>
-        ) : null}
-        {decision.firstOperator ? (
-          <span class="bg-sky-100 text-sky-800 px-1.5 py-0.5 rounded">first answer in</span>
-        ) : null}
       </div>
-      {decision.kind === 'reeve.action.review' ? (
-        <div class="mt-3">
-          <a
-            href={`/operator/review-queue#action-${(decision.input as { action_id?: string })?.action_id ?? ''}`}
-            class="text-sm text-stone-900 underline"
-          >
-            Open in review queue →
-          </a>
-        </div>
-      ) : null}
-      {decision.kind === ALARM_PAGE_WITNESS_KIND ? (
-        <form method="post" action={`/operator/witness/${decision.id}/acknowledge`} class="mt-3">
-          <button
-            type="submit"
-            class="rounded bg-red-700 px-3 py-1.5 text-sm font-medium text-white"
-          >
-            Acknowledge alarm
-          </button>
-        </form>
-      ) : null}
+      <form method="post" action={`/operator/alarms/${decision.id}/acknowledge`} class="mt-3">
+        <button type="submit" class="rounded bg-red-700 px-3 py-1.5 text-sm font-medium text-white">
+          Acknowledge alarm
+        </button>
+      </form>
     </li>
   );
 };
@@ -203,9 +167,9 @@ const DecisionCard: FC<{ readonly decision: Decision }> = ({ decision }) => {
 function summarizeInput(input: unknown): string {
   if (input === null || typeof input !== 'object') return String(input);
   const obj = input as Record<string, unknown>;
-  if (typeof obj.action_type === 'string') {
-    const review = obj.review_class ? ` (${obj.review_class})` : '';
-    return `${String(obj.action_type)}${review}`;
+  if (typeof obj.alarm_id === 'string') {
+    const description = typeof obj.description === 'string' ? `: ${obj.description}` : '';
+    return `${obj.alarm_id}${description}`;
   }
   const keys = Object.keys(obj).slice(0, 3);
   return keys.map((k) => `${k}: ${String(obj[k])}`).join(' · ');
