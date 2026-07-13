@@ -3,14 +3,14 @@
 // operator console populated with realistic sample data.
 //
 // Usage:
-//   npm run seed:demo -- [--archetype plumbing|therapy|salon|…]
+//   npm run seed:demo -- [--archetype hvac|plumbing|therapy|salon|…]
 //                        [--email <addr>] [--base-url <url>]
 //                        [--seed <master>] [--confirm-prod]
 //
 // Examples:
-//   npm run seed:demo -- --archetype plumbing
+//   npm run seed:demo -- --archetype hvac
 //   npm run seed:demo -- --archetype therapy --email demo@acme.test
-//   npm run seed:demo -- --archetype salon --base-url https://app.reeve.tools --confirm-prod
+//   npm run seed:demo -- --archetype hvac --base-url https://app.reeve.tools --confirm-prod
 //
 // What it prints: a SUMMARY (tenant id, operator email, corpus row counts) plus
 // the full clickable LOGIN URL — the demo link. The login URL carries a
@@ -30,7 +30,8 @@ process.env.DATABASE_URL =
   process.env.DATABASE_URL ??
   'postgres://reeve:reeve_dev_password@localhost:5432/reeve_test?sslmode=disable';
 
-const DEFAULT_ARCHETYPE = 'plumbing';
+// The flagship demo is a Texas-based HVAC shop (Jeremy, 2026-07-08).
+const DEFAULT_ARCHETYPE = 'hvac';
 // Sensible public default so a plain run prints a real-looking link; overridden
 // by --base-url or REEVE_BASE_URL. This is only a display string — no request is
 // made against it here.

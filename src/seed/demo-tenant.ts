@@ -198,6 +198,71 @@ async function markOnboardingComplete(tenantId: TenantId, now: Date): Promise<vo
   });
 }
 
+// Per-archetype ticket copy so the demo's open tickets read like the actual
+// business. Archetypes without bespoke copy get plausible generic trade copy.
+function demoTicketCopy(archetype: string): readonly Omit<CreateTicketArgs, 'customerId'>[] {
+  switch (archetype) {
+    case 'hvac':
+      // The flagship demo: a Texas HVAC shop in summer.
+      return [
+        {
+          title: 'Send the quote for the new AC condenser',
+          description:
+            'Customer asked for a written estimate on replacing their condenser — send it and confirm install timing.',
+          priority: 'medium',
+        },
+        {
+          title: 'Return this morning’s missed call — AC blowing warm air',
+          description:
+            'Voicemail says the AC is blowing warm air. Call back before the afternoon heat; likely same-day emergency.',
+          priority: 'urgent',
+        },
+        {
+          title: 'Schedule the fall furnace tune-ups',
+          description:
+            'Maintenance-contract customers are due for seasonal tune-ups — start booking the route.',
+          priority: 'medium',
+        },
+      ];
+    case 'plumbing':
+      return [
+        {
+          title: 'Follow up on the water-heater quote',
+          description: 'Customer asked for a written estimate — send it and confirm timing.',
+          priority: 'medium',
+        },
+        {
+          title: 'Reschedule the Tuesday afternoon visit',
+          description: 'Customer wants to move to later in the week — check the calendar.',
+          priority: 'high',
+        },
+        {
+          title: 'Return this morning’s missed call',
+          description: 'Voicemail about a recurring drain issue — call the customer back.',
+          priority: 'medium',
+        },
+      ];
+    default:
+      return [
+        {
+          title: 'Send the written estimate the customer asked for',
+          description: 'Customer requested a written quote — send it and confirm timing.',
+          priority: 'medium',
+        },
+        {
+          title: 'Reschedule this week’s visit',
+          description: 'Customer asked to move their appointment — check the calendar.',
+          priority: 'high',
+        },
+        {
+          title: 'Return this morning’s missed call',
+          description: 'Voicemail from a customer — call them back.',
+          priority: 'medium',
+        },
+      ];
+  }
+}
+
 // Populate the AUXILIARY operator surfaces so a demo lands on populated pages,
 // not empty ones: the public profile (tagline / services / FAQs), business hours
 // + public contact, and a few open support tickets linked to seeded customers.
@@ -215,26 +280,10 @@ async function seedDemoSurfaces(spec: {
     contactPhone: '+1 (555) 010-2000',
   });
   const customers = await listCustomers(spec.tenantId);
-  const tickets: CreateTicketArgs[] = [
-    {
-      title: 'Follow up on the water-heater quote',
-      description: 'Customer asked for a written estimate — send it and confirm timing.',
-      priority: 'medium',
-      ...(customers[0] ? { customerId: toCustomerId(customers[0].id) } : {}),
-    },
-    {
-      title: 'Reschedule the Tuesday afternoon visit',
-      description: 'Customer wants to move to later in the week — check the calendar.',
-      priority: 'high',
-      ...(customers[1] ? { customerId: toCustomerId(customers[1].id) } : {}),
-    },
-    {
-      title: 'Return this morning’s missed call',
-      description: 'Voicemail about a recurring drain issue — call the customer back.',
-      priority: 'medium',
-      ...(customers[2] ? { customerId: toCustomerId(customers[2].id) } : {}),
-    },
-  ];
+  const tickets: CreateTicketArgs[] = demoTicketCopy(spec.archetype).map((copy, i) => {
+    const customer = customers[i];
+    return { ...copy, ...(customer ? { customerId: toCustomerId(customer.id) } : {}) };
+  });
   for (const ticket of tickets) {
     await createTicket(spec.tenantId, ticket);
   }
@@ -291,8 +340,10 @@ export async function provisionDemoTenant(
   }
 
   // 1. Fresh, fully-wired demo tenant so the console works end-to-end.
+  //    The flagship demo is a Texas-based business, so Central time.
   const tenant = await createTenant({
     name: `Demo — ${label}`,
+    timezone: 'America/Chicago',
     status: 'active',
     provisioningState: 'ready',
     billingState: 'active',

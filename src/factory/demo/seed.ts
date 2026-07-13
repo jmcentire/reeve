@@ -24,7 +24,8 @@ import type { SeedTenantResult } from '../../seed/types.js';
 export const DEMO_MASTER_SEED = 'reeve-factory-demo:v1';
 // The minimal deterministic corpus (one recent inquiry + one pending reply).
 export const DEFAULT_DEMO_GENERATOR = 'cold-start';
-export const DEFAULT_DEMO_ARCHETYPE = 'general_services';
+// The flagship demo vertical is Texas-based HVAC (Jeremy, 2026-07-08).
+export const DEFAULT_DEMO_ARCHETYPE = 'hvac';
 
 export interface SeedDemoOptions {
   // Which registered seed generator to run. Default: the minimal 'cold-start'.
