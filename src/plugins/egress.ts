@@ -17,7 +17,8 @@
 //   - TLS pinning. Out of scope for v0.5; hostname matches go to
 //     whatever IP DNS resolves to.
 
-import { isBlockedHostname } from '../domain/net-guard.js';
+import { lookup } from 'node:dns/promises';
+import { classifyAddress, firstBlockedAddress, isBlockedHostname } from '../domain/net-guard.js';
 import type { TenantId } from '../domain/types.js';
 import { logger } from '../observability/logger.js';
 import { appendEvent } from '../persistence/events.js';
@@ -28,10 +29,53 @@ import { getLoadedPlugin } from './loader.js';
 // domain/ (not the adapters SSRF fetch wrapper) and runs its own manual
 // redirect loop, because the allowlist check is plugin-specific: a
 // generic SSRF-safe fetch permits any public host, which would defeat
-// the manifest's egress allowlist. Each hop re-checks the allowlist AND
-// the internal-address guard.
+// the manifest's egress allowlist. Each hop re-checks three gates, in
+// order:
+//   1. the manifest egress allowlist (host must be declared);
+//   2. the SYNTACTIC internal-address guard (isBlockedHostname) — blocks
+//      known-internal names + any host that is itself a blocked IP literal;
+//   3. the RESOLVE-THEN-CHECK guard — resolves the host's A/AAAA records
+//      and blocks if ANY resolves into a private/link-local/loopback/
+//      metadata range. This is what stops an allowlisted DNS NAME that
+//      points at an internal IP (the literal guard alone cannot see that).
+//
+// TOCTOU / DNS-rebinding residual (documented honestly): the resolve gate
+// and the subsequent fetch() are two independent resolutions. The pure
+// in-process path here hands the hostname STRING to the platform fetch
+// (undici), which re-resolves at connect time — a rebinding resolver
+// (TTL 0) could answer a public IP to gate 3 and an internal IP to the
+// socket. We do NOT fully pin here (unlike src/adapters/net/ssrf-safe-fetch,
+// which dials a pre-validated IP via node:http): pinning is incompatible
+// with the global-fetch transport this wrapper uses. The residual is
+// bounded — gate 1 requires the rebinding host to be an operator-declared
+// allowlist entry, and gates 2+3 run on EVERY hop — and closes fully when
+// plugins move out-of-process behind the network-layer egress proxy (see
+// the file header). The resolver is injectable (PluginFetchArgs.resolveHost)
+// so tests drive it deterministically without real DNS.
 const MAX_EGRESS_REDIRECTS = 5;
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+
+// A host resolver: hostname → the set of IP addresses it resolves to.
+// Mirrors src/adapters/net/ssrf-safe-fetch's HostResolver so the plugin
+// egress path and the general SSRF-safe fetch share the same resolve-then-
+// check shape (both feed firstBlockedAddress from the pure net-guard).
+export type PluginHostResolver = (host: string) => Promise<readonly string[]>;
+
+// Default resolver: getaddrinfo (the same path undici/fetch uses, minimizing
+// resolver skew between this gate and the socket). An IP-literal host needs
+// no lookup — it was already classified by gate 2. A resolution failure
+// yields [] so nothing is blocked on it; the subsequent fetch then fails
+// with a real network error instead of being masked as an egress block.
+const defaultResolveHost: PluginHostResolver = async (host) => {
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  if (classifyAddress(bare) !== null) return [bare];
+  try {
+    const records = await lookup(bare, { all: true, verbatim: true });
+    return records.map((r) => r.address);
+  } catch {
+    return [];
+  }
+};
 
 export class EgressDeniedError extends Error {
   constructor(
@@ -50,6 +94,10 @@ export interface PluginFetchArgs {
   readonly url: string;
   readonly init?: RequestInit;
   readonly correlationId?: string | null;
+  // Host resolver seam for the resolve-then-check SSRF gate. Defaults to
+  // real DNS (defaultResolveHost); tests inject a deterministic resolver so
+  // a name→internal-IP case is exercised without touching the network.
+  readonly resolveHost?: PluginHostResolver;
 }
 
 // Performs an outbound fetch on behalf of a plugin. Returns the
@@ -60,6 +108,7 @@ export interface PluginFetchArgs {
 // going where.
 export async function pluginFetch(args: PluginFetchArgs): Promise<Response> {
   const { pluginId, tenantId, url, init } = args;
+  const resolveHost = args.resolveHost ?? defaultResolveHost;
 
   const plugin = getLoadedPlugin(pluginId);
   if (!plugin) {
@@ -100,9 +149,10 @@ export async function pluginFetch(args: PluginFetchArgs): Promise<Response> {
       );
     }
 
-    // SSRF gate — even an allowlisted host must not be an internal
-    // address / metadata name (a manifest could list an internal target,
-    // or a redirect Location could be a literal internal IP).
+    // SSRF gate 2 (syntactic) — even an allowlisted host must not be an
+    // internal address / metadata name (a manifest could list an internal
+    // target, or a redirect Location could be a literal internal IP). This
+    // catches IP LITERALS and known-internal names without any DNS.
     if (isBlockedHostname(host)) {
       await emit(tenantId, args, 'plugin.egress_blocked', {
         url: target,
@@ -110,6 +160,28 @@ export async function pluginFetch(args: PluginFetchArgs): Promise<Response> {
         reason: 'host resolves to a blocked internal address',
       });
       throw new EgressDeniedError(pluginId, host, `host '${host}' is a blocked internal address`);
+    }
+
+    // SSRF gate 3 (resolve-then-check) — a DNS NAME that passes gate 2 can
+    // still resolve to an internal IP (allowlisted-name → private-IP is the
+    // rebinding/SSRF vector gate 2 cannot see). Resolve the host and reject
+    // if ANY resolved address is internal (defense against split-horizon /
+    // multi-record answers where only one record is internal).
+    const resolved = await resolveHost(host);
+    const blocked = firstBlockedAddress(resolved);
+    if (blocked) {
+      await emit(tenantId, args, 'plugin.egress_blocked', {
+        url: target,
+        host,
+        reason: 'host resolves via DNS to a blocked internal address',
+        resolvedAddress: blocked.address,
+        addressCategory: blocked.category,
+      });
+      throw new EgressDeniedError(
+        pluginId,
+        host,
+        `host '${host}' resolves to ${blocked.category} address ${blocked.address}`,
+      );
     }
 
     let response: Response;

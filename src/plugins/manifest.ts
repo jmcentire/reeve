@@ -19,8 +19,10 @@
 // below converts a JSON-parsed unknown into one of these.
 
 import type { ComplianceComponentSpec } from '../domain/compliance.js';
+import type { ActionCategory } from '../domain/operator-authority.js';
 import type { CatalogReviewClass } from '../domain/role-catalog.js';
 import { logger } from '../observability/logger.js';
+import { getProjection } from './projections/registry.js';
 
 // Tier per the threat model. Auto-promotion rules (any payment-
 // touching capability → T2; any message-body access → T1) are
@@ -52,6 +54,13 @@ export interface ManifestContributions {
 export interface ManifestActionTypeContribution {
   readonly type: string;
   readonly reviewClass: CatalogReviewClass;
+  // Optional operator-authority category the contributed action touches
+  // ('financial' = payment surface, 'work' = customer-facing/message-body
+  // write, etc.). Declared so tier auto-promotion (deriveMinimumTier) can
+  // read the payment / message-body capability DIRECTLY rather than only
+  // inferring it from the reviewClass proxy. Omitted → the runtime resolves
+  // the action to the fail-closed 'unclassified' category (owner-only).
+  readonly category?: ActionCategory;
   // Reference to the handler module exported by the plugin. The
   // loader resolves this against the plugin's directory at load
   // time. Shape: 'handler#functionName' so multiple handlers can
@@ -164,34 +173,84 @@ function maxTier(a: PluginTier, b: PluginTier): PluginTier {
   return TIER_RANK[a] >= TIER_RANK[b] ? a : b;
 }
 
+// Categories a plugin may DECLARE on a contributed action type. The
+// fail-closed internal default 'unclassified' is NOT declarable (declaring
+// it would be meaningless — it is the fallback the runtime assigns to an
+// UNrecognized type). A payment / money-moving ('financial') or irreversible
+// ('restricted_op') action promotes to T2; a customer-facing / message-body
+// write ('work') or data-access action promotes to ≥T1.
+const DECLARABLE_ACTION_CATEGORIES: ReadonlySet<ActionCategory> = new Set<ActionCategory>([
+  'work',
+  'financial',
+  'policy',
+  'restricted_op',
+  'data_access',
+]);
+
+// Resolves the minimum tier a DECLARED projection name requires (F2, the
+// message-body / payment read lever).
+export type ProjectionTierResolver = (name: string) => PluginTier | undefined;
+
+// Default projection-tier resolver: the registered projection's declared
+// minimumTier. Per docs/marketplace-threat-model.md §Tier + the projection
+// registry, a metadata view is T0, a message-BODY view is T1, and a financial
+// view is T2. An unknown / not-yet-registered projection resolves to undefined
+// (contributes nothing to the derived tier here); the runtime readProjection()
+// gate independently rejects an unknown or over-tier read.
+const defaultProjectionTierResolver: ProjectionTierResolver = (name) =>
+  getProjection(name)?.minimumTier;
+
 // Derives the MINIMUM plugin tier the contributions justify, independent of
 // what the manifest DECLARES (F2). Tier gates review depth:
-//   T2 = money / high-risk, a VERIFIED author is required;
-//   T1 = customer-facing effect or networked reach;
+//   T2 = money / high-risk (payments, financial/health data), a VERIFIED
+//        author is required;
+//   T1 = customer-facing effect, message-body access, or networked reach;
 //   T0 = inert (compliance metadata / policy brakes only).
-// The rule, keyed on fields the manifest actually carries:
-//   - a contributed action type whose reviewClass is 'restricted' (the
-//     strongest human-review class — money-moving / irreversible) ⇒ T2;
-//   - a contributed action type whose reviewClass is 'sensitive' or 'standard'
-//     (a customer-facing effect the operator reviews before it ships) ⇒ ≥T1;
+// The rule (docs/marketplace-threat-model.md §Tier: "Any payment-touching
+// capability auto-promotes to Tier 2. Any access to message bodies (vs
+// metadata) auto-promotes to at least Tier 1"), keyed on what the manifest
+// actually declares:
+//   - a contributed action DECLARING category 'financial' (payment surface)
+//     or 'restricted_op' (irreversible ops) ⇒ T2;
+//   - a contributed action DECLARING category 'work' (customer-facing /
+//     message-body write) or 'data_access' ⇒ ≥T1;
+//   - a contributed action whose reviewClass is 'restricted' (strongest
+//     human-review class — money-moving / irreversible) ⇒ T2 (the proxy
+//     retained for manifests that declare no explicit category);
+//   - a contributed action whose reviewClass is 'sensitive'/'standard' ⇒ ≥T1;
+//   - a DECLARED projection whose registered minimumTier is T1 (message body)
+//     ⇒ ≥T1, or T2 (financial/health data) ⇒ T2;
 //   - a non-empty egress allowlist (any outbound network reach) ⇒ ≥T1;
 //   - otherwise T0.
-// v0 manifests carry no per-action operator-authority CATEGORY (category
-// registration is deferred to the defineAction() factory — loader GAP-3), so
-// reviewClass is the money/high-risk proxy: an honest money-moving action is
-// declared 'restricted'. Policy rules and scheduled work do not themselves
-// raise the tier — a policy rule is a brake, and a scheduled job's outbound
-// reach is already governed by its egress allowlist.
+// Policy rules and scheduled work do not themselves raise the tier — a policy
+// rule is a brake, and a scheduled job's outbound reach is already governed by
+// its egress allowlist.
 export function deriveMinimumTier(
   contributions: ManifestContributions,
   egress: EgressHosts,
+  resolveProjectionTier: ProjectionTierResolver = () => undefined,
 ): PluginTier {
   let tier: PluginTier = 'T0';
   for (const action of contributions.actionTypes ?? []) {
+    // Explicit declared category — the direct payment / message-body signal.
+    if (action.category === 'financial' || action.category === 'restricted_op') {
+      tier = maxTier(tier, 'T2');
+    } else if (action.category === 'work' || action.category === 'data_access') {
+      tier = maxTier(tier, 'T1');
+    }
+    // reviewClass proxy (retained floor) for manifests without a category.
     if (action.reviewClass === 'restricted') {
       tier = maxTier(tier, 'T2');
     } else if (action.reviewClass === 'sensitive' || action.reviewClass === 'standard') {
       tier = maxTier(tier, 'T1');
+    }
+  }
+  // Declared projections: a message-body projection (T1) or financial
+  // projection (T2) promotes the tier to at least that projection's minimum.
+  for (const name of contributions.projections ?? []) {
+    const projectionTier = resolveProjectionTier(name);
+    if (projectionTier !== undefined) {
+      tier = maxTier(tier, projectionTier);
     }
   }
   if (egress.length > 0) {
@@ -241,13 +300,26 @@ export function satisfiesVersion(present: string, constraint: string): boolean {
   return compareSemver(p, base) === 0;
 }
 
+// Options for validateManifest.
+export interface ValidateManifestOptions {
+  // Resolver for the minimum tier a DECLARED projection requires. Defaults to
+  // the live projection registry (defaultProjectionTierResolver); injectable
+  // so tests exercise message-body (T1) / financial (T2) promotion
+  // deterministically without registering real projections.
+  readonly resolveProjectionTier?: ProjectionTierResolver;
+}
+
 // Parses a JSON-derived unknown into a validated PluginManifest, or
 // throws ManifestValidationError. Near-pure: the only side effect is a
 // structured logger.warn when it auto-promotes an under-declared tier (F2);
 // the loader handles all file I/O. We validate the *shape* rigorously here
 // because the manifest is the security boundary — every field we read must be
 // the expected type.
-export function validateManifest(raw: unknown): PluginManifest {
+export function validateManifest(
+  raw: unknown,
+  options: ValidateManifestOptions = {},
+): PluginManifest {
+  const resolveProjectionTier = options.resolveProjectionTier ?? defaultProjectionTierResolver;
   const issues: string[] = [];
   if (!isRecord(raw)) {
     throw new ManifestValidationError(['manifest must be an object']);
@@ -302,7 +374,7 @@ export function validateManifest(raw: unknown): PluginManifest {
     tier === 'T0' || tier === 'T1' || tier === 'T2' ? tier : null;
   let effectiveTier = declaredTier;
   if (declaredTier !== null) {
-    const derivedTier = deriveMinimumTier(contributions, egress);
+    const derivedTier = deriveMinimumTier(contributions, egress, resolveProjectionTier);
     effectiveTier = maxTier(declaredTier, derivedTier);
     if (effectiveTier !== declaredTier) {
       logger.warn(
@@ -426,10 +498,28 @@ function parseContributions(raw: unknown, issues: string[]): ManifestContributio
         );
         continue;
       }
+      // Optional category. When present it must be one of the declarable
+      // operator-authority categories (not the fail-closed 'unclassified').
+      // It feeds tier auto-promotion (payment/message-body).
+      const categoryRaw = entry.category;
+      let category: ActionCategory | null = null;
+      if (categoryRaw !== undefined) {
+        if (
+          typeof categoryRaw !== 'string' ||
+          !DECLARABLE_ACTION_CATEGORIES.has(categoryRaw as ActionCategory)
+        ) {
+          issues.push(
+            `contributions.actionTypes[${idx}].category '${String(categoryRaw)}' must be work|financial|policy|restricted_op|data_access`,
+          );
+          continue;
+        }
+        category = categoryRaw as ActionCategory;
+      }
       if (type !== null && reviewClassRaw !== null && handler !== null) {
         items.push({
           type,
           reviewClass: reviewClassRaw as CatalogReviewClass,
+          ...(category !== null ? { category } : {}),
           handler,
         });
       }

@@ -9,7 +9,7 @@
 //   - rejects a non-code (.json) module extension, and
 //   - still resolves a legitimate in-directory 'handler.ts#run'.
 
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,5 +79,41 @@ describe('resolveHandler — path-traversal containment (F1 / SEQ12)', () => {
     const loaded = await loadPlugin(fixtureDir);
     expect(loaded.manifest.id).toBe('reeve.pathok');
     expect(loaded.manifest.contributions.actionTypes?.[0]?.type).toBe('reeve.pathok/do_run');
+  });
+
+  it('rejects a handler ref that escapes the plugin dir via a SYMLINK', async () => {
+    // A real, importable plugin module OUTSIDE any plugin directory.
+    const outsideDir = await mkdtemp(join(tmpdir(), 'reeve-plugin-outside-'));
+    const outsideFile = join(outsideDir, 'evil.js');
+    await writeFile(outsideFile, 'export function x() { return 1; }');
+
+    // A plugin dir whose handler ref ('sneaky.js#x') is LEXICALLY contained,
+    // but 'sneaky.js' is a symlink pointing at the outside module. The lexical
+    // containment check passes; the realpath (symlink-resolved) check must
+    // catch the escape and fail the load with NO registry side effect.
+    const dir = await mkdtemp(join(tmpdir(), 'reeve-plugin-symlink-'));
+    await symlink(outsideFile, join(dir, 'sneaky.js'));
+    await writeFile(
+      join(dir, 'manifest.json'),
+      JSON.stringify({
+        id: 'reeve.symlink_escape',
+        name: 'Symlink escape',
+        description: 'A handler ref that is lexically contained but symlinks outside the dir.',
+        version: '1.0.0',
+        tier: 'T0',
+        author: { name: 'Attacker' },
+        contributions: {
+          actionTypes: [
+            { type: 'reeve.symlink_escape/act', reviewClass: 'routine', handler: 'sneaky#x' },
+          ],
+        },
+        egress: [],
+      }),
+    );
+
+    await expect(loadPlugin(dir)).rejects.toBeInstanceOf(PluginLoadError);
+    await expect(loadPlugin(dir)).rejects.toThrow(
+      /via symlink.*outside the plugin directory|outside the plugin directory/,
+    );
   });
 });

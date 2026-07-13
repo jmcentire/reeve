@@ -129,7 +129,12 @@ export type RoleId =
   | 'pricing'
   | 'collections'
   | 'summarizer'
-  | 'business-analyst';
+  | 'business-analyst'
+  // Front half of the software-factory pipeline: refines a submission's PRD
+  // through conversation, then proposes an architecture the operator agrees to
+  // (see src/agents/factory-analyst.ts). Cannot mark a submission comprehensive
+  // — the deterministic gate remains the sole authority.
+  | 'factory-analyst';
 
 export interface RoleDefinition {
   readonly id: RoleId;

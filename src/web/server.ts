@@ -60,6 +60,7 @@ import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
+import { factoryConversationRoutes } from './factory/conversation.js';
 import { factoryDemoRoutes } from './factory/demo.js';
 import { factoryIntakeRoutes } from './factory/intake.js';
 import { factoryReviewRoutes } from './factory/review.js';
@@ -465,6 +466,12 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   );
 
   app.route('/', analystRoutes({ transport: agentTransport }));
+
+  // Software-factory PRD-refinement + architecture-agreement conversation (the
+  // front half of the founder's pipeline). Owner-only, no-JS PRG; the
+  // factory-analyst agent transport is injected so tests use a scripted
+  // transport and never a live API call.
+  app.route('/', factoryConversationRoutes({ transport: agentTransport }));
 
   app.route(
     '/',

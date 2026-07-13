@@ -149,22 +149,27 @@ describe('readProjection — denied paths', () => {
     expect(events[0]?.payload.reason).toMatch(/unknown projection/);
   });
 
-  it('throws when the plugin tier is below the projection minimum tier', async () => {
+  it('throws when the plugin tier is below the projection minimum tier (read-time gate)', async () => {
     const tenant = await createTestTenant();
     const projName = uniqueProjectionName();
-    registerProjection({
-      name: projName,
-      description: 'A T1 projection requiring elevated tier',
-      minimumTier: 'T1',
-      fn: async () => 'sensitive',
-    });
-    // T0 plugin trying to read a T1 projection.
+    // T0 plugin declaring a projection that is NOT YET registered at load
+    // time — so tier auto-promotion (which consults the registry) does not
+    // see it and the plugin stays T0. The projection is registered as T1
+    // AFTER load, so the read-time tier gate (defense-in-depth against a
+    // projection registered/raised after load) is what must fire.
     const manifest = baseManifest({
       tier: 'T0',
       contributions: { projections: [projName] },
     });
     const dir = await writeManifest(manifest);
     await loadPlugin(dir);
+
+    registerProjection({
+      name: projName,
+      description: 'A T1 projection requiring elevated tier',
+      minimumTier: 'T1',
+      fn: async () => 'sensitive',
+    });
 
     await expect(
       readProjection({
@@ -174,6 +179,36 @@ describe('readProjection — denied paths', () => {
         projArgs: {},
       }),
     ).rejects.toThrow(/requires T1; plugin is T0/);
+  });
+
+  it('auto-promotes a plugin that DECLARES a registered T1 (message-body) projection, so the read succeeds', async () => {
+    const tenant = await createTestTenant();
+    const projName = uniqueProjectionName();
+    // The T1 (body/PII) projection is registered BEFORE load, so validateManifest
+    // auto-promotes the declaring plugin from T0 to T1 (threat model: "access to
+    // message bodies auto-promotes to at least Tier 1"). The read then passes the
+    // tier gate rather than being silently blocked.
+    registerProjection({
+      name: projName,
+      description: 'A T1 projection (message bodies)',
+      minimumTier: 'T1',
+      fn: async () => 'body-content',
+    });
+    const manifest = baseManifest({
+      tier: 'T0',
+      contributions: { projections: [projName] },
+    });
+    const dir = await writeManifest(manifest);
+    const loaded = await loadPlugin(dir);
+    expect(loaded.manifest.tier).toBe('T1');
+
+    const result = await readProjection({
+      pluginId: manifest.id,
+      tenantId: tenant.id,
+      name: projName,
+      projArgs: {},
+    });
+    expect(result).toBe('body-content');
   });
 
   it('throws when the plugin id is not loaded', async () => {

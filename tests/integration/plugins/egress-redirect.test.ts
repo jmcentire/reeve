@@ -153,3 +153,150 @@ describe('pluginFetch — redirect re-validation', () => {
     expect(called[0]?.payload.status).toBe(200);
   });
 });
+
+describe('pluginFetch — resolve-then-check DNS gate', () => {
+  it('blocks an allowlisted DNS NAME that resolves to a private IP', async () => {
+    const tenant = await createTestTenant();
+    // The host is a syntactically-fine DNS name (not an IP literal) and IS in
+    // the allowlist — the literal / syntactic guard cannot see that it points
+    // at a private IP. Only the resolve-then-check gate catches it.
+    const dir = await writeManifest(baseManifest({ egress: ['rebind.allowed.example'] }));
+    await loadPlugin(dir);
+
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('SHOULD NOT REACH'));
+
+    await expect(
+      pluginFetch({
+        pluginId: 'reeve.egress_redirect_test',
+        tenantId: tenant.id,
+        url: 'https://rebind.allowed.example/data',
+        resolveHost: async () => ['10.0.0.5'],
+      }),
+    ).rejects.toBeInstanceOf(EgressDeniedError);
+
+    // Blocked at the resolve gate BEFORE any socket is opened.
+    expect(spy).not.toHaveBeenCalled();
+
+    const blocked = await listEvents(tenant.id, { eventType: 'plugin.egress_blocked' });
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]?.payload.reason).toMatch(/resolves via DNS to a blocked internal address/);
+    expect(blocked[0]?.payload.resolvedAddress).toBe('10.0.0.5');
+    expect(blocked[0]?.payload.addressCategory).toBe('private');
+  });
+
+  it('blocks when ANY of several resolved addresses is internal (multi-record)', async () => {
+    const tenant = await createTestTenant();
+    const dir = await writeManifest(baseManifest({ egress: ['split.allowed.example'] }));
+    await loadPlugin(dir);
+
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('SHOULD NOT REACH'));
+
+    await expect(
+      pluginFetch({
+        pluginId: 'reeve.egress_redirect_test',
+        tenantId: tenant.id,
+        url: 'https://split.allowed.example/data',
+        // One public, one metadata address — split-horizon / rebinding shape.
+        resolveHost: async () => ['93.184.216.34', '169.254.169.254'],
+      }),
+    ).rejects.toBeInstanceOf(EgressDeniedError);
+    expect(spy).not.toHaveBeenCalled();
+
+    const blocked = await listEvents(tenant.id, { eventType: 'plugin.egress_blocked' });
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]?.payload.resolvedAddress).toBe('169.254.169.254');
+    expect(blocked[0]?.payload.addressCategory).toBe('link-local');
+  });
+
+  it('blocks a redirect to an allowlisted host that RESOLVES to a private IP', async () => {
+    const tenant = await createTestTenant();
+    const dir = await writeManifest(
+      baseManifest({ egress: ['api.allowed.example', 'rebind.allowed.example'] }),
+    );
+    await loadPlugin(dir);
+
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: RequestInfo | URL,
+    ) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === 'https://api.allowed.example/start') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://rebind.allowed.example/x' },
+        });
+      }
+      return new Response('SHOULD NOT REACH', { status: 200 });
+    }) as typeof fetch);
+
+    await expect(
+      pluginFetch({
+        pluginId: 'reeve.egress_redirect_test',
+        tenantId: tenant.id,
+        url: 'https://api.allowed.example/start',
+        // First hop resolves public; the redirect target resolves internal.
+        resolveHost: async (host) =>
+          host === 'rebind.allowed.example' ? ['169.254.169.254'] : ['93.184.216.34'],
+      }),
+    ).rejects.toBeInstanceOf(EgressDeniedError);
+
+    // Only the first (public) hop is fetched; the rebinding redirect target is
+    // never dialed.
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    const blocked = await listEvents(tenant.id, { eventType: 'plugin.egress_blocked' });
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]?.payload.host).toBe('rebind.allowed.example');
+    expect(blocked[0]?.payload.reason).toMatch(/resolves via DNS to a blocked internal address/);
+  });
+
+  it('enforces the redirect hop limit (too many redirects)', async () => {
+    const tenant = await createTestTenant();
+    const dir = await writeManifest(baseManifest());
+    await loadPlugin(dir);
+
+    // Every request redirects again within the allowlist → the hop budget
+    // must abort the chain rather than following forever.
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((async () => {
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://api.allowed.example/next' },
+      });
+    }) as typeof fetch);
+
+    await expect(
+      pluginFetch({
+        pluginId: 'reeve.egress_redirect_test',
+        tenantId: tenant.id,
+        url: 'https://api.allowed.example/start',
+        resolveHost: async () => ['93.184.216.34'],
+      }),
+    ).rejects.toThrow(/too many redirects/);
+
+    // MAX_EGRESS_REDIRECTS (5) hops are followed, then the 6th fetch's 302
+    // trips the limit: 6 fetches total.
+    expect(spy).toHaveBeenCalledTimes(6);
+
+    const blocked = await listEvents(tenant.id, { eventType: 'plugin.egress_blocked' });
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]?.payload.reason).toMatch(/too many redirects/);
+  });
+
+  it('allows an allowlisted host that resolves to a PUBLIC IP', async () => {
+    const tenant = await createTestTenant();
+    const dir = await writeManifest(baseManifest());
+    await loadPlugin(dir);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('ok', { status: 200 }));
+
+    const res = await pluginFetch({
+      pluginId: 'reeve.egress_redirect_test',
+      tenantId: tenant.id,
+      url: 'https://api.allowed.example/ok',
+      resolveHost: async () => ['93.184.216.34'],
+    });
+    expect(res.status).toBe(200);
+
+    const called = await listEvents(tenant.id, { eventType: 'plugin.egress_called' });
+    expect(called).toHaveLength(1);
+  });
+});

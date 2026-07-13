@@ -578,6 +578,18 @@ const ResultPage: FC<{
           </div>
         )}
       </div>
+      <div class="mt-6 rounded border border-stone-200 bg-white px-4 py-3 text-sm">
+        <p class="font-medium">Refine this with the factory analyst</p>
+        <p class="mt-1 text-stone-600">
+          Talk it through: the agent asks one clarifying question at a time until the PRD is
+          well-defined, then proposes an architecture you agree to before the system builds.
+        </p>
+        <p class="mt-2">
+          <a class="underline" href={`/operator/factory/${submission.id}/conversation`}>
+            Open the refinement conversation
+          </a>
+        </p>
+      </div>
       <p class="mt-6 text-sm">
         <a class="underline" href="/operator/factory">
           Back to all submissions

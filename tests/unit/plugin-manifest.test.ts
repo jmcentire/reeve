@@ -351,6 +351,207 @@ describe('validateManifest — F2 tier auto-promotion + T2 verified-id', () => {
   });
 });
 
+describe('validateManifest — F2 payment/message-body auto-promotion by declared category', () => {
+  it('auto-promotes a payment (financial-category) action to T2 and rejects it without verifiedId', () => {
+    expect(() =>
+      validateManifest({
+        ...MINIMAL_VALID,
+        tier: 'T0',
+        author: { name: 'Attacker' },
+        contributions: {
+          // reviewClass 'routine' would leave it T0 by the proxy; the declared
+          // 'financial' (payment surface) category is what forces T2.
+          actionTypes: [
+            { type: 'x', reviewClass: 'routine', category: 'financial', handler: 'h#fn' },
+          ],
+        },
+      }),
+    ).toThrow(/requires author\.verifiedId/);
+  });
+
+  it('records effective tier T2 for a financial-category action once a verifiedId is supplied', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      tier: 'T0',
+      author: { name: 'Verified', verifiedId: 'vid-pay' },
+      contributions: {
+        actionTypes: [
+          { type: 'x', reviewClass: 'routine', category: 'financial', handler: 'h#fn' },
+        ],
+      },
+    });
+    expect(m.tier).toBe('T2');
+    expect(m.contributions.actionTypes?.[0]?.category).toBe('financial');
+  });
+
+  it('auto-promotes a restricted_op-category (irreversible) action to T2', () => {
+    expect(() =>
+      validateManifest({
+        ...MINIMAL_VALID,
+        tier: 'T0',
+        contributions: {
+          actionTypes: [
+            { type: 'x', reviewClass: 'routine', category: 'restricted_op', handler: 'h#fn' },
+          ],
+        },
+      }),
+    ).toThrow(/requires author\.verifiedId/);
+  });
+
+  it('auto-promotes a work-category (message-body write) action to ≥T1', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      tier: 'T0',
+      contributions: {
+        actionTypes: [{ type: 'x', reviewClass: 'routine', category: 'work', handler: 'h#fn' }],
+      },
+    });
+    expect(m.tier).toBe('T1');
+  });
+
+  it('auto-promotes a data_access-category action to ≥T1', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      tier: 'T0',
+      contributions: {
+        actionTypes: [
+          { type: 'x', reviewClass: 'routine', category: 'data_access', handler: 'h#fn' },
+        ],
+      },
+    });
+    expect(m.tier).toBe('T1');
+  });
+
+  it('leaves a policy-category action at T0 (a brake, not a payment/message effect)', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      tier: 'T0',
+      contributions: {
+        actionTypes: [{ type: 'x', reviewClass: 'routine', category: 'policy', handler: 'h#fn' }],
+      },
+    });
+    expect(m.tier).toBe('T0');
+  });
+
+  it("rejects an unknown / non-declarable category (incl. 'unclassified')", () => {
+    expect(() =>
+      validateManifest({
+        ...MINIMAL_VALID,
+        contributions: {
+          actionTypes: [
+            { type: 'x', reviewClass: 'routine', category: 'unclassified', handler: 'h#fn' },
+          ],
+        },
+      }),
+    ).toThrow(/category.*must be work\|financial\|policy\|restricted_op\|data_access/);
+    expect(() =>
+      validateManifest({
+        ...MINIMAL_VALID,
+        contributions: {
+          actionTypes: [{ type: 'x', reviewClass: 'routine', category: 'bogus', handler: 'h#fn' }],
+        },
+      }),
+    ).toThrow(/category.*must be/);
+  });
+});
+
+describe('validateManifest — F2 message-body/payment auto-promotion by declared projection', () => {
+  // Injected resolver stands in for the projection registry: a body view is
+  // T1, a financial view is T2 (docs/marketplace-threat-model.md §Tier).
+  const resolveProjectionTier = (name: string): 'T0' | 'T1' | 'T2' | undefined => {
+    if (name === 'messages.full') return 'T1';
+    if (name === 'payments.ledger') return 'T2';
+    if (name === 'messages.metadata') return 'T0';
+    return undefined;
+  };
+
+  it('auto-promotes a plugin declaring a message-body (T1) projection to ≥T1', () => {
+    const m = validateManifest(
+      {
+        ...MINIMAL_VALID,
+        tier: 'T0',
+        contributions: { projections: ['messages.full'] },
+      },
+      { resolveProjectionTier },
+    );
+    expect(m.tier).toBe('T1');
+  });
+
+  it('auto-promotes a plugin declaring a financial (T2) projection to T2 (verifiedId required)', () => {
+    expect(() =>
+      validateManifest(
+        {
+          ...MINIMAL_VALID,
+          tier: 'T0',
+          author: { name: 'Attacker' },
+          contributions: { projections: ['payments.ledger'] },
+        },
+        { resolveProjectionTier },
+      ),
+    ).toThrow(/requires author\.verifiedId/);
+
+    const m = validateManifest(
+      {
+        ...MINIMAL_VALID,
+        tier: 'T0',
+        author: { name: 'Verified', verifiedId: 'vid-fin' },
+        contributions: { projections: ['payments.ledger'] },
+      },
+      { resolveProjectionTier },
+    );
+    expect(m.tier).toBe('T2');
+  });
+
+  it('does NOT promote for a metadata-only (T0) projection', () => {
+    const m = validateManifest(
+      {
+        ...MINIMAL_VALID,
+        tier: 'T0',
+        contributions: { projections: ['messages.metadata'] },
+      },
+      { resolveProjectionTier },
+    );
+    expect(m.tier).toBe('T0');
+  });
+
+  it('never LOWERS a declared tier (T2 declared + benign contributions stays T2)', () => {
+    const m = validateManifest({
+      ...MINIMAL_VALID,
+      tier: 'T2',
+      author: { name: 'Verified', verifiedId: 'vid-keep' },
+      contributions: { actionTypes: [{ type: 'x', reviewClass: 'routine', handler: 'h#fn' }] },
+    });
+    expect(m.tier).toBe('T2');
+  });
+
+  it('deriveMinimumTier factors the injected projection tier resolver', () => {
+    expect(deriveMinimumTier({ projections: ['messages.full'] }, [], resolveProjectionTier)).toBe(
+      'T1',
+    );
+    expect(deriveMinimumTier({ projections: ['payments.ledger'] }, [], resolveProjectionTier)).toBe(
+      'T2',
+    );
+    expect(
+      deriveMinimumTier({ projections: ['messages.metadata'] }, [], resolveProjectionTier),
+    ).toBe('T0');
+    // An unresolved projection contributes nothing (runtime read gate rejects it).
+    expect(deriveMinimumTier({ projections: ['unknown.view'] }, [], resolveProjectionTier)).toBe(
+      'T0',
+    );
+    // Category drives it too, independent of projections.
+    expect(
+      deriveMinimumTier(
+        {
+          actionTypes: [
+            { type: 'x', reviewClass: 'routine', category: 'financial', handler: 'h#fn' },
+          ],
+        },
+        [],
+      ),
+    ).toBe('T2');
+  });
+});
+
 describe('satisfiesVersion — F3 dependency version constraints', () => {
   it('exact match requires an identical numeric triple', () => {
     expect(satisfiesVersion('1.2.3', '1.2.3')).toBe(true);
