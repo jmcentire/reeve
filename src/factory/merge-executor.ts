@@ -67,6 +67,7 @@ import {
   resolveEnrolledHuman,
 } from './identity.js';
 import { type MergeDecision, decideMerge } from './merge-gate.js';
+import { loadOracleGateInput } from './oracle-freeze.js';
 
 // Default implementer / verifier identities for a genesis manifest when the
 // generation step (plan 06 Phase 2, unbuilt) does not supply them. An agent
@@ -83,6 +84,17 @@ export interface RecordGeneratedModuleArgs {
   readonly moduleId: string;
   // sha256 of the accepted comprehensive spec the module was built against.
   readonly specDigest: string;
+  // ORACLE BINDING (reconciliation gap #2). The content-address of the
+  // spec-frozen acceptance oracle + whether it comprehends every consequential
+  // surface + the named uncovered gaps. Supplied here as RECORDED FACTS (like
+  // `gates`) — this module never fabricates them. They are recorded into the
+  // genesis manifest for audit; the merge gate independently RE-DERIVES adequacy
+  // from the persisted frozen oracle (freezeOracleForSubmission) and binds
+  // oracleDigest, so a fabricated binding that names no persisted oracle — or
+  // names one whose digest/adequacy differs — is caught at merge time.
+  readonly oracleDigest: string;
+  readonly oracleAdequate: boolean;
+  readonly oracleUncoveredSurfaces: readonly string[];
   readonly moduleTier: PluginTier;
   readonly declaredActionCategories: readonly string[];
   // The hermetic gate outcomes captured by the (future) Phase-2 generation run.
@@ -109,6 +121,9 @@ export async function recordGeneratedModuleManifest(
     submissionId: args.submissionId,
     moduleId: args.moduleId,
     specDigest: args.specDigest,
+    oracleDigest: args.oracleDigest,
+    oracleAdequate: args.oracleAdequate,
+    oracleUncoveredSurfaces: args.oracleUncoveredSurfaces,
     moduleTier: args.moduleTier,
     declaredActionCategories: args.declaredActionCategories,
     gates: args.gates,
@@ -338,10 +353,17 @@ export interface PreviewMergeArgs {
 export async function previewMergeDecision(args: PreviewMergeArgs): Promise<MergeDecision> {
   const roster = args.roster ?? (await buildTenantApproverRoster(args.tenantId));
   const head = await getLatestManifest(args.tenantId, args.submissionId);
+  // Re-derive the oracle adequacy from the PERSISTED frozen oracle bound to the
+  // manifest's spec digest (never a stored boolean). Null when none is frozen →
+  // the gate denies (oracle-missing).
+  const oracle = head
+    ? await loadOracleGateInput(args.tenantId, args.submissionId, head.manifest.specDigest)
+    : null;
   return decideMerge({
     manifest: head ? head.manifest : null,
     claimedDigest: head ? head.digest : null,
     roster,
+    oracle,
   });
 }
 
@@ -391,11 +413,20 @@ export async function executePromotion(args: ExecutePromotionArgs): Promise<Prom
   const roster = args.roster ?? (await buildTenantApproverRoster(tenantId));
   const head = await getLatestManifest(tenantId, submissionId);
 
-  // decideMerge is default-deny; a missing manifest denies via the null path.
+  // Re-derive oracle adequacy from the persisted frozen oracle bound to the
+  // manifest's spec digest. This is the depth gate (reconciliation gap #2): an
+  // inadequate oracle DENIES even a fully-approved T0 change.
+  const oracle = head
+    ? await loadOracleGateInput(tenantId, submissionId, head.manifest.specDigest)
+    : null;
+
+  // decideMerge is default-deny; a missing manifest OR a missing/inadequate
+  // oracle denies.
   const decision = decideMerge({
     manifest: head ? head.manifest : null,
     claimedDigest: head ? head.digest : null,
     roster,
+    oracle,
   });
 
   if (!decision.allowed) {

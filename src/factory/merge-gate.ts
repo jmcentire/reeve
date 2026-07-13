@@ -16,7 +16,18 @@
 //       implementer ≠ approver (no self-approval), verifier ≠ approver,
 //       verifier ≠ implementer, and every approver resolves to an ENROLLED
 //       HUMAN — never an agent (DENY-wins in identity.ts, by construction);
-//   (d) the count of DISTINCT enrolled-human approvers meets the requirement.
+//   (d) the count of DISTINCT enrolled-human approvers meets the requirement;
+//   (e) the SPEC-FROZEN ACCEPTANCE ORACLE (src/factory/oracle.ts) is present,
+//       bound to THIS module's spec + manifest, and ADEQUATE — it comprehends
+//       every consequential surface the architecture says the change disturbs.
+//       An inadequate oracle (an uncovered consequential surface) DENIES
+//       regardless of tier/category (reconciliation gap #2). This is the fix
+//       for "the gate keys on tier/category, a blast-radius proxy, not oracle
+//       adequacy". It is an AND with the human floor (d), NEVER a replacement:
+//       founder direction + doctrine both keep the ≥2-human consequential floor.
+//       So a change merges only when the mechanical oracle refutes inadequacy
+//       AND the required humans approve — depth (oracle) and authority (humans)
+//       are independent gates, both required.
 //
 // THE AUTO-MERGE BOUNDARY (plan 06 Phase 4.3, OPEN QUESTION 1 — flagged, not
 // settled): a T0 additive-only module with all hermetic gates green requires
@@ -54,6 +65,24 @@ export const AUTO_MERGE_BOUNDARY_OPEN_Q1 =
 // Action categories that make a module consequential regardless of its tier.
 const CONSEQUENTIAL_ACTION_CATEGORIES: ReadonlySet<string> = new Set(['restricted', 'financial']);
 
+// The compact oracle-adequacy result the gate binds. The full oracle lives in
+// src/factory/oracle.ts (a pure sibling); the caller (merge-executor) re-derives
+// adequacy from the PERSISTED frozen oracle and passes this summary, so the gate
+// stays a pure leaf that never runs the generator. `oracleDigest` + `specDigest`
+// are bound against the SoD manifest's recorded values, so a DIFFERENT (e.g.
+// trivially-adequate) oracle cannot be swapped in for the one the module was
+// built against. Matches oracle.ts `OracleGateFields`.
+export interface OracleGateInput {
+  // Content-address of the frozen oracle (must equal manifest.oracleDigest).
+  readonly oracleDigest: string;
+  // Spec the oracle was frozen from (must equal manifest.specDigest).
+  readonly specDigest: string;
+  // Whether the oracle comprehends every consequential surface.
+  readonly adequate: boolean;
+  // The named uncovered gaps (reported in the denial reason).
+  readonly uncoveredSurfaces: readonly string[];
+}
+
 export interface MergeGateInput {
   // The content-addressed SoD manifest, or null when absent (which denies).
   readonly manifest: FactorySodManifest | null;
@@ -61,6 +90,10 @@ export interface MergeGateInput {
   // PR). Null/empty denies — a manifest with no claimed digest is unverifiable.
   readonly claimedDigest: string | null;
   readonly roster: HumanRoster;
+  // The spec-frozen acceptance-oracle adequacy result, or null when absent
+  // (which DENIES — a change with no oracle cannot be judged). Re-derived from
+  // the persisted frozen oracle by the caller. See OracleGateInput.
+  readonly oracle: OracleGateInput | null;
 }
 
 export interface MergeDecision {
@@ -164,6 +197,29 @@ export function decideMerge(input: MergeGateInput): MergeDecision {
   // (d) count meets the auto-merge-boundary requirement.
   if (approverCount < required) {
     reasons.push(`insufficient-approvers:${approverCount}/${required}`);
+  }
+
+  // (e) ORACLE ADEQUACY — the depth gate, independent of blast radius. An
+  // inadequate oracle DENIES even a fully-approved T0 change (the whole point of
+  // reconciliation gap #2). Bind the presented oracle to THIS module's manifest
+  // so a different oracle cannot be substituted for the one it was built against.
+  const oracle = input.oracle;
+  if (oracle === null) {
+    reasons.push('oracle-missing');
+  } else {
+    if (oracle.specDigest !== manifest.specDigest) {
+      reasons.push('oracle-spec-mismatch');
+    }
+    if (oracle.oracleDigest !== manifest.oracleDigest) {
+      reasons.push('oracle-digest-mismatch');
+    }
+    if (!oracle.adequate) {
+      reasons.push(
+        oracle.uncoveredSurfaces.length > 0
+          ? `oracle-inadequate:${oracle.uncoveredSurfaces.join(',')}`
+          : 'oracle-inadequate',
+      );
+    }
   }
 
   const deduped = [...new Set(reasons)];

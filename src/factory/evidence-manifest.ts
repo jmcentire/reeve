@@ -73,6 +73,19 @@ export interface FactorySodManifest {
   readonly moduleId: string;
   // sha256 of the accepted, comprehensive spec the module was built against.
   readonly specDigest: string;
+  // ORACLE BINDING (plan 06 Phase 2; reconciliation gap #2 — the gate must key
+  // on oracle adequacy, not tier/category). The content-address of the
+  // spec-frozen acceptance-test oracle (src/factory/oracle.ts), whether that
+  // oracle COMPREHENDS every consequential surface the architecture disturbs,
+  // and the named uncovered gaps. All three are part of the digest, so the
+  // record of WHAT oracle proved the change is tamper-evident. The merge gate
+  // re-derives adequacy from the persisted oracle and binds oracleDigest here —
+  // an inadequate oracle DENIES regardless of tier/category.
+  readonly oracleDigest: string;
+  readonly oracleAdequate: boolean;
+  // The uncovered surface ids (empty iff oracleAdequate). Recorded for the audit
+  // trail so a denial's exact gaps survive in the manifest chain.
+  readonly oracleUncoveredSurfaces: readonly string[];
   // The module's EFFECTIVE tier — already reflecting the plugin-manifest tier
   // auto-promotion (payment→T2, message-body/networked→T1). The merge gate reads
   // this to classify a module as consequential.
@@ -168,6 +181,12 @@ export interface GenesisManifestArgs {
   readonly submissionId: string;
   readonly moduleId: string;
   readonly specDigest: string;
+  // The oracle binding captured at generation/verification time — the frozen
+  // oracle's content-address + whether it comprehends every consequential
+  // surface + the named uncovered gaps.
+  readonly oracleDigest: string;
+  readonly oracleAdequate: boolean;
+  readonly oracleUncoveredSurfaces: readonly string[];
   readonly moduleTier: PluginTier;
   readonly declaredActionCategories: readonly string[];
   readonly gates: readonly FactorySodGate[];
@@ -187,6 +206,9 @@ export function createGenesisManifest(args: GenesisManifestArgs): FactorySodMani
     submissionId: args.submissionId,
     moduleId: args.moduleId,
     specDigest: args.specDigest,
+    oracleDigest: args.oracleDigest,
+    oracleAdequate: args.oracleAdequate,
+    oracleUncoveredSurfaces: [...args.oracleUncoveredSurfaces],
     moduleTier: args.moduleTier,
     declaredActionCategories: [...args.declaredActionCategories],
     gates: [...args.gates],
@@ -228,6 +250,9 @@ const factorySodManifestSchema = z.object({
   submissionId: z.string().min(1),
   moduleId: z.string().min(1),
   specDigest: z.string().min(1),
+  oracleDigest: z.string().min(1),
+  oracleAdequate: z.boolean(),
+  oracleUncoveredSurfaces: z.array(z.string().min(1)),
   moduleTier: z.enum(['T0', 'T1', 'T2']),
   declaredActionCategories: z.array(z.string().min(1)),
   gates: z.array(sodGateSchema).min(1),

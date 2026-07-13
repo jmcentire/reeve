@@ -12,6 +12,7 @@
 //     the factory layer).
 
 import { afterAll, describe, expect, it } from 'vitest';
+import type { FactoryLockedSpec } from '../../../src/domain/factory/types.js';
 import type { Tenant } from '../../../src/domain/types.js';
 import {
   computeManifestDigest,
@@ -25,12 +26,18 @@ import {
   recordSubmitterApproval,
   requestChanges,
 } from '../../../src/factory/merge-executor.js';
+import {
+  computeOracleDigest,
+  generateOracle,
+  measureAdequacy,
+} from '../../../src/factory/oracle.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
 import { listEvents } from '../../../src/persistence/events.js';
 import {
   getLatestManifest,
   listManifestRevisions,
 } from '../../../src/persistence/factory-module-manifests.js';
+import { recordOracle } from '../../../src/persistence/factory-oracles.js';
 import {
   type FactorySubmissionId,
   createSubmission,
@@ -64,6 +71,35 @@ const GREEN_GATES: readonly FactorySodGate[] = [
 
 const rand = () => Math.random().toString(36).slice(2, 10);
 
+// An ADEQUATE locked spec: the two acceptance criteria mention the module
+// surface ("suppression list") and the data delta ("suppression"), so every
+// enumerated surface is covered by a check. No consequential surface.
+const ADEQUATE_SPEC: FactoryLockedSpec = {
+  prd: {
+    title: 'Suppression list',
+    problemStatement: 'Operators need to stop outbound messages to opted-out customers.',
+    acceptanceCriteria:
+      'A suppressed contact on the suppression list receives no outbound message.\nThe suppression list is editable by the owner.',
+    affectedSurface: 'review queue',
+    concreteExample: 'The owner adds bob@example.com; a later send to Bob is blocked.',
+    additiveScope: 'a new suppression module; no existing behavior changes',
+    narrative: 'A per-tenant suppression list the owner curates.',
+  },
+  architecture: {
+    overview: 'A new module with a suppression list surface and a backing table.',
+    moduleSurfaces: [
+      {
+        name: 'Suppression list',
+        disposition: 'new',
+        description: 'A list of suppressed contacts the owner edits.',
+      },
+    ],
+    dataModelDeltas: [{ change: 'suppression table', detail: 'One row per suppressed contact.' }],
+    integrations: [],
+    risks: [],
+  },
+};
+
 interface Fixture {
   readonly tenant: Tenant;
   readonly submitterEmail: string;
@@ -77,6 +113,9 @@ async function setup(
     readonly tier?: PluginTier;
     readonly gates?: readonly FactorySodGate[];
     readonly categories?: readonly string[];
+    // Override the locked spec to exercise an inadequate oracle. Defaults to the
+    // ADEQUATE spec so the ordinary ALLOW paths pass.
+    readonly spec?: FactoryLockedSpec;
   } = {},
 ): Promise<Fixture> {
   const tenant = await createTestTenant('merge');
@@ -93,11 +132,33 @@ async function setup(
     submittedBy: operator.id,
   });
   await transitionStatus(tenant.id, submission.id, 'in_demo', 'system:test');
+
+  // Freeze the acceptance oracle from the (signed) spec — before recording the
+  // module manifest. The manifest binds the oracle digest; the gate re-derives
+  // adequacy from THIS persisted oracle at merge time.
+  const oracle = generateOracle(opts.spec ?? ADEQUATE_SPEC);
+  const adequacy = measureAdequacy(oracle);
+  const oracleDigest = computeOracleDigest(oracle);
+  await recordOracle(tenant.id, {
+    submissionId: submission.id,
+    specDigest: oracle.specDigest,
+    oracleDigest,
+    adequate: adequacy.adequate,
+    totalSurfaces: adequacy.totalSurfaces,
+    coveredSurfaces: adequacy.coveredSurfaces,
+    uncoveredSurfaces: adequacy.uncoveredSurfaces,
+    oracle,
+    actor: 'system:test',
+  });
+
   const { digest } = await recordGeneratedModuleManifest({
     tenantId: tenant.id,
     submissionId: submission.id,
     moduleId: 'acme.suppression',
-    specDigest: 'a'.repeat(64),
+    specDigest: oracle.specDigest,
+    oracleDigest,
+    oracleAdequate: adequacy.adequate,
+    oracleUncoveredSurfaces: adequacy.uncoveredSurfaces,
     moduleTier: opts.tier ?? 'T0',
     declaredActionCategories: opts.categories ?? [],
     gates: opts.gates ?? GREEN_GATES,
@@ -322,6 +383,67 @@ describe('factory merge gate: consequential modules need two humans', () => {
     expect(allowed.promoted).toBe(true);
     expect(allowed.decision.approverCount).toBe(2);
     expect(mustBeDefined(await getSubmission(f.tenant.id, f.submissionId)).status).toBe('merged');
+  });
+});
+
+describe('factory merge gate: ORACLE ADEQUACY (reconciliation gap #2)', () => {
+  // A spec that declares a PAYMENT integration but whose acceptance criteria say
+  // nothing about the financial behavior → the payment surface is consequential
+  // + uncovered → the oracle is INADEQUATE. Even a T0 module with green gates and
+  // an enrolled-human approval must be DENIED, and never promoted.
+  const PAYMENT_NO_FINANCIAL_CHECK: FactoryLockedSpec = {
+    prd: {
+      title: 'Send a thank-you note',
+      problemStatement: 'After a booking, customers should get a friendly thank-you message.',
+      acceptanceCriteria:
+        'A thank-you note is sent within an hour of the booking.\nThe note greets the customer by name.',
+      affectedSurface: 'messaging',
+      concreteExample: 'Bob books; within an hour Bob gets "Thanks, Bob!".',
+      additiveScope: 'a new thank-you module',
+      narrative: 'A small courtesy-message module.',
+    },
+    architecture: {
+      overview: 'A module that also charges a small processing fee via Stripe.',
+      moduleSurfaces: [
+        { name: 'Thank-you note', disposition: 'new', description: 'Composes the message.' },
+      ],
+      dataModelDeltas: [],
+      // Consequential surface with NO covering acceptance criterion.
+      integrations: [
+        {
+          name: 'Stripe payment charge',
+          detail: 'Charges a processing fee to the customer card via Stripe.',
+        },
+      ],
+      risks: [],
+    },
+  };
+
+  it('DENIES a T0 module whose payment surface has no financial-behavior check', async () => {
+    const f = await setup({ spec: PAYMENT_NO_FINANCIAL_CHECK });
+    await recordSubmitterApproval({
+      tenantId: f.tenant.id,
+      submissionId: f.submissionId,
+      approverIdentity: f.submitterEmail,
+      actor: f.submitterId,
+    });
+
+    const result = await executePromotion({
+      tenantId: f.tenant.id,
+      submissionId: f.submissionId,
+      actor: f.submitterId,
+    });
+    expect(result.promoted).toBe(false);
+    expect(result.decision.allowed).toBe(false);
+    expect(result.decision.reasons.some((r) => r.startsWith('oracle-inadequate'))).toBe(true);
+    // Still approved, never merged.
+    expect(mustBeDefined(await getSubmission(f.tenant.id, f.submissionId)).status).toBe('approved');
+    const denied = await listEvents(f.tenant.id, { eventType: 'factory_merge_denied' });
+    expect(
+      denied.some((e) =>
+        (e.payload.reasons as string[]).some((r) => r.startsWith('oracle-inadequate')),
+      ),
+    ).toBe(true);
   });
 });
 

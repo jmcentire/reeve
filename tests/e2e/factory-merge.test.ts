@@ -12,9 +12,12 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MemoryEmailSender } from '../../src/adapters/email/memory.js';
+import type { FactoryLockedSpec } from '../../src/domain/factory/types.js';
 import type { FactorySodGate } from '../../src/factory/evidence-manifest.js';
 import { recordGeneratedModuleManifest } from '../../src/factory/merge-executor.js';
+import { computeOracleDigest, generateOracle, measureAdequacy } from '../../src/factory/oracle.js';
 import { closeAuthPool } from '../../src/persistence/auth-pool.js';
+import { recordOracle } from '../../src/persistence/factory-oracles.js';
 import {
   createSubmission,
   factorySubmissionId,
@@ -72,8 +75,36 @@ async function signUpOwner(label: string): Promise<{ cookie: string; email: stri
   return { cookie: `${mustBeDefined(m?.[1])}=${mustBeDefined(m?.[2])}`, email };
 }
 
-// Create a submission owned by the given operator email + record its genesis
-// manifest (the module-generated + verified precondition). Returns the id.
+// An ADEQUATE locked spec whose acceptance criteria cover the declared surfaces.
+const ADEQUATE_SPEC: FactoryLockedSpec = {
+  prd: {
+    title: 'Suppression list',
+    problemStatement: 'Operators need to stop outbound messages to opted-out customers.',
+    acceptanceCriteria:
+      'A suppressed contact on the suppression list receives no outbound message.\nThe suppression list is editable by the owner.',
+    affectedSurface: 'review queue',
+    concreteExample: 'The owner adds bob@example.com; a later send to Bob is blocked.',
+    additiveScope: 'a new suppression module; no existing behavior changes',
+    narrative: 'A per-tenant suppression list the owner curates.',
+  },
+  architecture: {
+    overview: 'A new module with a suppression list surface and a backing table.',
+    moduleSurfaces: [
+      {
+        name: 'Suppression list',
+        disposition: 'new',
+        description: 'A list of suppressed contacts the owner edits.',
+      },
+    ],
+    dataModelDeltas: [{ change: 'suppression table', detail: 'One row per suppressed contact.' }],
+    integrations: [],
+    risks: [],
+  },
+};
+
+// Create a submission owned by the given operator email + freeze its acceptance
+// oracle + record its genesis manifest (the module-generated + verified
+// precondition). Returns the id.
 async function seedReviewable(email: string, tier: 'T0' | 'T2' = 'T0'): Promise<string> {
   const operator = mustBeDefined(await lookupOperatorByEmail(email), 'operator');
   const submission = await createSubmission(operator.tenantId, {
@@ -82,11 +113,30 @@ async function seedReviewable(email: string, tier: 'T0' | 'T2' = 'T0'): Promise<
     submittedBy: operator.id,
   });
   await transitionStatus(operator.tenantId, submission.id, 'in_demo', 'system:e2e');
+
+  const oracle = generateOracle(ADEQUATE_SPEC);
+  const adequacy = measureAdequacy(oracle);
+  const oracleDigest = computeOracleDigest(oracle);
+  await recordOracle(operator.tenantId, {
+    submissionId: submission.id,
+    specDigest: oracle.specDigest,
+    oracleDigest,
+    adequate: adequacy.adequate,
+    totalSurfaces: adequacy.totalSurfaces,
+    coveredSurfaces: adequacy.coveredSurfaces,
+    uncoveredSurfaces: adequacy.uncoveredSurfaces,
+    oracle,
+    actor: 'system:e2e',
+  });
+
   await recordGeneratedModuleManifest({
     tenantId: operator.tenantId,
     submissionId: submission.id,
     moduleId: 'acme.suppression',
-    specDigest: 'a'.repeat(64),
+    specDigest: oracle.specDigest,
+    oracleDigest,
+    oracleAdequate: adequacy.adequate,
+    oracleUncoveredSurfaces: adequacy.uncoveredSurfaces,
     moduleTier: tier,
     declaredActionCategories: [],
     gates: GREEN_GATES,
