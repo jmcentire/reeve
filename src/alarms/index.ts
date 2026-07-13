@@ -16,7 +16,21 @@ export {
   createEmailAlarmPager,
   setAlarmPager,
 } from './page-operator.js';
-export { configureAlarmPagerFromEnv, configureAlarmTaintClientFromEnv } from './runtime.js';
+export {
+  configureAlarmHeartbeatFromEnv,
+  configureAlarmPagerFromEnv,
+  configureAlarmTaintClientFromEnv,
+} from './runtime.js';
+export type { AlarmHeartbeatConfig, AlarmHeartbeatEmitResult } from './heartbeat.js';
+export {
+  ALARM_HEARTBEAT_TIMEOUT_MS,
+  AlarmHeartbeatEmitError,
+  __test_resetAlarmHeartbeat,
+  emitAlarmHeartbeat,
+  heartbeatBlockers,
+  isAlarmHeartbeatConfigured,
+  setAlarmHeartbeat,
+} from './heartbeat.js';
 export {
   __test_resetDefaultAlarms,
   __test_resetTaintBatonClient,
