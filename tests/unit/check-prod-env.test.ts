@@ -17,6 +17,7 @@ const minimalProdEnv = {
   REEVE_PLATFORM_ADMIN_EMAILS: 'founder@reeve.tools',
   BATON_REEVE_CONTROL_URL: 'https://baton-control.reeve.tools',
   BATON_REEVE_CONTROL_API_KEY: 'baton-control-token',
+  ALARM_HEARTBEAT_URL: 'https://uptime.betterstack.com/api/v1/heartbeat/tok_example',
   REEVE_BASE_URL: 'https://app.reeve.tools',
   SIGNET_STUB_ENCRYPTION_KEY: 'a'.repeat(48),
   TELNYX_REEVE_API_KEY: 'KEY01...',
@@ -173,6 +174,17 @@ describe('runChecks', () => {
     expect(stagingChecks.find((c) => c.name === 'REEVE_PLATFORM_ADMIN_EMAILS')?.status).toBe(
       'fail',
     );
+  });
+
+  it('fails without the alarm dead-man heartbeat URL in staging or production', () => {
+    const env = { ...minimalProdEnv };
+    (env as Record<string, string | undefined>).ALARM_HEARTBEAT_URL = undefined;
+
+    const prodChecks = runChecks(env as NodeJS.ProcessEnv);
+    expect(prodChecks.find((c) => c.name === 'ALARM_HEARTBEAT_URL')?.status).toBe('fail');
+
+    const stagingChecks = runChecks({ ...env, NODE_ENV: 'staging' } as NodeJS.ProcessEnv);
+    expect(stagingChecks.find((c) => c.name === 'ALARM_HEARTBEAT_URL')?.status).toBe('fail');
   });
 
   it('fails without Baton taint control credentials in staging or production', () => {

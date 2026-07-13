@@ -2,10 +2,11 @@
 // run alarm cycles without a real external delivery path.
 
 import { ResendEmailSender } from '../adapters/email/resend.js';
-import { loadEnv } from '../config/env.js';
+import { type Env, loadEnv } from '../config/env.js';
 import { HttpBatonTaintClient } from '../observability/baton/taint-client.js';
 import { logger } from '../observability/logger.js';
 import { setAlarmTaintBatonClient } from './declarations.js';
+import { setAlarmHeartbeat } from './heartbeat.js';
 import { createEmailAlarmPager, setAlarmPager } from './page-operator.js';
 
 export function configureAlarmPagerFromEnv(): void {
@@ -60,4 +61,30 @@ export function configureAlarmTaintClientFromEnv(): void {
       authToken,
     }),
   );
+}
+
+// Dead-man's-switch heartbeat (see heartbeat.ts). Same fail-closed shape as
+// the pager/taint configuration above: a staging/production process must not
+// run alarm cycles without the external aliveness channel — otherwise a dead
+// scheduler or alarm runner is silent. Dev/test run without it (disabled).
+// The envOverride parameter is a test seam only; production callers pass
+// nothing and read the cached loadEnv().
+export function configureAlarmHeartbeatFromEnv(
+  envOverride?: Pick<Env, 'NODE_ENV' | 'ALARM_HEARTBEAT_URL'>,
+): void {
+  const env = envOverride ?? loadEnv();
+  const needsHeartbeat = env.NODE_ENV === 'staging' || env.NODE_ENV === 'production';
+  if (!env.ALARM_HEARTBEAT_URL) {
+    setAlarmHeartbeat(null);
+    if (needsHeartbeat) {
+      throw new Error(
+        'alarms: staging/production requires ALARM_HEARTBEAT_URL — without the dead-man heartbeat a dead alarm runner is silent',
+      );
+    }
+    logger.debug(
+      'alarms: heartbeat disabled outside staging/production (ALARM_HEARTBEAT_URL unset)',
+    );
+    return;
+  }
+  setAlarmHeartbeat({ url: env.ALARM_HEARTBEAT_URL });
 }

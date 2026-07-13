@@ -18,6 +18,7 @@ import type { Telephony } from '../adapters/telephony/interface.js';
 import { TelnyxAdapter } from '../adapters/telephony/telnyx.js';
 import type { AgentTransport } from '../agents/runtime.js';
 import {
+  configureAlarmHeartbeatFromEnv,
   configureAlarmPagerFromEnv,
   configureAlarmTaintClientFromEnv,
   registerDefaultAlarms,
@@ -59,6 +60,7 @@ import { sessionMiddleware } from './auth/middleware.js';
 import { oauthRoutes } from './auth/oauth-routes.js';
 import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
+import { factoryDemoRoutes } from './factory/demo.js';
 import { factoryIntakeRoutes } from './factory/intake.js';
 import { betaInterestRoutes } from './marketing/beta-interest.js';
 import { demoChatRoutes } from './marketing/demo-chat.js';
@@ -341,6 +343,12 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // Codex-coordination note.
   app.route('/', factoryIntakeRoutes());
 
+  // Factory demo-link redemption (plan 06, Phase 3). PUBLIC route gated by
+  // the signed expiring bearer token provisionDemo mints — the token IS the
+  // credential, re-verified on every request; no operator session is created
+  // or required. All failure modes render one uniform error page.
+  app.route('/', factoryDemoRoutes());
+
   // Marketing beta-interest form endpoint. Always-on (lead capture
   // is essential), with optional ingestion into the founder's
   // tenant when REEVE_BETA_INTEREST_TENANT_ID is configured (or
@@ -495,6 +503,7 @@ function registerOperationalDefaults(): void {
   installStackAdapters();
   configureAlarmPagerFromEnv();
   configureAlarmTaintClientFromEnv();
+  configureAlarmHeartbeatFromEnv();
   registerBatonEventContract();
   registerDefaultCanaryThresholds();
   registerDefaultAlarms();

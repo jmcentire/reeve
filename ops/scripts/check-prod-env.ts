@@ -267,6 +267,24 @@ function runChecks(env: NodeJS.ProcessEnv): readonly CheckResult[] {
     }
   }
 
+  // 10b. Alarm-runner heartbeat is the dead-man's switch for the whole
+  // alarm control plane: the runner pings this URL after each successful
+  // evaluation cycle and the external monitor pages when the pings stop.
+  // Without it a dead scheduler/alarm runner is silent — alarms stop
+  // evaluating and nothing notices. Mirrors the fail-closed boot check in
+  // configureAlarmHeartbeatFromEnv.
+  if (isProd || isStaging) {
+    checks.push(
+      env.ALARM_HEARTBEAT_URL
+        ? { name: 'ALARM_HEARTBEAT_URL', status: 'pass' }
+        : {
+            name: 'ALARM_HEARTBEAT_URL',
+            status: 'fail',
+            detail: 'unset; a dead alarm runner cannot page (no dead-man heartbeat)',
+          },
+    );
+  }
+
   // 11. R2 storage required in prod for voice recordings.
   if (isProd) {
     for (const key of ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_ENDPOINT']) {

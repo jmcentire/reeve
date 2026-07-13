@@ -15,6 +15,7 @@ import { ResendEmailSender } from '../adapters/email/resend.js';
 import { AnthropicTransport } from '../adapters/llm/anthropic.js';
 import { GoogleOauthProvider } from '../adapters/oauth/google.js';
 import {
+  configureAlarmHeartbeatFromEnv,
   configureAlarmPagerFromEnv,
   configureAlarmTaintClientFromEnv,
   registerDefaultAlarms,
@@ -146,10 +147,13 @@ export async function startScheduler(options: StartSchedulerOptions = {}): Promi
   const hasAnthropic = Boolean(env.ANTHROPIC_API_KEY);
 
   // The poller owns active alarm evaluation. It must wire the same durable
-  // Witness store and external page delivery that web startup uses.
+  // Witness store and external page delivery that web startup uses — plus
+  // the dead-man heartbeat, so a dead scheduler pages via the external
+  // monitor when its pings stop.
   installStackAdapters();
   configureAlarmPagerFromEnv();
   configureAlarmTaintClientFromEnv();
+  configureAlarmHeartbeatFromEnv();
   registerDefaultAlarms();
 
   boss = new PgBoss(env.DATABASE_URL);

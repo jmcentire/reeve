@@ -14,6 +14,7 @@ import {
   tryMarkCleared,
 } from '../persistence/alarm-state.js';
 import { dispatchAction } from './dispatch.js';
+import { emitAlarmHeartbeat, heartbeatBlockers, isAlarmHeartbeatConfigured } from './heartbeat.js';
 import { listAlarms } from './registry.js';
 import type { AlarmDefinition, AlarmRunReport } from './types.js';
 
@@ -166,6 +167,24 @@ export async function runAllAlarmsOnce(): Promise<readonly AlarmRunReport[]> {
     ) {
       logger.warn({ alarmId: def.id, value: r.value, elapsedMs: r.elapsedMs }, 'alarms.notable');
     }
+  }
+
+  // Dead-man's switch: the external monitor pages when this ping STOPS
+  // arriving. Emit ONLY after a fully-healthy pass — every declaration
+  // evaluated and every claimed dispatch delivered. A cycle that threw
+  // never reaches this line, and a pass containing query_error /
+  // query_timeout / dispatch_failed withholds the ping so a chronically
+  // broken control plane surfaces at the monitor instead of staying
+  // silent. Emission failure is the watcher's problem, never the cycle's:
+  // emitAlarmHeartbeat logs + swallows, so the reports still return.
+  const blockers = heartbeatBlockers(reports);
+  if (blockers.length === 0) {
+    await emitAlarmHeartbeat();
+  } else if (isAlarmHeartbeatConfigured()) {
+    logger.warn(
+      { blockers: blockers.map((b) => ({ alarmId: b.alarmId, outcome: b.outcome })) },
+      'alarms.heartbeat_withheld',
+    );
   }
   return reports;
 }

@@ -109,6 +109,16 @@ const envSchema = z.object({
   // creation, status-page wiring) can use it.
   BETTERSTACK_REEVE_API_KEY: z.string().optional(),
 
+  // Alarm-runner dead-man's-switch heartbeat (Better Stack heartbeat
+  // pattern: https://uptime.betterstack.com/api/v1/heartbeat/<token>;
+  // the monitor pages when pings STOP arriving). The alarm runner GETs
+  // this URL after every fully-successful evaluation cycle, so a dead
+  // pg-boss scheduler or alarm runner surfaces at the external monitor
+  // instead of silently not evaluating. Required in staging/production
+  // (configureAlarmHeartbeatFromEnv throws at boot when unset);
+  // optional in dev/test (heartbeat disabled).
+  ALARM_HEARTBEAT_URL: z.string().url().optional(),
+
   // Cloudflare account + API token. Used by ops scripts that
   // provision R2 buckets, manage zones, etc. Not consumed by the
   // application runtime.
