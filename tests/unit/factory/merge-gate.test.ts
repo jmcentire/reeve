@@ -50,6 +50,8 @@ function manifest(overrides: Partial<FactorySodManifest> = {}): FactorySodManife
     implementer: IMPLEMENTER,
     verifier: VERIFIER,
     approvers: [ALICE],
+    revision: 0,
+    previousDigest: null,
     ...overrides,
   };
 }

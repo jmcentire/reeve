@@ -56,6 +56,15 @@ export interface FactorySodGate {
 // is computed over the whole object and carried alongside it (see the merge
 // gate's `claimedDigest`), so the record cannot embed and thereby pre-image its
 // own hash.
+//
+// HASH-CHAIN (plan 06 Phase 4 item 2; gap register 436f78136a9e "manifest ...
+// not hash-chained"): the manifest is REVISIONED. Revision 0 is the genesis
+// manifest produced at generation/verification time (no approvers,
+// `previousDigest` null). Each recorded approval produces a NEW revision that
+// appends the approver AND sets `previousDigest` to the digest of the revision
+// it was built on (see `appendApprovalToManifest`). Because `previousDigest`
+// is itself part of the digest, the revisions form a tamper-evident chain: you
+// cannot rewrite an earlier revision without breaking every digest after it.
 export interface FactorySodManifest {
   readonly schemaVersion: 1;
   // The intake submission this module was generated from.
@@ -85,6 +94,12 @@ export interface FactorySodManifest {
   // changes the digest, so the manifest is content-addressed to this precise set
   // of implementer/verifier/approvers.
   readonly approvers: readonly string[];
+  // Monotonic revision number. 0 = genesis (the generated/verified manifest,
+  // before any human approval). Each recorded approval increments it.
+  readonly revision: number;
+  // The digest of the PRIOR revision, or null for the genesis (revision 0).
+  // Part of the digest, so the revision chain is tamper-evident end to end.
+  readonly previousDigest: string | null;
 }
 
 // ── typed error ──────────────────────────────────────────────────────────────
@@ -147,6 +162,59 @@ export function verifyManifestDigest(manifest: FactorySodManifest, claimedDigest
   return timingSafeEqual(a, b);
 }
 
+// ── revision builders (pure; the hash-chain) ─────────────────────────────────
+
+export interface GenesisManifestArgs {
+  readonly submissionId: string;
+  readonly moduleId: string;
+  readonly specDigest: string;
+  readonly moduleTier: PluginTier;
+  readonly declaredActionCategories: readonly string[];
+  readonly gates: readonly FactorySodGate[];
+  // The implementer / verifier identities captured at generation time. An agent
+  // may implement and the hermetic gates may verify (identity.ts constrains only
+  // the APPROVER); these are recorded facts, not enforced to be human.
+  readonly implementer: string;
+  readonly verifier: string;
+}
+
+// Build the GENESIS manifest (revision 0): the generated + verified module,
+// with NO approvers and `previousDigest` null. This is what the review surface
+// reads to show gate outcomes, and the root of the approval hash-chain. Pure.
+export function createGenesisManifest(args: GenesisManifestArgs): FactorySodManifest {
+  return {
+    schemaVersion: 1,
+    submissionId: args.submissionId,
+    moduleId: args.moduleId,
+    specDigest: args.specDigest,
+    moduleTier: args.moduleTier,
+    declaredActionCategories: [...args.declaredActionCategories],
+    gates: [...args.gates],
+    implementer: args.implementer,
+    verifier: args.verifier,
+    approvers: [],
+    revision: 0,
+    previousDigest: null,
+  };
+}
+
+// Append a recorded approval, producing the NEXT revision. The new revision
+// carries the approver appended to `approvers`, an incremented `revision`, and
+// `previousDigest` set to the digest of the revision it was built on — so the
+// chain is tamper-evident. Pure: it neither resolves the approver's enrollment
+// (identity.ts does that at record time) nor mutates its input.
+export function appendApprovalToManifest(
+  prior: FactorySodManifest,
+  approverIdentity: string,
+): FactorySodManifest {
+  return {
+    ...prior,
+    approvers: [...prior.approvers, approverIdentity],
+    revision: prior.revision + 1,
+    previousDigest: computeManifestDigest(prior),
+  };
+}
+
 // ── zod validation (mirrors gateSchema in check-release-evidence.ts) ─────────
 
 const sodGateSchema = z.object({
@@ -166,6 +234,8 @@ const factorySodManifestSchema = z.object({
   implementer: z.string().min(1),
   verifier: z.string().min(1),
   approvers: z.array(z.string().min(1)),
+  revision: z.number().int().min(0),
+  previousDigest: z.string().min(1).nullable(),
 });
 
 // Parse + validate a JSON-derived unknown into a FactorySodManifest, or throw a

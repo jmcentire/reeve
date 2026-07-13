@@ -230,6 +230,55 @@ export async function listDemos(ownerTenantId: TenantId): Promise<readonly Facto
 }
 
 // ---------------------------------------------------------------------------
+// Fresh-link mint (Phase 4 review surface).
+// ---------------------------------------------------------------------------
+
+export interface RefreshDemoLinkArgs {
+  readonly url: string;
+  // sha256 of the NEW signed token (32 bytes). Replaces the prior hash — only
+  // one live link at a time; prior links stop resolving.
+  readonly tokenHash: Buffer;
+  readonly expiresAt: Date;
+  readonly actor: string;
+}
+
+// Rotate a demo's signed link (Phase 4: the submitter mints a fresh, working
+// link on the review surface to test the module before approving). Only an
+// 'active' demo can be refreshed (a torn-down/failed demo has no live tenant);
+// the prior token stops resolving. Atomic with its audit event (SEQ10).
+export async function refreshDemoLink(
+  ownerTenantId: TenantId,
+  id: FactoryDemoId,
+  args: RefreshDemoLinkArgs,
+): Promise<FactoryDemoRecord | null> {
+  return withTenant(ownerTenantId, async (client) => {
+    const prior = await client.query<{ status: string }>(
+      'SELECT status FROM factory_demos WHERE id = $1 FOR UPDATE',
+      [id],
+    );
+    const priorRow = prior.rows[0];
+    if (!priorRow) return null;
+    if (priorRow.status !== 'active') return null;
+    const result = await client.query<FactoryDemoRow>(
+      `UPDATE factory_demos
+          SET token_hash = $1, url = $2, expires_at = $3, updated_at = now()
+        WHERE id = $4
+        RETURNING ${DEMO_COLUMNS}`,
+      [args.tokenHash, args.url, args.expiresAt, id],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error(`refreshDemoLink: demo ${id} vanished mid-transaction`);
+    const demo = rowToDemo(row);
+    await emitEventIn(client, ownerTenantId, {
+      eventType: 'factory_demo_link_refreshed',
+      actor: args.actor,
+      payload: { demoId: demo.id, submissionId: demo.submissionId, expiresAt: demo.expiresAt },
+    });
+    return demo;
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Status transition.
 // ---------------------------------------------------------------------------
 

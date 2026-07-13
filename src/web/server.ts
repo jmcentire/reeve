@@ -62,6 +62,7 @@ import { authRoutes } from './auth/routes.js';
 import { stripeRoutes } from './auth/stripe-routes.js';
 import { factoryDemoRoutes } from './factory/demo.js';
 import { factoryIntakeRoutes } from './factory/intake.js';
+import { factoryReviewRoutes } from './factory/review.js';
 import { betaInterestRoutes } from './marketing/beta-interest.js';
 import { demoChatRoutes } from './marketing/demo-chat.js';
 import { requestLogMiddleware } from './middleware/request-log.js';
@@ -348,6 +349,11 @@ export function buildApp(options: BuildAppOptions = {}): Hono {
   // credential, re-verified on every request; no operator session is created
   // or required. All failure modes render one uniform error page.
   app.route('/', factoryDemoRoutes());
+
+  // Factory review + gated-merge surface (plan 06, Phase 4). Owner-only AND
+  // submitter-only (uniform 403 otherwise). The SUBMITTER approves; the merge
+  // gate (src/factory/merge-gate.ts decideMerge) runs at promotion, fail-closed.
+  app.route('/', factoryReviewRoutes());
 
   // Marketing beta-interest form endpoint. Always-on (lead capture
   // is essential), with optional ingestion into the founder's

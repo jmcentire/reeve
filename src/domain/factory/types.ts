@@ -30,6 +30,9 @@ export type FactorySubmissionStatus =
   | 'generating'
   | 'in_demo'
   | 'approved'
+  // The submitter reviewed the generated module and asked for changes (Phase 4
+  // feedback verdict); the thread re-routes to regeneration without being lost.
+  | 'changes_requested'
   | 'merged'
   | 'rejected';
 
@@ -40,6 +43,7 @@ export const FACTORY_SUBMISSION_STATUSES: readonly FactorySubmissionStatus[] = [
   'generating',
   'in_demo',
   'approved',
+  'changes_requested',
   'merged',
   'rejected',
 ];

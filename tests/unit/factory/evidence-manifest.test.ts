@@ -10,7 +10,9 @@ import { describe, expect, it } from 'vitest';
 import {
   type FactorySodManifest,
   FactorySodManifestError,
+  appendApprovalToManifest,
   computeManifestDigest,
+  createGenesisManifest,
   parseFactorySodManifest,
   verifyManifestDigest,
 } from '../../../src/factory/evidence-manifest.js';
@@ -32,6 +34,8 @@ function manifest(overrides: Partial<FactorySodManifest> = {}): FactorySodManife
     implementer: 'claude-bot@anthropic.com',
     verifier: 'codex@openai.com',
     approvers: ['jane.dev@example.com'],
+    revision: 0,
+    previousDigest: null,
     ...overrides,
   };
 }
@@ -49,6 +53,8 @@ describe('computeManifestDigest — determinism + canonicalization', () => {
     const canonical = manifest();
     // Same fields, constructed in a different (reversed-ish) order.
     const reordered: FactorySodManifest = {
+      previousDigest: canonical.previousDigest,
+      revision: canonical.revision,
       approvers: canonical.approvers,
       verifier: canonical.verifier,
       implementer: canonical.implementer,
@@ -123,5 +129,69 @@ describe('parseFactorySodManifest — zod validation', () => {
     const typed = manifest();
     const parsed = parseFactorySodManifest(JSON.parse(JSON.stringify(typed)));
     expect(computeManifestDigest(parsed)).toBe(computeManifestDigest(typed));
+  });
+});
+
+describe('createGenesisManifest', () => {
+  it('produces revision 0 with no approvers and a null previousDigest', () => {
+    const g = createGenesisManifest({
+      submissionId: 'sub_1',
+      moduleId: 'acme.scheduling',
+      specDigest: 'a'.repeat(64),
+      moduleTier: 'T0',
+      declaredActionCategories: [],
+      gates: [{ id: 'tests', status: 'passed', detail: 'green' }],
+      implementer: 'bot@agents.example',
+      verifier: 'gates@agents.example',
+    });
+    expect(g.revision).toBe(0);
+    expect(g.previousDigest).toBeNull();
+    expect(g.approvers).toHaveLength(0);
+  });
+});
+
+describe('appendApprovalToManifest — the hash-chain', () => {
+  const genesis = (): FactorySodManifest =>
+    createGenesisManifest({
+      submissionId: 'sub_1',
+      moduleId: 'acme.scheduling',
+      specDigest: 'a'.repeat(64),
+      moduleTier: 'T0',
+      declaredActionCategories: [],
+      gates: [{ id: 'tests', status: 'passed', detail: 'green' }],
+      implementer: 'bot@agents.example',
+      verifier: 'gates@agents.example',
+    });
+
+  it('links revision N to the digest of revision N-1 (tamper-evident chain)', () => {
+    const g = genesis();
+    const gDigest = computeManifestDigest(g);
+    const r1 = appendApprovalToManifest(g, 'alice@example.com');
+    expect(r1.revision).toBe(1);
+    expect(r1.previousDigest).toBe(gDigest);
+    expect(r1.approvers).toEqual(['alice@example.com']);
+
+    const r1Digest = computeManifestDigest(r1);
+    const r2 = appendApprovalToManifest(r1, 'bob@example.com');
+    expect(r2.revision).toBe(2);
+    expect(r2.previousDigest).toBe(r1Digest);
+    expect(r2.approvers).toEqual(['alice@example.com', 'bob@example.com']);
+  });
+
+  it('does not mutate the prior revision', () => {
+    const g = genesis();
+    const before = computeManifestDigest(g);
+    appendApprovalToManifest(g, 'alice@example.com');
+    expect(computeManifestDigest(g)).toBe(before);
+    expect(g.approvers).toHaveLength(0);
+  });
+
+  it('rewriting an earlier revision breaks every later previousDigest link', () => {
+    const g = genesis();
+    const r1 = appendApprovalToManifest(g, 'alice@example.com');
+    // A tampered genesis (different tier) yields a different digest, so r1's
+    // recorded previousDigest no longer matches the recomputed genesis digest.
+    const tamperedGenesis: FactorySodManifest = { ...g, moduleTier: 'T2' };
+    expect(r1.previousDigest).not.toBe(computeManifestDigest(tamperedGenesis));
   });
 });

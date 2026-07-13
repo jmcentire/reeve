@@ -40,6 +40,9 @@ export interface FactorySubmissionRecord {
   readonly concreteExample: string | null;
   readonly additiveScope: string | null;
   readonly techSpec: string | null;
+  // Per-submission auto-merge toggle (plan 06 Phase 4.3). Default OFF: an ALLOW
+  // merge decision still requires an explicit promote action unless this is on.
+  readonly autoMerge: boolean;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -57,13 +60,14 @@ interface FactorySubmissionRow {
   readonly concrete_example: string | null;
   readonly additive_scope: string | null;
   readonly tech_spec: string | null;
+  readonly auto_merge: boolean;
   readonly created_at: Date;
   readonly updated_at: Date;
 }
 
 const SUBMISSION_COLUMNS = `id, tenant_id, kind, title, status, submitted_by,
   problem_statement, acceptance_criteria, affected_surface, concrete_example,
-  additive_scope, tech_spec, created_at, updated_at`;
+  additive_scope, tech_spec, auto_merge, created_at, updated_at`;
 
 function rowToSubmission(r: FactorySubmissionRow): FactorySubmissionRecord {
   return {
@@ -79,6 +83,7 @@ function rowToSubmission(r: FactorySubmissionRow): FactorySubmissionRecord {
     concreteExample: r.concrete_example,
     additiveScope: r.additive_scope,
     techSpec: r.tech_spec,
+    autoMerge: r.auto_merge,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -350,6 +355,46 @@ export async function transitionStatus(
         submissionId: submission.id,
         fromStatus: priorRow.status,
         toStatus: submission.status,
+      },
+    });
+    return submission;
+  });
+}
+
+// Set the per-submission auto-merge toggle, recording the change atomically in
+// the append-only log. Locks the row FOR UPDATE so the audit reflects the true
+// prior value even under concurrent writes.
+export async function setAutoMerge(
+  tenantId: TenantId,
+  id: FactorySubmissionId,
+  autoMerge: boolean,
+  actor: string,
+): Promise<FactorySubmissionRecord> {
+  return withTenant(tenantId, async (client) => {
+    const prior = await client.query<{ auto_merge: boolean }>(
+      'SELECT auto_merge FROM factory_submissions WHERE id = $1 FOR UPDATE',
+      [id],
+    );
+    const priorRow = prior.rows[0];
+    if (!priorRow) {
+      throw new Error(`setAutoMerge: submission ${id} not found in tenant ${tenantId}`);
+    }
+    const result = await client.query<FactorySubmissionRow>(
+      `UPDATE factory_submissions SET auto_merge = $1, updated_at = now()
+        WHERE id = $2
+        RETURNING ${SUBMISSION_COLUMNS}`,
+      [autoMerge, id],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error(`setAutoMerge: submission ${id} vanished mid-transaction`);
+    const submission = rowToSubmission(row);
+    await emitEventIn(client, tenantId, {
+      eventType: 'factory_auto_merge_set',
+      actor,
+      payload: {
+        submissionId: submission.id,
+        fromAutoMerge: priorRow.auto_merge,
+        toAutoMerge: submission.autoMerge,
       },
     });
     return submission;
