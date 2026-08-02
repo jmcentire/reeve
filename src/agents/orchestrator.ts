@@ -16,6 +16,7 @@ import {
 import { type Action, createAction } from '../persistence/actions.js';
 import type { ConversationId } from '../persistence/conversations.js';
 import { type MessageId, linkMessageToAction } from '../persistence/messages.js';
+import { getSignet } from '../signet/stub.js';
 import { type AggregatedAssessment, runInboundClassifiers } from './inbound-classifier-registry.js';
 import { type ReceptionistRunResult, runReceptionist } from './receptionist.js';
 import type { AgentTransport } from './runtime.js';
@@ -111,6 +112,11 @@ async function tryHandleHighRiskInbound(args: {
   });
   if (assessment.risk !== 'high') return null;
 
+  const proposalAuthority = await getSignet().preflight({
+    tenantId: args.tenantId,
+    actionType: 'flag_for_human_review',
+  });
+
   const action: Action = await createAction(args.tenantId, {
     proposedBy: 'receptionist',
     actionType: 'flag_for_human_review',
@@ -127,6 +133,7 @@ async function tryHandleHighRiskInbound(args: {
       risk: 'high',
       signals: assessment.signals,
     },
+    proposalAuthority,
     customerId: args.customerId,
     conversationId: args.conversationId,
     correlationId: args.messageId,

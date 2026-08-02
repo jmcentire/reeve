@@ -63,6 +63,7 @@ import {
   markActionUnknownOutcome,
   requeueAutoShippedAction,
 } from '../persistence/actions.js';
+import { appendAuthorityReceipt } from '../persistence/authority-receipts.js';
 import {
   cancelBooking,
   createBooking,
@@ -77,6 +78,7 @@ import { getOperatorById } from '../persistence/operators.js';
 import { applyTenantPolicy } from '../persistence/tenant-policies.js';
 import { ensureOpenTicketByActionId } from '../persistence/tickets.js';
 import { actionTypeAppliesForTenant } from '../plugins/tenant-scope.js';
+import { authorityMetadataForActionType } from '../signet/capabilities.js';
 import type { SignetClient } from '../signet/interface.js';
 import { getSignet } from '../signet/stub.js';
 import { effectiveExternalAuthorityForTenant } from './provisioning-service.js';
@@ -919,25 +921,54 @@ export class OutboundDependencyUnavailableError extends Error {
   }
 }
 
-// Re-check the Signet capability hard-gate at ship time, before any
-// vendor adapter is dispatched. The propose-time preflight (in the
-// agents) can go stale: a credential may be revoked or expire between
-// operator approval and execution. F-001 scope is this capability
-// re-check only; a full decide() re-run (phase/class/policy) is F-002.
+// Re-check authority at ship time, before any vendor adapter is dispatched.
+// The propose-time preflight can go stale: a credential may be revoked or
+// expire between operator approval and execution. This boundary records one
+// append-only receipt binding the decision to the exact effective payload,
+// current capability classification, and handler-registration state.
 //
 // GAP-F-016: a denial emits a DISTINCT security.capability_denied receipt
 // (no shipped_at; before any vendor call) rather than masquerading as a
 // generic action_failed.
-async function enforceShipTimeCapability(action: Action, signet: SignetClient): Promise<void> {
+async function enforceShipTimeAuthority(
+  action: Action,
+  signet: SignetClient,
+): Promise<ActionHandler> {
   const preflight = await signet.preflight({
     tenantId: action.tenantId as TenantId,
     actionType: action.actionType,
   });
+  const handler = actionHandlers.get(action.actionType);
+  const metadata = authorityMetadataForActionType(action.actionType);
+  const reason = !preflight.allowed
+    ? (preflight.reason ?? 'no reason given')
+    : handler
+      ? (preflight.reason ?? null)
+      : `no outbound handler registered for ${action.actionType}`;
+
+  // Required audit, not best-effort: if the append-only authority record
+  // cannot be written, dispatch is denied by propagation before any adapter.
+  await appendAuthorityReceipt({
+    tenantId: action.tenantId as TenantId,
+    actionId: action.id,
+    actionType: action.actionType,
+    payload: action.payloadFinal ?? action.payload,
+    boundary: 'ship',
+    decision: preflight.allowed && handler ? 'ALLOWED' : 'DENIED',
+    source: 'signet_preflight+outbound_handler_registry',
+    reason,
+    correlationId: action.correlationId,
+    ...metadata,
+    handlerRegistered: handler !== undefined,
+  });
+
   if (!preflight.allowed) {
-    const reason = preflight.reason ?? 'no reason given';
-    await emitCapabilityDeniedReceipt(action, reason);
-    throw new CapabilityDeniedError(reason);
+    const denialReason = preflight.reason ?? 'no reason given';
+    await emitCapabilityDeniedReceipt(action, denialReason);
+    throw new CapabilityDeniedError(denialReason);
   }
+  if (!handler) return failUnsupportedActionType(action);
+  return handler;
 }
 
 // ── GAP-F-016 denial receipts ────────────────────────────────────────────
@@ -1498,13 +1529,9 @@ async function runShipGates(action: Action, deps: ShipOneDeps): Promise<ActionHa
   // a denial there short-circuits with its specific, well-tested error
   // type (and the decision gate stays the place re-classification /
   // phase-demotion / auto-vs-human provenance is enforced).
-  await enforceShipTimeCapability(action, deps.signet);
+  const handler = await enforceShipTimeAuthority(action, deps.signet);
   await enforceShipTimePolicies(action);
   await enforceShipTimeDecision(action, deps.signet);
-  const handler = actionHandlers.get(action.actionType);
-  if (!handler) {
-    return failUnsupportedActionType(action);
-  }
   // Dependency availability is checked before manifest claim so a missing
   // adapter does not create a fake in-flight external operation.
   enforceOutboundDependencyAvailability(action, deps);

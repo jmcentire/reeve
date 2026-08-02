@@ -6,7 +6,10 @@
 // resolves to 'unknown' (which the preflight denies, fail closed).
 
 import { describe, expect, it } from 'vitest';
-import { capabilityForActionType } from '../../src/signet/capabilities.js';
+import {
+  authorityMetadataForActionType,
+  capabilityForActionType,
+} from '../../src/signet/capabilities.js';
 
 describe('capabilityForActionType', () => {
   it('gates email sends on the tenant Google OAuth access token (refresh-aware)', () => {
@@ -46,13 +49,26 @@ describe('capabilityForActionType', () => {
     });
   });
 
+  it('surfaces book_appointment external reach as a separately governed deferred capability', () => {
+    expect(capabilityForActionType('book_appointment')).toEqual({
+      kind: 'deferred',
+      dispatchActionType: 'sync_booking_to_fsm',
+      requirement: { vendor: 'housecallpro', credentialKey: 'api_key' },
+    });
+    expect(authorityMetadataForActionType('book_appointment')).toEqual({
+      capabilityClassification: 'deferred',
+      requiredCapabilities: [],
+      deferredActionType: 'sync_booking_to_fsm',
+      deferredRequiredCapabilities: ['housecallpro/api_key'],
+    });
+  });
+
   it('requires no capability for internal / no-side-effect action types', () => {
     for (const actionType of [
       'flag_for_human_review',
       'set_tenant_policy',
       'access_request',
       'propose_pricing_model',
-      'book_appointment',
       'reschedule_appointment',
       'cancel_appointment',
       'propose_supply_pickup_run',

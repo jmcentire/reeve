@@ -12,6 +12,7 @@ import { actionCategoryFor, canViewActionForRole } from '../domain/operator-auth
 import type { ReviewClass } from '../domain/review-class.js';
 import type { CustomerId, OperatorId, OperatorRole, TenantId } from '../domain/types.js';
 import { getAuthPool } from './auth-pool.js';
+import { emitAuthorityReceiptIn } from './authority-receipts.js';
 import type { ConversationId } from './conversations.js';
 import { emitEventIn } from './events.js';
 import { withTenant } from './tenant-context.js';
@@ -162,6 +163,19 @@ export interface CreateActionArgs {
   // auto_shipped=false. See createAutoShippedAction for the typical
   // caller.
   readonly autoShipped?: boolean;
+  // Proposal-boundary permission evaluation. Production proposers pass the
+  // exact Signet preflight used by the hypervisor. Keeping this structural
+  // avoids coupling persistence to the Signet implementation while allowing
+  // the action row and its append-only authority receipt to commit atomically.
+  // Legacy/test callers that omit it receive an honest PARTIAL receipt.
+  readonly proposalAuthority?: {
+    readonly allowed: boolean;
+    readonly reason?: string;
+    readonly capabilityClassification?: string;
+    readonly requiredCapabilities?: readonly string[];
+    readonly deferredActionType?: string;
+    readonly deferredRequiredCapabilities?: readonly string[];
+  };
 }
 
 // withTenant already opens BEGIN/COMMIT around its callback (see
@@ -211,6 +225,26 @@ export async function createAction(tenantId: TenantId, args: CreateActionArgs): 
         customer_id: action.customerId,
         conversation_id: action.conversationId,
       },
+    });
+    const authority = args.proposalAuthority;
+    await emitAuthorityReceiptIn(client, {
+      tenantId,
+      actionId: action.id,
+      actionType: action.actionType,
+      payload: action.payload,
+      boundary: 'proposal',
+      decision: authority ? (authority.allowed ? 'ALLOWED' : 'DENIED') : 'PARTIAL',
+      source: authority ? 'signet_preflight' : 'proposal_preflight_not_supplied',
+      reason: authority?.reason ?? (authority ? null : 'proposal authority evaluation unavailable'),
+      correlationId: action.correlationId,
+      requiredCapabilities: authority?.requiredCapabilities ?? [],
+      deferredRequiredCapabilities: authority?.deferredRequiredCapabilities ?? [],
+      ...(authority?.capabilityClassification
+        ? { capabilityClassification: authority.capabilityClassification }
+        : {}),
+      ...(authority?.deferredActionType
+        ? { deferredActionType: authority.deferredActionType }
+        : {}),
     });
     return action;
   }).then((action) => {

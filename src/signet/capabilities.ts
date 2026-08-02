@@ -9,8 +9,10 @@
 // absence: an action type with no entry resolved to "no capability →
 // allowed". That meant a NEW / plugin / unclassified action type shipped
 // ungoverned — fail-OPEN. The classification is now total: every action
-// type is EXPLICITLY one of three kinds —
+// type is EXPLICITLY one of four kinds —
 //   - 'required'  → an external side effect gated on a named credential.
+//   - 'deferred'  → the immediate mutation is internal, but it creates a
+//                   separately governed external-dispatch action.
 //   - 'none'      → an internal / no-external-side-effect action (DB
 //                   writes, synthetic flags, decide-time activations).
 //   - 'unknown'   → not classified by this build. preflight DENIES it.
@@ -74,6 +76,15 @@ export interface CapabilityRequirement {
 export type CapabilityClassification =
   // External side effect gated on a named credential.
   | { readonly kind: 'required'; readonly requirement: CapabilityRequirement }
+  // Internal source-of-truth mutation whose external projection is a
+  // separately governed action. The immediate action does not require the
+  // credential, but its receipt must name the deferred capability rather than
+  // mislabeling the whole path as internal.
+  | {
+      readonly kind: 'deferred';
+      readonly dispatchActionType: string;
+      readonly requirement: CapabilityRequirement;
+    }
   // Internal / no-external-side-effect action — no capability required.
   | { readonly kind: 'none' }
   // Not classified by this build — preflight must DENY (fail closed).
@@ -125,6 +136,23 @@ const CAPABILITY_MAP: Readonly<Record<string, CapabilityRequirement>> = {
   sync_booking_to_fsm: HOUSECALLPRO_API_KEY,
 };
 
+// Reeve owns the booking row. book_appointment commits that source-of-truth
+// mutation and then proposes sync_booking_to_fsm as a distinct governed HCP
+// projection. Calling the booking action simply "none" hid the external reach;
+// calling it "required" would incorrectly block Reeve bookings when HCP is
+// unavailable. "deferred" records both truths without weakening either gate.
+const DEFERRED_CAPABILITY_MAP: Readonly<
+  Record<
+    string,
+    { readonly dispatchActionType: string; readonly requirement: CapabilityRequirement }
+  >
+> = {
+  book_appointment: {
+    dispatchActionType: 'sync_booking_to_fsm',
+    requirement: HOUSECALLPRO_API_KEY,
+  },
+};
+
 // Action types with NO external side effect — they require no capability
 // and preflight allows them without a vault read. These are explicit (not
 // "everything not in CAPABILITY_MAP") so an unclassified action type
@@ -148,7 +176,6 @@ const NO_CAPABILITY_ACTION_TYPES: ReadonlySet<string> = new Set<string>([
   'set_tenant_policy', // tenant_policies DB write
   'access_request', // creates an operator context capsule (DB)
   'propose_pricing_model', // activated at decide-time (DB); on_decide dispatch
-  'book_appointment', // bookings table write
   'reschedule_appointment', // bookings table write
   'cancel_appointment', // bookings table write
   'propose_supply_pickup_run', // advisory; records the commitment (DB), no vendor
@@ -165,6 +192,8 @@ const NO_CAPABILITY_ACTION_TYPES: ReadonlySet<string> = new Set<string>([
 
 // Total classification of an action type. Returns:
 //   - { kind: 'required', requirement } for external vendor mutations,
+//   - { kind: 'deferred' } for an internal mutation whose external projection
+//     is separately governed,
 //   - { kind: 'none' } for internal / no-side-effect action types,
 //   - { kind: 'unknown' } for anything not classified by this build —
 //     which preflight DENIES (fail closed).
@@ -173,8 +202,51 @@ export function capabilityForActionType(actionType: string): CapabilityClassific
   if (requirement) {
     return { kind: 'required', requirement };
   }
+  const deferred = DEFERRED_CAPABILITY_MAP[actionType];
+  if (deferred) {
+    return { kind: 'deferred', ...deferred };
+  }
   if (NO_CAPABILITY_ACTION_TYPES.has(actionType)) {
     return { kind: 'none' };
   }
   return { kind: 'unknown' };
+}
+
+export interface ActionAuthorityMetadata {
+  readonly capabilityClassification: CapabilityClassification['kind'];
+  readonly requiredCapabilities: readonly string[];
+  readonly deferredActionType?: string;
+  readonly deferredRequiredCapabilities: readonly string[];
+}
+
+function capabilityName(requirement: CapabilityRequirement): string {
+  return `${requirement.vendor}/${requirement.credentialKey}`;
+}
+
+// Stable metadata copied into proposal/ship authority receipts. The immediate
+// and deferred capability arrays are intentionally separate: a Reeve booking
+// may commit without HCP, while its follow-on sync still cannot dispatch
+// without housecallpro/api_key.
+export function authorityMetadataForActionType(actionType: string): ActionAuthorityMetadata {
+  const classification = capabilityForActionType(actionType);
+  if (classification.kind === 'required') {
+    return {
+      capabilityClassification: classification.kind,
+      requiredCapabilities: [capabilityName(classification.requirement)],
+      deferredRequiredCapabilities: [],
+    };
+  }
+  if (classification.kind === 'deferred') {
+    return {
+      capabilityClassification: classification.kind,
+      requiredCapabilities: [],
+      deferredActionType: classification.dispatchActionType,
+      deferredRequiredCapabilities: [capabilityName(classification.requirement)],
+    };
+  }
+  return {
+    capabilityClassification: classification.kind,
+    requiredCapabilities: [],
+    deferredRequiredCapabilities: [],
+  };
 }

@@ -1067,6 +1067,7 @@ async function proposeAccessRequest(
       // unavailability rather than discarding them.
       ...policyRationaleFields(decisionResult),
     },
+    proposalAuthority: signetPreflight,
     disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
   });
   if (decision.kind === 'reject') {
@@ -1159,6 +1160,7 @@ async function proposeTenantPolicy(
       // unavailability rather than discarding them.
       ...policyRationaleFields(decisionResult),
     },
+    proposalAuthority: signetPreflight,
     disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
   });
 

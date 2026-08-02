@@ -22,6 +22,7 @@ import { createConversation } from '../../persistence/conversations.js';
 import { findOrCreateCustomerByEmail } from '../../persistence/customer-emails.js';
 import { findOrCreateCustomerByPhone } from '../../persistence/customer-phones.js';
 import { insertInboundWeb } from '../../persistence/messages.js';
+import { getSignet } from '../../signet/stub.js';
 
 export const BOOKING_VENDOR_KEY = 'public_booking';
 
@@ -130,6 +131,10 @@ export async function submitBookingRequest(args: SubmitBookingArgs): Promise<Sub
   }
 
   // Action — pending, sensitive, untrusted-input frame in rationale.
+  const proposalAuthority = await getSignet().preflight({
+    tenantId: args.tenantId,
+    actionType: 'request_appointment',
+  });
   const action = await createAction(args.tenantId, {
     proposedBy: 'receptionist',
     actionType: 'request_appointment',
@@ -161,6 +166,7 @@ export async function submitBookingRequest(args: SubmitBookingArgs): Promise<Sub
       slug: args.slug,
       untrusted_input: true,
     },
+    proposalAuthority,
     customerId,
     conversationId: conversation.id,
     correlationId: message.id,

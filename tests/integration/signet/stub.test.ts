@@ -195,6 +195,21 @@ describe('SignetStub end-to-end', () => {
     }
   });
 
+  it('preflight allows the Reeve booking write while reporting its deferred HCP capability', async () => {
+    const tenant = await createTestTenant();
+    const result = await getSignet().preflight({
+      tenantId: tenant.id,
+      actionType: 'book_appointment',
+    });
+    expect(result).toMatchObject({
+      allowed: true,
+      capabilityClassification: 'deferred',
+      requiredCapabilities: [],
+      deferredActionType: 'sync_booking_to_fsm',
+      deferredRequiredCapabilities: ['housecallpro/api_key'],
+    });
+  });
+
   it('preflight denies an expired, non-refreshable credential (Telnyx)', async () => {
     const tenant = await createTestTenant();
     const signet = getSignet();

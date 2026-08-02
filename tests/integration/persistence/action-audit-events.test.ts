@@ -17,6 +17,7 @@ import {
   markAutoShipped,
 } from '../../../src/persistence/actions.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
+import { authorityPayloadHash } from '../../../src/persistence/authority-receipts.js';
 import { createOperator } from '../../../src/persistence/operators.js';
 import { withTenant } from '../../../src/persistence/tenant-context.js';
 import {
@@ -58,15 +59,21 @@ async function eventsForAction(
 describe('action lifecycle emits events', () => {
   it('createAction emits action_proposed with the agent role as actor', async () => {
     const tenant = await createTestTenant();
+    const payload = { to: 'a@b.example', subject: 'hi', body: 'x' };
     const action = await createAction(tenant.id, {
       proposedBy: 'receptionist',
       actionType: 'send_email_reply',
       reviewClass: 'standard',
       confidence: 0.8,
-      payload: { to: 'a@b.example', subject: 'hi', body: 'x' },
+      payload,
+      proposalAuthority: {
+        allowed: true,
+        capabilityClassification: 'required',
+        requiredCapabilities: ['google/oauth_access_token'],
+      },
     });
     const events = await eventsForAction(tenant.id, action.id);
-    expect(events).toHaveLength(1);
+    expect(events).toHaveLength(2);
     expect(events[0]).toMatchObject({
       event_type: 'action_proposed',
       actor: 'agent:receptionist',
@@ -75,6 +82,20 @@ describe('action lifecycle emits events', () => {
       action_type: 'send_email_reply',
       review_class: 'standard',
       disposition: 'pending',
+    });
+    expect(events[1]).toMatchObject({
+      event_type: 'security.authority_receipt',
+      actor: 'hypervisor:proposal_authority',
+      payload: {
+        action_id: action.id,
+        action_type: 'send_email_reply',
+        boundary: 'proposal',
+        decision: 'ALLOWED',
+        source: 'signet_preflight',
+        payload_hash: authorityPayloadHash('send_email_reply', payload),
+        capability_classification: 'required',
+        required_capabilities: ['google/oauth_access_token'],
+      },
     });
   });
 
@@ -96,8 +117,12 @@ describe('action lifecycle emits events', () => {
       operatorId: operator.id,
     });
     const events = await eventsForAction(tenant.id, action.id);
-    expect(events.map((e) => e.event_type)).toEqual(['action_proposed', 'action_decided']);
-    const decided = events[1];
+    expect(events.map((e) => e.event_type)).toEqual([
+      'action_proposed',
+      'security.authority_receipt',
+      'action_decided',
+    ]);
+    const decided = events[2];
     expect(decided?.actor).toBe(`operator:${operator.id}`);
     expect(decided?.payload).toMatchObject({ disposition: 'approved', edited: false });
   });
@@ -147,10 +172,11 @@ describe('action lifecycle emits events', () => {
     const events = await eventsForAction(tenant.id, action.id);
     expect(events.map((e) => e.event_type)).toEqual([
       'action_proposed',
+      'security.authority_receipt',
       'action_decided',
       'action_shipped',
     ]);
-    const shipped = events[2];
+    const shipped = events[3];
     expect(shipped?.actor).toBe('system');
     expect(shipped?.payload).toMatchObject({ external_send_id: 'gmail-msg-42' });
   });
@@ -191,9 +217,13 @@ describe('action lifecycle emits events', () => {
     });
     await markAutoShipped(tenant.id, action.id);
     const events = await eventsForAction(tenant.id, action.id);
-    expect(events.map((e) => e.event_type)).toEqual(['action_proposed', 'action_shipped_auto']);
-    expect(events[1]?.actor).toBe('system');
-    expect(events[1]?.payload).toMatchObject({ review_class: 'routine' });
+    expect(events.map((e) => e.event_type)).toEqual([
+      'action_proposed',
+      'security.authority_receipt',
+      'action_shipped_auto',
+    ]);
+    expect(events[2]?.actor).toBe('system');
+    expect(events[2]?.payload).toMatchObject({ review_class: 'routine' });
   });
 
   it('atomicity: a failed mutation rolls back the corresponding event INSERT', async () => {
@@ -213,7 +243,10 @@ describe('action lifecycle emits events', () => {
     );
 
     const events = await eventsForAction(tenant.id, action.id);
-    expect(events.map((e) => e.event_type)).toEqual(['action_proposed']);
+    expect(events.map((e) => e.event_type)).toEqual([
+      'action_proposed',
+      'security.authority_receipt',
+    ]);
   });
 
   it('correlation_id from the action threads through to the event', async () => {

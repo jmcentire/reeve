@@ -41,6 +41,13 @@ export interface PutCredentialArgs {
 export interface SignetPreflight {
   readonly allowed: boolean;
   readonly reason?: string;
+  // Authority-receipt metadata. Optional for injected test doubles and older
+  // out-of-process clients; the real stub always supplies it. Ship-time code
+  // re-derives it from the canonical capability map when absent.
+  readonly capabilityClassification?: 'required' | 'deferred' | 'none' | 'unknown';
+  readonly requiredCapabilities?: readonly string[];
+  readonly deferredActionType?: string;
+  readonly deferredRequiredCapabilities?: readonly string[];
 }
 
 export interface PreflightArgs {

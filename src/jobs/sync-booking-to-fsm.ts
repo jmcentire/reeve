@@ -114,6 +114,7 @@ export async function proposeFsmSyncAction(args: {
     confidence: 1,
     payload,
     rationale,
+    proposalAuthority: signetPreflight,
     customerId: booking.customerId as CustomerId,
     correlationId: args.correlationId ?? booking.id,
   };

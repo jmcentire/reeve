@@ -12,7 +12,10 @@ import type {
   TenantOutboundEmail,
   TenantOutboundResult,
 } from '../../../src/adapters/email/tenant-sender-interface.js';
-import { UNSUPPORTED_ACTION_TYPE_EVENT } from '../../../src/domain/security-events.js';
+import {
+  AUTHORITY_RECEIPT_EVENT,
+  UNSUPPORTED_ACTION_TYPE_EVENT,
+} from '../../../src/domain/security-events.js';
 import { shipOutboundActions } from '../../../src/jobs/outbound-action.js';
 import {
   type Action,
@@ -23,6 +26,7 @@ import {
   getActionById,
 } from '../../../src/persistence/actions.js';
 import { closeAuthPool } from '../../../src/persistence/auth-pool.js';
+import { authorityPayloadHash } from '../../../src/persistence/authority-receipts.js';
 import { createConversation } from '../../../src/persistence/conversations.js';
 import { findOrCreateCustomerByEmail } from '../../../src/persistence/customer-emails.js';
 import { listEvents } from '../../../src/persistence/events.js';
@@ -177,6 +181,18 @@ describe('shipOutboundActions', () => {
     expect(stored.shippedAt).toBeInstanceOf(Date);
     expect(stored.externalSendId).toMatch(/^gmail-msg-/);
     expect(stored.disposition).toBe('approved');
+
+    const receipts = await listEvents(tenant.id, { eventType: AUTHORITY_RECEIPT_EVENT });
+    const shipReceipt = receipts.find(
+      (event) => event.payload.action_id === action.id && event.payload.boundary === 'ship',
+    );
+    expect(shipReceipt?.payload).toMatchObject({
+      decision: 'ALLOWED',
+      payload_hash: authorityPayloadHash(action.actionType, action.payload),
+      capability_classification: 'required',
+      required_capabilities: ['google/oauth_access_token'],
+      handler_registered: true,
+    });
   });
 
   it('does NOT call the vendor adapter when the ship-time capability gate denies', async () => {
@@ -213,6 +229,16 @@ describe('shipOutboundActions', () => {
     expect(stored.shippedAt).toBeNull();
     expect(stored.rationale).toMatchObject({
       failure_reason: expect.stringContaining('signet capability denied'),
+    });
+
+    const receipts = await listEvents(tenant.id, { eventType: AUTHORITY_RECEIPT_EVENT });
+    const shipReceipt = receipts.find(
+      (event) => event.payload.action_id === action.id && event.payload.boundary === 'ship',
+    );
+    expect(shipReceipt?.payload).toMatchObject({
+      decision: 'DENIED',
+      required_capabilities: ['google/oauth_access_token'],
+      handler_registered: true,
     });
   });
 
@@ -260,6 +286,14 @@ describe('shipOutboundActions', () => {
     const stored = mustBeDefined(await getActionById(tenant.id, action.id));
     expect(stored.shippedAt).toBeInstanceOf(Date);
     expect(stored.disposition).toBe('edited');
+
+    const receipts = await listEvents(tenant.id, { eventType: AUTHORITY_RECEIPT_EVENT });
+    const shipReceipt = receipts.find(
+      (event) => event.payload.action_id === action.id && event.payload.boundary === 'ship',
+    );
+    expect(shipReceipt?.payload.payload_hash).toBe(
+      authorityPayloadHash(action.actionType, action.payloadFinal ?? action.payload),
+    );
   });
 
   it('passes externalThreadId through when the conversation has a Gmail thread', async () => {
@@ -438,6 +472,19 @@ describe('shipOutboundActions', () => {
     expect(ours?.payload).toMatchObject({
       action_type: 'issue_refund',
       reason_code: 'no_outbound_handler',
+      handler_registered: false,
+    });
+
+    const authorityReceipts = await listEvents(tenant.id, {
+      eventType: AUTHORITY_RECEIPT_EVENT,
+    });
+    const shipAuthority = authorityReceipts.find(
+      (event) => event.payload.action_id === action.id && event.payload.boundary === 'ship',
+    );
+    expect(shipAuthority?.payload).toMatchObject({
+      decision: 'DENIED',
+      capability_classification: 'none',
+      required_capabilities: [],
       handler_registered: false,
     });
   });

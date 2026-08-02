@@ -9,6 +9,12 @@
 // Signet capability hard-gate rejection at preflight/ship time.
 export const CAPABILITY_DENIED_EVENT = 'security.capability_denied' as const;
 
+// Permission-evaluation receipt at the proposal and ship boundaries. Unlike
+// CAPABILITY_DENIED_EVENT, this records BOTH allow and deny outcomes and binds
+// the decision to the exact action payload plus the capability metadata used.
+// It never claims that an external dispatch occurred.
+export const AUTHORITY_RECEIPT_EVENT = 'security.authority_receipt' as const;
+
 // Tenant-policy denial (carries the structured violation list + snapshot hash).
 export const POLICY_DENIED_EVENT = 'security.policy_denied' as const;
 
@@ -35,6 +41,7 @@ export const TENANT_AUTHORITY_DENIED_EVENT = 'security.tenant_authority_denied' 
 export const UNSUPPORTED_ACTION_TYPE_EVENT = 'security.unsupported_action_type' as const;
 
 export type SecurityEventType =
+  | typeof AUTHORITY_RECEIPT_EVENT
   | typeof CAPABILITY_DENIED_EVENT
   | typeof POLICY_DENIED_EVENT
   | typeof POLICY_UNAVAILABLE_EVENT

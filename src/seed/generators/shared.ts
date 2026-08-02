@@ -35,6 +35,7 @@ import { findOrCreateCustomerByEmail } from '../../persistence/customer-emails.j
 import { findOrCreateCustomerByPhone } from '../../persistence/customer-phones.js';
 import { upsertExternalPayment } from '../../persistence/external-payments.js';
 import { insertInboundEmail } from '../../persistence/messages.js';
+import { getSignet } from '../../signet/stub.js';
 import { backdateCreatedAt } from '../backdate.js';
 import { daysAgoDate } from '../time.js';
 import type { SeedContext } from '../types.js';
@@ -194,12 +195,17 @@ export interface SeedActionArgs {
 // disposition) hold: the body is inert data, the disposition is control the
 // generator owns.
 export async function seedAction(ctx: SeedContext, args: SeedActionArgs): Promise<ActionId> {
+  const proposalAuthority = await getSignet().preflight({
+    tenantId: ctx.target.tenantId,
+    actionType: args.actionType,
+  });
   const action = await createAction(ctx.target.tenantId, {
     proposedBy: args.proposedBy ?? 'receptionist',
     actionType: args.actionType,
     reviewClass: args.reviewClass ?? 'standard',
     confidence: args.confidence ?? 0.85,
     payload: args.payload,
+    proposalAuthority,
     disposition: args.disposition,
     customerId: args.customerId,
     ...(args.rationale ? { rationale: args.rationale } : {}),

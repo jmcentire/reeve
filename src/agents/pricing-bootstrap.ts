@@ -313,6 +313,7 @@ async function persistProposal(
       scrape_errors: scrape.errors.length,
       invoice_samples: input.invoiceSamples.length,
     },
+    proposalAuthority: signetPreflight,
     disposition: decision.kind === 'reject' ? 'rejected' : 'pending',
     correlationId: input.correlationId,
   });
@@ -368,6 +369,7 @@ async function persistFlagged(
       flag_kind: flagKind,
       invoice_samples: input.invoiceSamples.length,
     },
+    proposalAuthority: signetPreflight,
     disposition: 'pending',
     correlationId: input.correlationId,
   });

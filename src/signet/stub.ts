@@ -20,7 +20,7 @@ import { loadEnv } from '../config/env.js';
 import type { TenantId } from '../domain/types.js';
 import { tenantId as toTenantId } from '../domain/types.js';
 import { withTenant } from '../persistence/tenant-context.js';
-import { capabilityForActionType } from './capabilities.js';
+import { authorityMetadataForActionType, capabilityForActionType } from './capabilities.js';
 import type {
   PreflightArgs,
   PutCredentialArgs,
@@ -133,22 +133,34 @@ class SignetStub implements SignetClient, OauthRefreshCoordinator {
   // Actions classified 'none' (no external side effect) resolve to
   // allowed without a vault read.
   async preflight(args: PreflightArgs): Promise<SignetPreflight> {
+    const metadata = authorityMetadataForActionType(args.actionType);
+    const result = (allowed: boolean, reason?: string): SignetPreflight => ({
+      allowed,
+      ...(reason ? { reason } : {}),
+      ...metadata,
+    });
     try {
       const classification = capabilityForActionType(args.actionType);
       // Deny-by-default: an action type this build does not classify
       // must never ship an external mutation ungoverned.
       if (classification.kind === 'unknown') {
-        return { allowed: false, reason: `unclassified action type: ${args.actionType}` };
+        return result(false, `unclassified action type: ${args.actionType}`);
       }
       // No external side effect → no capability required.
       if (classification.kind === 'none') {
-        return { allowed: true };
+        return result(true);
+      }
+      // The immediate mutation is internal; the separately proposed dispatch
+      // action owns the external capability gate. Surface that reach in the
+      // receipt metadata without blocking the source-of-truth write.
+      if (classification.kind === 'deferred') {
+        return result(true, `external capability deferred to ${classification.dispatchActionType}`);
       }
       const { requirement } = classification;
       const cred = await this.get(args.tenantId, requirement.vendor, requirement.credentialKey);
       const reason = `missing capability: ${requirement.vendor}/${requirement.credentialKey}`;
       if (!cred) {
-        return { allowed: false, reason };
+        return result(false, reason);
       }
       // A credential with an expiry is unusable once it lapses — UNLESS the
       // send path refreshes it on use (OAuth access tokens, expiryRecoverable).
@@ -176,19 +188,19 @@ class SignetStub implements SignetClient, OauthRefreshCoordinator {
               // An already-lapsed token reads 'expired'; a still-valid token
               // inside the refresh window reads 'within the refresh window'.
               const phase = msToExpiry <= 0 ? 'expired' : 'within the refresh window';
-              return {
-                allowed: false,
-                reason: `${reason} (${phase}, and no ${requirement.vendor}/${requirement.refreshCredentialKey} to refresh it)`,
-              };
+              return result(
+                false,
+                `${reason} (${phase}, and no ${requirement.vendor}/${requirement.refreshCredentialKey} to refresh it)`,
+              );
             }
           }
         } else if (cred.expiresAt.getTime() <= Date.now()) {
-          return { allowed: false, reason: `${reason} (expired)` };
+          return result(false, `${reason} (expired)`);
         }
       }
-      return { allowed: true };
+      return result(true);
     } catch {
-      return { allowed: false, reason: 'signet preflight unavailable' };
+      return result(false, 'signet preflight unavailable');
     }
   }
 
