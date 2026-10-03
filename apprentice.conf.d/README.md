@@ -37,7 +37,7 @@ flyctl secrets set -a reeve APPRENTICE_REEVE_API_KEY="$APPRENTICE_KEY"
 flyctl secrets set -a reeve APPRENTICE_REEVE_BASE_URL="http://apprentice-reeve.flycast"
 
 # Anthropic key for apprentice's frontier-model routing.
-flyctl secrets set -a apprentice-reeve APPRENTICE_REEVE_ANTHROPIC_KEY="$JMC_ANTHROPIC_API_KEY"
+flyctl secrets set -a apprentice-reeve APPRENTICE_REEVE_ANTHROPIC_KEY="<anthropic-api-key>"
 
 # 2. Deploy from the apprentice repo, using reeve's config files.
 cd ~/Code/apprentice
