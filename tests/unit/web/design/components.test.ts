@@ -485,7 +485,7 @@ describe('EmptyState', () => {
       EmptyState({
         title: 'No tickets yet',
         description: 'New requests will appear here as customers reach out.',
-        action: Button({ children: 'Add a ticket' }),
+        action: await Button({ children: 'Add a ticket' }),
       }),
     );
     expect(html).toContain('rv-empty-state__title');
