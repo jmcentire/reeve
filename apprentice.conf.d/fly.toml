@@ -13,7 +13,7 @@
 #   1. flyctl apps create apprentice-reeve
 #   2. flyctl volumes create apprentice_data --region sjc --size 10
 #   3. flyctl secrets set APPRENTICE_REEVE_API_KEY=<shared-secret>
-#   4. flyctl secrets set APPRENTICE_REEVE_ANTHROPIC_KEY=$JMC_ANTHROPIC_API_KEY
+#   4. flyctl secrets set APPRENTICE_REEVE_ANTHROPIC_KEY=<anthropic-api-key>
 #   5. flyctl deploy --remote-only
 
 app = 'apprentice-reeve'
